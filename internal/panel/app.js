@@ -494,15 +494,6 @@ async function viewAccounts(root) {
     </div>
     <div class="notice">${S().info}<div>说明：外层列表接口只返回<code>打码后的 Key</code>（如 <code>scak****zRfA</code>），拿不到完整明文；完整 Key 只在<strong>创建那一次</strong>返回。所以本面板在账号详情里提供两条闭环路径：①「创建新 Key」自动写入账号文件；②把官方控制台创建 Key 时保存的明文「粘贴绑定」进来，验证通过后立即写入。</div></div>`;
 
-  // 事件绑定（局部）
-  const rebind = () => {
-    const q = root.querySelector('[data-acc-q]');
-    if (q && !q._bound) {
-      q._bound = true;
-      q.addEventListener('input', () => { st.q = q.value; st.page = 1; const ti = root.querySelector('#accTable'); ti.innerHTML = clientTable(filterAccounts(rows0(), cols, st), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' }); });
-    }
-  };
-  const rows0 = () => all;
   function filterAccounts(list) {
     const k = (st.q || '').trim().toLowerCase();
     return list.filter(a => {
@@ -520,7 +511,6 @@ async function viewAccounts(root) {
     const ti = root.querySelector('#accTable');
     if (ti) ti.innerHTML = clientTable(filterAccounts(all), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' });
   };
-  rebind();
 }
 
 let drawerUid = null;
@@ -801,20 +791,38 @@ async function reauthOptions(uid) {
   form.innerHTML = '<div class="empty"><span class="spin"></span>查询验证方式…</div>';
   try {
     const opt = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/options');
-    const phone = opt.maskedPhone || opt.maskedEmail || '';
+    const modes = [];
+    if (opt.phoneAvailable !== false) modes.push({ method: 'OTP', channel: 'PHONE', label: '短信验证码', target: opt.maskedPhone || '' });
+    if (opt.emailAvailable) modes.push({ method: 'OTP', channel: 'EMAIL', label: '邮箱验证码', target: opt.maskedEmail || '' });
+    if (opt.passwordAvailable) modes.push({ method: 'PASSWORD', channel: '', label: '登录密码', target: '' });
+    if (!modes.length) { form.innerHTML = `<div class="notice warn">${S().alert}<div>该账号没有可用的二次验证方式：${esc(JSON.stringify(opt))}</div></div>`; return; }
+    const sel = modes.length > 1 ? `<select id="reauthMode" style="width:auto">${modes.map((m, i) => `<option value="${i}">${esc(m.label)}${m.target ? '（' + esc(m.target) + '）' : ''}</option>`).join('')}</select>` : '';
     form.innerHTML = `<div class="row">
-      ${opt.phoneAvailable !== false ? `<input style="width:140px" id="reauthCode" placeholder="短信验证码" value="">` : ''}
-      <button class="btn sm" data-act="reauth-verify" data-uid="${esc(uid)}" data-method="${opt.phoneAvailable !== false ? 'OTP' : 'PASSWORD'}">提交验证</button>
-      <span class="hint">${phone ? '验证码将发送到 ' + esc(phone) : ''}${opt.passwordAvailable ? '（或改用密码方式）' : ''}</span>
+      ${sel}
+      <input style="width:160px" id="reauthCode" placeholder="${modes[0].method === 'PASSWORD' ? '登录密码' : '验证码'}" type="${modes[0].method === 'PASSWORD' ? 'password' : 'text'}" value="">
+      <button class="btn sm" data-act="reauth-verify" data-uid="${esc(uid)}">提交验证</button>
+      <span class="hint">${modes.length === 1 ? esc(modes[0].label + (modes[0].target ? ' · ' + modes[0].target : '')) : ''}</span>
     </div>
-    <div class="hint" style="margin-top:6px">验证通过后，请再次点击「创建新 Key」。</div>`;
+    <div class="hint" style="margin-top:6px">验证通过后，请再次点击「创建新 Key」。${modes.some(m => m.method === 'OTP') ? '验证码需先在官方客户端/网页触发发送。' : ''}</div>`;
+    window.__reauthModes = modes;
+    const msel = $('reauthMode'), inp = $('reauthCode');
+    if (msel && inp) msel.addEventListener('change', () => {
+      const m = modes[+msel.value] || modes[0];
+      inp.type = m.method === 'PASSWORD' ? 'password' : 'text';
+      inp.placeholder = m.method === 'PASSWORD' ? '登录密码' : '验证码';
+      inp.value = '';
+    });
   } catch (e) { form.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message)}</div></div>`; }
 }
-async function reauthVerify(uid, method) {
-  const code = ($('reauthCode') && $('reauthCode').value || '').trim();
-  if (method === 'OTP' && !code) { toast('请填验证码', 'err'); return; }
+async function reauthVerify(uid) {
+  const modes = window.__reauthModes || [{ method: 'OTP', channel: 'PHONE' }];
+  const sel = $('reauthMode');
+  const m = modes[sel ? +sel.value : 0] || modes[0];
+  const val = ($('reauthCode') && $('reauthCode').value || '').trim();
+  if (!val) { toast(m.method === 'PASSWORD' ? '请填登录密码' : '请填验证码', 'err'); return; }
+  const body = m.method === 'PASSWORD' ? { method: 'PASSWORD', password: val } : { method: 'OTP', channel: m.channel, code: val };
   try {
-    await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/verify', { method: 'POST', body: JSON.stringify({ method, channel: 'PHONE', code }) });
+    await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/verify', { method: 'POST', body: JSON.stringify(body) });
     toast('二次验证通过，请重新点击「创建新 Key」', 'ok');
     if ($('reauthBox')) $('reauthBox').innerHTML = '';
   } catch (e) { toast(e.message, 'err'); }
@@ -1651,7 +1659,7 @@ async function dispatchAct(act, btn, uid) {
     if (act === 'acc-new') { openAddAccount(); return; }
     if (act === 'acc-refresh-all') { toast('正在刷新全部余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); reloadCurrent(); return; }
     if (act === 'reauth-options') { await reauthOptions(uid); return; }
-    if (act === 'reauth-verify') { await reauthVerify(uid, btn.dataset.method || 'OTP'); return; }
+    if (act === 'reauth-verify') { await reauthVerify(uid); return; }
     await accountAction(act, uid); return;
   }
   if (act.startsWith('add-')) { await addAccountAction(act); return; }
