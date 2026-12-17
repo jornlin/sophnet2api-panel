@@ -1,5 +1,4 @@
 // resolve_model.go 模型名里的地区前缀协议：`[realm:]model`（realm 只认 cn / intl）。
-// 口径照 workbuddy2api-panel 的 internal/server/resolve_model.go（那边叫 global，这边叫 intl）：
 // 前缀是**网关侧的路由协议**，上游不认；出站/选号/台账一律用剥掉前缀的裸名。
 package server
 

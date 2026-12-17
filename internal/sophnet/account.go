@@ -40,17 +40,6 @@ type Balance struct {
 	SecurityDeposit           float64 `json:"securityDeposit"`
 }
 
-// Service 服务条目（/api/... 服务列表，chat_*/aigc_*）。
-type Service struct {
-	ID         string `json:"id"`
-	Model      string `json:"model"`
-	RPM        string `json:"rpm"`
-	TPM        string `json:"tpm"`
-	PriceInput string `json:"price_input"`
-	PriceOut   string `json:"price_output"`
-	Type       string `json:"type"`
-}
-
 // APIKey 项目下的 API Key 条目。
 // 注意：上游列表里的 apikey 是打码串（如 scak****zRfA），拿不到完整明文。
 type APIKey struct {
@@ -481,79 +470,6 @@ func (c *Client) BalanceThresholdSet(token, orgID string, threshold float64) err
 		return &Error{Kind: Classify(status, string(raw)), Status: status, Msg: "设置阈值失败"}
 	}
 	return nil
-}
-
-// BillingRow 是 open-apis /usages/billing 的聚合行（period=hour/day/month）。
-type BillingRow struct {
-	ProjectID         *string `json:"projectId"`
-	ResourceUUID      *string `json:"resourceUuid"`
-	PeriodStartTime   string  `json:"periodStartTime"`
-	RequestCount      int64   `json:"requestCount"`
-	TokenTotal        int64   `json:"tokenTotal"`
-	InputTokens       int64   `json:"inputTokens"`
-	OutputTokens      int64   `json:"outputTokens"`
-	InputCachedTokens int64   `json:"inputCachedTokens"`
-	Cost              float64 `json:"cost"`
-	EstimateCost      float64 `json:"estimateCost"`
-}
-
-// OpenAPIBilling 用 API Key 调 open-apis /usages/billing（聚合账单，period 缺省 day）。
-// 需要组织管理员 API Key；失败返回错误（无 Key 或非管理员）。
-func (c *Client) OpenAPIBilling(apiKey, period, beginTime, endTime string, page, size int) ([]BillingRow, int, error) {
-	if apiKey == "" {
-		return nil, 0, &Error{Kind: ErrSessionDead, Status: 401, Msg: "缺少 API Key"}
-	}
-	if period == "" {
-		period = "day"
-	}
-	if page < 0 {
-		page = 0
-	}
-	if size <= 0 || size > 100 {
-		size = 100
-	}
-	q := url.Values{}
-	q.Set("period", period)
-	if beginTime != "" {
-		q.Set("beginTime", beginTime)
-	}
-	if endTime != "" {
-		q.Set("endTime", endTime)
-	}
-	q.Set("page", strconv.Itoa(page))
-	q.Set("size", strconv.Itoa(size))
-	u := strings.TrimRight(c.manageBase, "/") + "/usages/billing?" + q.Encode()
-	req, err := http.NewRequest(http.MethodGet, u, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("Accept", "application/json")
-	ctx, cancel := c.shortCtx(nil)
-	defer cancel()
-	resp, err := c.httpClient().Do(req.WithContext(ctx))
-	if err != nil {
-		return nil, 0, &Error{Kind: ErrServer, Status: 502, Msg: "连接管理面失败"}
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 400 {
-		return nil, 0, &Error{Kind: Classify(resp.StatusCode, string(raw)), Status: resp.StatusCode, Msg: "拉取账单失败"}
-	}
-	var top struct {
-		Status int `json:"status"`
-		Result struct {
-			Content       []BillingRow `json:"content"`
-			TotalElements int          `json:"totalElements"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return nil, 0, err
-	}
-	if top.Status != 0 && top.Status != 200 {
-		return nil, 0, &BusinessError{Code: top.Status, Message: "拉取账单失败"}
-	}
-	return top.Result.Content, top.Result.TotalElements, nil
 }
 
 // DeactivateAccount 注销账号（POST /api/account/deactivate，会话 token）。

@@ -1,4 +1,4 @@
-// errors.go SophNet 错误分类与归类（沿用 workbuddy2api 的错误分类口径）。
+// errors.go SophNet 错误分类与归类：pool 据此决定冷却时长。
 package sophnet
 
 import (

@@ -92,8 +92,6 @@ type Limits struct {
 	PlanCooldown       time.Duration
 	SoftCooldown       time.Duration
 	SoftCooldownMax    time.Duration
-	PreferDaily        bool
-	DailyTailPoints    int64
 }
 
 // DefaultLimits 未配置时的兜底。
@@ -120,7 +118,6 @@ type stateAccount struct {
 	Reason      string    `json:"reason,omitempty"`
 	Until       time.Time `json:"until,omitempty"`
 	Breaker     int       `json:"breaker_streak,omitempty"`
-	Soft        int       `json:"soft_streak,omitempty"`
 	Degrade     int       `json:"degrade_count,omitempty"`
 	SessDead    int       `json:"session_dead_fails,omitempty"`
 	LastError   string    `json:"last_error,omitempty"`
@@ -373,9 +370,6 @@ func (p *Pool) Release(uid string) {
 	}
 	p.mu.Unlock()
 }
-
-// NoteLatency 记录延迟（同账号可观测性）。
-func (p *Pool) NoteLatency(string, int64) {}
 
 // NoteSuccess 成功：清连续错误计数。
 func (p *Pool) NoteSuccess(uid string) {

@@ -60,8 +60,8 @@ func (h *Handler) messages(w http.ResponseWriter, r *http.Request) {
 }
 
 // countTokens 回答 Anthropic 的 POST /v1/messages/count_tokens。上游没有计数接口，
-// 按字符数/4 粗估（借鉴 magpie 对无计数能力 provider 的处理）：Claude Code 用它判断上下文
-// 余量，估偏 10% 比 404 让它自己猜要好。shortcut: 字符/4，对中文偏低估，需要精确时接真分词器。
+// 按字符数/4 粗估：Claude Code 用它判断上下文余量，估偏 10% 比 404 让它自己猜要好。
+// 对中文偏低估，需要精确时接真分词器。
 func (h *Handler) countTokens(w http.ResponseWriter, r *http.Request) {
 	body, err := readCappedBody(r)
 	if errors.Is(err, errBodyTooLarge) {

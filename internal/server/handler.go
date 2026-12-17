@@ -774,8 +774,6 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 			tr.UpTTFBMs = upTTFB
 		}
 	}
-	h.cfg.Pool.NoteLatency(acct.UID, upTTFB)
-
 	if peek.Stream {
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		// 流内业务错误（额度/限流/会话失效/排队）→ 记进账号状态，错误信息注入 SSE。

@@ -25,7 +25,6 @@ const S = () => ({
   bill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
   terminal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></svg>',
-  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M16 7l3 3M19 4l2 2"/></svg>',
   money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 9l4 4 4-4M12 13v5M9 14h6M9 17h6" stroke-linecap="round"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>',
@@ -122,7 +121,6 @@ function fmtUptime(sec) {
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
   return (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + (m ? m + 'm ' : '') + (s + 's');
 }
-function shortId(s) { s = String(s == null ? '' : s); return s.length > 18 ? s.slice(0, 8) + '…' + s.slice(-6) : (s || '—'); }
 function hl(text, kw) {
   const e = esc(text);
   if (!kw) return e;
@@ -326,7 +324,6 @@ NAV.forEach(g => g.items.forEach(i => { VIEW_TITLES[i.v] = i.t; }));
 const QS = {};   // 每视图的 UI 状态（筛选/分页/排序）
 function qs(v, def) { if (!QS[v]) QS[v] = Object.assign({}, def); return QS[v]; }
 let currentView = 'overview';
-let refreshTimer = null;
 
 function renderNav() {
   $('navList').innerHTML = NAV.map(g => `<div class="grp">${esc(g.grp)}</div>` + g.items.map(i => `<a data-v="${i.v}" class="${i.v === currentView ? 'on' : ''}">${S()[i.icon]}<span>${esc(i.t)}</span></a>`).join('')).join('');
@@ -335,7 +332,6 @@ function switchView(v) {
   if (!VIEW_TITLES[v]) v = 'overview';
   currentView = v;
   closeOverlay(); drawerUid = null;
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
   renderNav();
   $('vtitle').textContent = VIEW_TITLES[v];
   $('vmeta').textContent = '';
@@ -388,7 +384,7 @@ async function viewOverview(root) {
     </div>
     ${ready === 0 && accs.length > 0 ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>当前没有账号绑定网关用 API Key，推理请求会返回 <code>503 no_api_key</code>。到「账号与Key」页点击某个账号，创建 Key 或粘贴已有的完整 Key（<code>scak-…</code>）。</div></div>` : ''}
     ${alerts.length ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>余额预警：${alerts.map(a => `<b>${esc(a.nickname || a.uid)}</b>（可用 ${fmtMoney((a.balance ? a.balance.currentBalance - a.balance.creditLimit : 0))} ≤ 阈值 ${fmtMoney(a.balance ? a.balance.balanceThreshold : 0)}）`).join('、')}。到「余额看板」充值或调整阈值。</div></div>` : ''}
-    ${sch.balance_interval_sec || sch.usage_interval_sec ? `<div class="row" style="margin-bottom:14px;gap:14px;font-size:12px;color:var(--ink-3)"><span>${S().clock} 调度器：</span>${sch.balance_interval_sec ? `余额每 ${Math.round(sch.balance_interval_sec / 60)} 分钟刷新（上次 ${esc(fmtTime(sch.last_balance_at))}，下次 ${esc(fmtTime(sch.balance_next))}）` : '余额刷新未开启'}${sch.usage_interval_sec ? ` · 用量每 ${Math.round(sch.usage_interval_sec / 60)} 分钟拉取` : ' · 用量拉取未开启'}</div>` : ''}
+    ${sch.balance_interval_sec ? `<div class="row" style="margin-bottom:14px;gap:14px;font-size:12px;color:var(--ink-3)"><span>${S().clock} 调度器：</span>余额每 ${Math.round(sch.balance_interval_sec / 60)} 分钟刷新（上次 ${esc(fmtTime(sch.last_balance_at))}，下次 ${esc(fmtTime(sch.balance_next))}）</div>` : ''}
     <div class="grid-2">
       <div class="box">
         <header><h3>${S().chart}近 24 小时请求趋势</h3><span class="grow"></span><span class="hint">按小时</span></header>
@@ -485,7 +481,7 @@ async function viewAccounts(root) {
         <button class="btn sec sm" data-act="acc-refresh-all">${S().refresh}刷新全部余额</button>
       </header>
       <div class="toolbar">
-        <div class="search w-lg"><input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
+        <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
         <select class="w-md" data-acc-state>${stateOpts.map(o => `<option value="${o[0]}" ${st.state === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
         <span class="grow"></span>
         <span class="hint">点击行或「管理」查看详情：Key 绑定、二次验证、账单、服务</span>
@@ -917,7 +913,6 @@ async function viewModels(root) {
   const rows = d.models || [];
   __models = rows;
   const fns = Array.from(new Set(rows.map(m => m.function || '其他')));
-  const fnSelected = st.fn;
   $('vmeta').textContent = rows.length + ' 个模型';
   const kw = (st.q || '').trim().toLowerCase();
   const list = rows.filter(m => {
@@ -937,7 +932,7 @@ async function viewModels(root) {
     <div class="box">
       <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游组织模型目录，10 分钟自动刷新</span></header>
       <div class="toolbar">
-        <div class="search w-lg"><input type="text" data-mod-q placeholder="搜索模型 ID / 名称" value="${esc(st.q || '')}"></div>
+        <div class="search w-lg">${S().search}<input type="text" data-mod-q placeholder="搜索模型 ID / 名称" value="${esc(st.q || '')}"></div>
         <select class="w-md" data-mod-fn><option value="">全部能力</option>${fns.map(f => `<option value="${esc(f)}" ${st.fn === f ? 'selected' : ''}>${esc(fnLabel(f))}</option>`).join('')}</select>
         <span class="grow"></span><span class="hint">共 ${rows.length} 个模型</span>
       </div>
@@ -1010,10 +1005,9 @@ async function viewUsage(root) {
       <header><h3>${S().list}按维度明细</h3><span class="grow"></span>
         <div class="row" style="gap:4px"><button class="btn ${tab === 'account' ? '' : 'sec'} sm" data-usg-tab="account">按账号</button><button class="btn ${tab === 'model' ? '' : 'sec'} sm" data-usg-tab="model">按模型</button></div>
       </header>
-      <div class="toolbar"><div class="search w-lg"><input type="text" data-usg-q placeholder="搜索${tab === 'account' ? '账号 / 昵称' : '模型'}名称" value="${esc(st.q || '')}"></div></div>
+      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-usg-q placeholder="搜索${tab === 'account' ? '账号 / 昵称' : '模型'}名称" value="${esc(st.q || '')}"></div></div>
       <div id="usgTable"></div>
     </div>`;
-  window.__usageCols = cols;
   const draw = () => {
     const kw2 = (st.q || '').trim().toLowerCase();
     let list = (tab === 'account' ? d.by_account || [] : d.by_model || []).slice();
@@ -1044,12 +1038,12 @@ async function viewRequests(root) {
       <div class="stats" id="reqStats"></div>
       <div class="box">
         <div class="toolbar" id="reqToolbar">
-          <div class="search w-lg"><input type="text" data-req="q" placeholder="搜索 request_id / 路径 / UA / IP / 模型…"></div>
+          <div class="search w-lg">${S().search}<input type="text" data-req="q" placeholder="搜索 request_id / 路径 / UA / IP / 模型…"></div>
           <input class="w-md" list="reqAccList" data-req="account" placeholder="账号 uid">
           <datalist id="reqAccList"></datalist>
           <input class="w-md" list="reqModList" data-req="model" placeholder="模型">
           <datalist id="reqModList"></datalist>
-          <select class="w-sm" data-req="outcome"><option value="">全部结果</option><option value="success">成功</option><option value="http_error">HTTP 错误</option><option value="stream_error">流中断</option><option value="interrupted">被中断</option></select>
+          <select class="w-sm" data-req="outcome"><option value="">全部结果</option><option value="success">成功</option><option value="http_error">HTTP 错误</option></select>
           <input class="w-md" type="datetime-local" data-req="from" title="开始时间">
           <input class="w-md" type="datetime-local" data-req="to" title="结束时间">
           <button class="btn sec sm" data-act="req-clear">清空筛选</button>
@@ -1163,7 +1157,7 @@ async function viewBilling(root) {
     $('billBody').innerHTML = `
       ${monthPts.length ? `<div class="box"><header><h3>${S().chart}近 12 个月费用趋势</h3><span class="grow"></span><span class="hint">月度费用（¥）</span></header><div class="body">${lineChart(monthPts, { height: 170, empty: '暂无月度数据' })}</div></div>` : ''}
       <div class="box"><header><h3>${S().layers}按项目汇总</h3></header><div class="tbl-wrap">${projs.length ? `<table><thead><tr><th>项目</th><th class="right">费用（¥）</th><th class="right">Tokens</th><th style="width:32%">占比</th></tr></thead><tbody>${projs.slice().sort((a, b2) => (b2.total_cost || 0) - (a.total_cost || 0)).map(p => { const max = Math.max(1, ...projs.map(x => x.total_cost || 0)); return `<tr><td><b>${esc(p.name)}</b><div class="hint mono">${esc(p.project_id)}</div></td><td class="mono right">${fmtMoney(p.total_cost)}</td><td class="mono right">${fmtNum(p.total_tokens)}</td><td><div class="hbar"><i style="width:${Math.max(2, Math.round((p.total_cost || 0) / max * 100))}%"></i></div></td></tr>`; }).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>无项目数据</span></div>`}</div></div>
-      <div class="box"><header><h3>${S().clock}按日明细</h3><span class="grow"></span><div class="search w-md"><input type="text" data-bill-q placeholder="筛选日期，如 2026-12" value="${esc(st.q || '')}"></div></header><div id="billDays">${clientTable(days, dayCols, st, k, { empty: '无日明细' })}</div></div>`;
+      <div class="box"><header><h3>${S().clock}按日明细</h3><span class="grow"></span><div class="search w-md">${S().search}<input type="text" data-bill-q placeholder="筛选日期，如 2026-12" value="${esc(st.q || '')}"></div></header><div id="billDays">${clientTable(days, dayCols, st, k, { empty: '无日明细' })}</div></div>`;
     const bq = root.querySelector('[data-bill-q]');
     const drawDays = () => { const k2 = (st.q || '').trim().toLowerCase(); const dd = days.filter(x => !k2 || x.date.includes(k2)); $('billDays').innerHTML = clientTable(dd, dayCols, st, k2, { empty: '无日明细' }); };
     $('billBody')._daysFilter = drawDays;
@@ -1213,7 +1207,7 @@ async function viewBalance(root) {
     </div>
     <div class="box">
       <header><h3>${S().money}组织余额</h3><span class="grow"></span><button class="btn sm" data-act="bal-refresh">${S().refresh}立即刷新全部</button></header>
-      <div class="toolbar"><div class="search w-lg"><input type="text" data-bal-q placeholder="搜索账号 UID" value="${esc(st.q || '')}"></div></div>
+      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID" value="${esc(st.q || '')}"></div></div>
       <div id="balTable">${clientTable(list, cols, st, kw, { empty: '暂无余额数据，点击「立即刷新全部」' })}</div>
     </div>
     <div class="box">
@@ -1233,7 +1227,7 @@ async function viewBalance(root) {
 async function viewServices(root) {
   const st = qs('services', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '' });
   root.innerHTML = `<div class="box"><header><h3>${S().layers}项目服务</h3><span class="grow"></span>
-    <div class="search w-lg"><input type="text" data-svc-q placeholder="搜索 账号 / 资源 UUID / 服务名" value="${esc(st.q || '')}"></div>
+    <div class="search w-lg">${S().search}<input type="text" data-svc-q placeholder="搜索 账号 / 资源 UUID / 服务名" value="${esc(st.q || '')}"></div>
     <button class="btn sec sm" data-act="svc-reload">${S().refresh}刷新</button></header>
     <div id="svcBox"><div class="empty"><span class="spin"></span><span>正在拉取各账号项目服务…</span></div></div></div>`;
   const sq = root.querySelector('[data-svc-q]');
@@ -1272,7 +1266,7 @@ async function loadServicesData(st) {
 async function viewLogs(root) {
   const st = qs('logs', { page: 1, size: 50, sort: 'time', dir: 'desc', q: '', ch: '' });
   const d = await api('/panel/api/logs');
-  root.innerHTML = `<div class="box"><header><h3>${S().terminal}运行日志</h3><span class="grow"></span><div class="search w-md"><input type="text" data-log-q placeholder="搜索日志内容" value="${esc(st.q || '')}"></div>
+  root.innerHTML = `<div class="box"><header><h3>${S().terminal}运行日志</h3><span class="grow"></span><div class="search w-md">${S().search}<input type="text" data-log-q placeholder="搜索日志内容" value="${esc(st.q || '')}"></div>
       <select class="w-sm" data-log-ch><option value="">全部频道</option><option value="sys">sys</option><option value="chat">chat</option><option value="task">task</option></select>
       <button class="btn sec sm" data-act="log-reload">${S().refresh}刷新</button></header><div id="logBody"></div></div>`;
   {
@@ -1314,16 +1308,16 @@ const CFG_SCHEMA = [
     { path: 'state_file', label: '状态文件', type: 'text', env: 'Q2A_STATE_FILE', desc: '账号池状态、用量台账、请求归档的落盘基准路径。', restart: true },
   ] },
   { key: 'upstream', title: '上游连接与超时', desc: 'SophNet 三个接入面（推理 / 管理面 / 账户侧）的地址与超时时长。', icon: 'cloud', fields: [
-    { path: 'upstream.llm_base', label: '推理基址', type: 'text', desc: 'OpenAI 兼容推理网关。', placeholder: 'https://api.sophnet.com' },
-    { path: 'upstream.manage_base', label: '管理面基址', type: 'text', desc: 'open-apis：余额 / 定价 / 用量 / 账单。' },
-    { path: 'upstream.account_base', label: '账户侧基址', type: 'text', desc: '登录 / 组织 / 项目 / 建 Key / 账单。' },
-    { path: 'upstream.user_agent', label: '出站 User-Agent', type: 'text', desc: '请求上游时携带的 UA。' },
-    { path: 'upstream.timeout_seconds', label: '请求超时', type: 'number', unit: '秒', min: 1, max: 3600, desc: '非流式请求的总超时。' },
-    { path: 'upstream.header_timeout_seconds', label: '响应头超时', type: 'number', unit: '秒', min: 1, max: 3600, desc: '等待上游返回响应头的上限。' },
-    { path: 'upstream.idle_timeout_seconds', label: '流空闲超时', type: 'number', unit: '秒', min: 1, max: 3600, desc: '流式响应两帧之间允许的最长间隔。' },
+    { path: 'upstream.llm_base', label: '推理基址', type: 'text', env: 'Q2A_LLM_BASE', desc: 'OpenAI 兼容推理网关。', placeholder: 'https://api.sophnet.com' },
+    { path: 'upstream.manage_base', label: '管理面基址', type: 'text', env: 'Q2A_MANAGE_BASE', desc: 'open-apis：余额 / 定价 / 用量 / 账单。' },
+    { path: 'upstream.account_base', label: '账户侧基址', type: 'text', env: 'Q2A_ACCOUNT_BASE', desc: '登录 / 组织 / 项目 / 建 Key / 账单。' },
+    { path: 'upstream.user_agent', label: '出站 User-Agent', type: 'text', env: 'Q2A_USER_AGENT', desc: '请求上游时携带的 UA。' },
+    { path: 'upstream.timeout_seconds', label: '请求超时', type: 'number', unit: '秒', min: 1, max: 3600, env: 'Q2A_TIMEOUT_SECONDS', desc: '非流式请求的总超时。' },
+    { path: 'upstream.header_timeout_seconds', label: '响应头超时', type: 'number', unit: '秒', min: 1, max: 3600, env: 'Q2A_HEADER_TIMEOUT_SECONDS', desc: '等待上游返回响应头的上限。' },
+    { path: 'upstream.idle_timeout_seconds', label: '流空闲超时', type: 'number', unit: '秒', min: 1, max: 3600, env: 'Q2A_IDLE_TIMEOUT_SECONDS', desc: '流式响应两帧之间允许的最长间隔。' },
   ] },
   { key: 'pool', title: '账号池调度与熔断', desc: '并发控制、失败熔断、降权与冷却策略。', icon: 'shield', fields: [
-    { path: 'pool.max_in_flight', label: '单账号最大在途', type: 'number', unit: '个', min: 0, max: 64, desc: '同一账号同时处理的请求数上限。' },
+    { path: 'pool.max_in_flight', label: '单账号最大在途', type: 'number', unit: '个', min: 0, max: 64, env: 'Q2A_MAX_IN_FLIGHT', desc: '同一账号同时处理的请求数上限。' },
     { path: 'pool.breaker_threshold', label: '熔断阈值', type: 'number', unit: '次', min: 1, max: 100, desc: '连续错误达到该次数后熔断该账号。' },
     { path: 'pool.breaker_cooldown', label: '熔断冷却', type: 'duration', desc: '首次熔断的冷却时长。' },
     { path: 'pool.breaker_cooldown_max', label: '熔断冷却封顶', type: 'duration', desc: '连续熔断时冷却时长指数退避的上限。' },
@@ -1340,9 +1334,7 @@ const CFG_SCHEMA = [
   ] },
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
-    { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, desc: '建议 5 ~ 30 分钟。' },
-    { path: 'schedule.usage_pull_enabled', label: '周期拉取用量账单', type: 'switch', desc: '通过管理面拉取用量账单快照。' },
-    { path: 'schedule.usage_pull_minutes', label: '用量拉取间隔', type: 'number', unit: '分钟', min: 1, max: 1440, desc: '' },
+    { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
     { path: 'schedule.balance_refresh.concurrency', label: '刷新并发数', type: 'number', unit: '个', min: 1, max: 8, desc: '同时刷新多少个账号（上限 8）。' },
     { path: 'schedule.balance_refresh.gap_min_seconds', label: '账号间最小间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '两个账号刷新之间的最短停顿。' },
     { path: 'schedule.balance_refresh.gap_max_seconds', label: '账号间最大间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '随机停顿上限，不能小于最小间隔。' },
@@ -1353,8 +1345,8 @@ const CFG_SCHEMA = [
     { path: 'session_sticky.gc_interval', label: '过期清理间隔', type: 'duration', desc: '清理过期会话记录的周期（修改后需重启）。', restart: true },
   ] },
   { key: 'prompt', title: '提示词处理', desc: '对 system prompt 的处理模式。', icon: 'list', fields: [
-    { path: 'prompt.mode', label: '处理模式', type: 'select', options: [['passthrough', '原样透传（passthrough）'], ['custom', '替换为自定义（custom）'], ['append', '追加到末尾（append）']], desc: 'custom / append 时需要指定提示词文件。' },
-    { path: 'prompt.file', label: '提示词文件', type: 'text', desc: '仅 custom / append 模式使用；空 = 使用内置默认提示词。', placeholder: '留空使用内置' },
+    { path: 'prompt.mode', label: '处理模式', type: 'select', env: 'Q2A_PROMPT_MODE', options: [['passthrough', '原样透传（passthrough）'], ['custom', '替换为自定义（custom）'], ['append', '追加到末尾（append）']], desc: 'custom / append 时需要指定提示词文件。' },
+    { path: 'prompt.file', label: '提示词文件', type: 'text', env: 'Q2A_PROMPT_FILE', desc: '仅 custom / append 模式使用；空 = 使用内置默认提示词。', placeholder: '留空使用内置' },
   ] },
   { key: 'logging', title: '请求日志与归档', desc: '请求来源记录、JSONL 归档和保留策略。', icon: 'terminal', fields: [
     { path: 'logging.request_client_info', label: '记录客户端来源', type: 'switch', desc: '在请求事件中记录客户端 IP / UA。' },
@@ -1516,7 +1508,7 @@ function resetGroupDefaults(grpKey) {
     'pool.max_in_flight': 3, 'pool.breaker_threshold': 3, 'pool.breaker_cooldown': '10m', 'pool.breaker_cooldown_max': '2h',
     'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m', 'pool.degrade_cooldown_max': '2h', 'pool.idle_weight_per_hour': 0.5, 'pool.idle_weight_max': 5,
     'cooldown.plan_credit': '12h', 'cooldown.soft_rate': '10s', 'cooldown.soft_rate_max': '60s',
-    'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5, 'schedule.usage_pull_enabled': true, 'schedule.usage_pull_minutes': 10,
+    'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5, 
     'schedule.balance_refresh.concurrency': 1, 'schedule.balance_refresh.gap_min_seconds': 1, 'schedule.balance_refresh.gap_max_seconds': 2,
     'session_sticky.enabled': true, 'session_sticky.ttl': '30m', 'session_sticky.gc_interval': '5m',
     'prompt.mode': 'passthrough', 'prompt.file': '',
@@ -1712,18 +1704,14 @@ function handleChange(e) {
 
 function filterModelTable() {
   const st = QS.models; const kw = st.q.trim().toLowerCase();
-  const rows = lastModelsFilter();
-  const el = $('modTable'); if (el && el._cols) el.innerHTML = clientTable(rows, el._cols, st, kw, { empty: '没有匹配的模型' });
-}
-let __models = [];
-function lastModelsFilter() {
-  const st = QS.models; const kw = st.q.trim().toLowerCase();
-  return __models.filter(m => {
+  const rows = __models.filter(m => {
     if (st.fn && (m.function || '其他') !== st.fn) return false;
     if (kw && ![m.id, m.name, m.upstream_key, m.function].join(' ').toLowerCase().includes(kw)) return false;
     return true;
   });
+  const el = $('modTable'); if (el && el._cols) el.innerHTML = clientTable(rows, el._cols, st, kw, { empty: '没有匹配的模型' });
 }
+let __models = [];
 
 /* ── 初始化 ───────────────────────────────────────────── */
 function initEvents() {

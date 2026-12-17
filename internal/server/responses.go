@@ -804,7 +804,7 @@ func convertUsage(u map[string]any) map[string]any {
 	}
 	// ponytail: Responses 客户端的缓存读数在 input_tokens_details.cached_tokens
 	// （Codex 据此显示 cached）。SOLO 上游的真实命中数在 cache_read_input_tokens
-	// （实测 2026-09-28：cache_read=45 / prompt=45）；WorkBuddy 系上游给的是
+	// （实测：cache_read=45 / prompt=45）；部分上游给的是
 	// prompt_tokens_details.cached_tokens，两个方言都认。没有该字段就不写，
 	// 不拿 0 冒充「没命中」。
 	if v, ok := u["cache_read_input_tokens"]; ok && v != nil {

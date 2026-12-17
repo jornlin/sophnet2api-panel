@@ -40,10 +40,8 @@ func NewRequestID() string {
 }
 
 const (
-	OutcomeSuccess     = "success"
-	OutcomeHTTPError   = "http_error"
-	OutcomeStreamError = "stream_error"
-	OutcomeInterrupted = "interrupted"
+	OutcomeSuccess   = "success"
+	OutcomeHTTPError = "http_error"
 )
 
 // Config 归档参数。Enabled=false 时仍保留内存指标。

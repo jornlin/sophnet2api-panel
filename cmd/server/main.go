@@ -167,7 +167,6 @@ func main() {
 		Pool:                   p,
 		Upstream:               up,
 		BalanceRefreshInterval: cfg.BalanceRefreshInt,
-		UsageRefreshInterval:   cfg.UsagePullInt,
 		BalancePace:            paceOf(cfg),
 	})
 
@@ -190,7 +189,6 @@ func main() {
 		Scheduler:  sch,
 		AuthDir:    cfg.AuthDir,
 		APIKey:     cfg.APIKey,
-		BindAll:    bindsAllInterfaces(cfg.Listen),
 		Version:    appVersion,
 		Logs:       logs,
 		Models:     h.Models,
@@ -224,7 +222,7 @@ func main() {
 				PromptText:   next.PromptText,
 				APIKey:       next.APIKey,
 			})
-			sch.ApplySchedule(next.BalanceRefreshInt, next.UsagePullInt, paceOf(next))
+			sch.ApplySchedule(next.BalanceRefreshInt, paceOf(next))
 			pn.ApplyAPIKey(next.APIKey)
 			applyUpstream(up, next)
 			sess.Apply(session.Config{Enabled: next.SessionSticky.Enabled, TTL: next.SessionTTL})

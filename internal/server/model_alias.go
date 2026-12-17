@@ -1,11 +1,7 @@
 // model_alias.go 客户端自带的模型名 → 本项目真能调的模型。
 //
-// 做法照社区现成实现（ZedeX/trae-local-api 的 model-config.json：客户端名字 → config_name 表；
-// linqiu919/trae2api 的 convertModelName 同理）：Claude Code / Cursor / Cline 这类工具把
-// claude-*、gpt-4o 写死在配置里，别名层让它们零改造接进来，不用手改每个客户端的模型名。
-//
-// ponytail: 只登记「目标确实存在且实测出正文」的映射；这里不做智能路由、不做 tier 回退
-// （参考实现有 tiers/fallback 那套，等真需要多家竞速再加）。
+// Claude Code / Cursor / Cline 这类工具把 claude-*、gpt-4o 写死在配置里，别名层让它们
+// 零改造接进来，不用手改每个客户端的模型名。只登记「目标确实存在」的映射，不做智能路由。
 package server
 
 import (

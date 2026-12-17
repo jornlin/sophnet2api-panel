@@ -33,7 +33,7 @@
 | 面 | 基址 | 鉴权 | 用途 |
 |---|---|---|---|
 | 推理 | `https://api.sophnet.com/v1` | `Authorization: Bearer <API Key>` | chat / messages / responses / images |
-| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 余额、定价、用量、账单 |
+| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 模型定价（含折扣） |
 | 账户侧 | `https://sophnet.com/api/...` | 账号会话 JWT | 登录、组织/项目、建 Key、账单 |
 
 **凭证要点（实测）**：
@@ -80,10 +80,10 @@ docker compose up -d --build
 
 ## 账号导入
 
-1. **短信验证码登录（主推）**：SophNet 发码需阿里云人机验证，请先在**官方网页 / Sophteam 客户端**用手机号获取验证码，再到面板「账号 → 短信验证码登录」填手机号 + 验证码；面板调 `/api/sys/login/code` 完成登录并落盘 `accounts/<uid>.json`。
-2. **密码登录**：面板填手机号/邮箱 + 密码，调 `/api/sys/login/password`。
+1. **短信验证码登录（主推）**：SophNet 发码需阿里云人机验证，请先在**官方网页 / Sophteam 客户端**用手机号获取验证码，再到面板「账号与Key → 添加账号 → 短信验证码登录」填手机号 + 验证码；面板调 `/api/sys/login/code` 完成登录并落盘 `accounts/<uid>.json`。
+2. **密码登录**：面板「账号与Key → 添加账号」填手机号/邮箱 + 密码，调 `/api/sys/login/password`。
 3. **token 文件导入**：粘贴账号 JSON（含 `token`/`refreshToken`/`uid`）或放文件到 `accounts/` 目录（启动自动扫描）。
-4. **设备授权**：`POST /panel/api/login/device/start` → 在已登录的官方端批准 → `POST /panel/api/login/device/poll` 换 token。
+4. **设备授权**：面板「添加账号 → 设备授权」，或 `POST /panel/api/login/device/start` → 在已登录的官方端批准 → `POST /panel/api/login/device/poll` 换 token。
 
 一个账号一个文件，**其他脚本可直接读 `accounts/<uid>.json` 取 `token` / `api_key`**。
 
@@ -113,7 +113,8 @@ docker compose up -d --build
 
 ## 配置
 
-`config.json` 每个键都能用 `Q2A_<大写>` 环境变量覆盖（环境变量优先）。
+部分键可用 `Q2A_*` 环境变量覆盖（环境变量优先于 `config.json` / 面板保存的值）。可覆盖的键：
+`Q2A_LISTEN`、`Q2A_API_KEY`、`Q2A_AUTH_DIR`、`Q2A_STATE_FILE`、`Q2A_DEFAULT_MODEL`、`Q2A_TIMEOUT_SECONDS`、`Q2A_HEADER_TIMEOUT_SECONDS`、`Q2A_IDLE_TIMEOUT_SECONDS`、`Q2A_USER_AGENT`、`Q2A_LLM_BASE`、`Q2A_MANAGE_BASE`、`Q2A_ACCOUNT_BASE`、`Q2A_MAX_IN_FLIGHT`、`Q2A_BALANCE_REFRESH_MINUTES`、`Q2A_PROMPT_MODE`、`Q2A_PROMPT_FILE`。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -126,7 +127,6 @@ docker compose up -d --build
 | `cooldown.*` | `12h/10s/60s` | 额度冷却、限流软冷却与退避封顶 |
 | `pool.*` | 见示例 | 在途上限、熔断/降权阈值 |
 | `schedule.balance_refresh_enabled` / `balance_refresh_minutes` | `true` / `5` | 周期刷新组织余额 |
-| `schedule.usage_pull_enabled` / `usage_pull_minutes` | `true` / `10` | 周期拉取用量账单 |
 | `schedule.balance_refresh.*` | `concurrency=1`, `gap 1~2s` | 余额刷新节奏（周期与面板刷新共用） |
 | `logging.*` | 见示例 | 请求来源记录 + JSONL 归档 |
 | `session_sticky.*` | 见示例 | 同一会话粘同一账号 |
@@ -137,18 +137,18 @@ docker compose up -d --build
 
 面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页、账号详情抽屉，全部事件委托、无外部依赖。
 
-- **概览**：账号数 / 可用 Key / 总余额 / 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（上下次刷新时间）、余额预警提示
+- **概览**：账号数 / 可用 Key / 总余额 / 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
 - **账号与 Key**（融合）：账号池列表（搜索、状态筛选、排序、分页），点击进入详情抽屉：
   - 账号信息与状态、余额刷新、续期、启停/清冷却、注销/恢复/删除、导出 JSON
   - **Key 闭环**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时内嵌二次验证 OTP 流程）、粘贴已有完整 Key 验证并绑定、连通性测试、解除绑定
   - 上游项目 Key 列表（打码展示，标注「正在使用」的条目）、本月费用概览
   - 添加账号：短信验证码登录 / 密码登录 / 账号 JSON 导入 / 设备授权
 - **模型广场**：模型目录（搜索、能力筛选、排序、分页；上下文/输出/价格）
-- **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）
+- **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词/账号/模型/结果/时间区间）+ 排序 + 分页，指标卡，单条详情
 - **月度账单**：按账号 + 日期区间查询、费用/Token 柱状图、近 12 个月费用趋势、按项目汇总、按日明细（筛选/排序/分页）
-- **余额看板**：数据看板 KPI（可切换账号）、组织余额表（排序/搜索/分页）、设置余额提醒阈值、一键刷新全部、余额流水
-- **项目服务**：各账号项目已启用服务（搜索、排序、分页）
+- **余额看板**：数据看板 KPI（可切换账号）、组织余额表（排序/搜索/分页）、设置余额提醒阈值、一键刷新全部、余额流水（当前选中账号）
+- **项目服务**：各账号项目已启用服务（搜索、排序、分页；上游未返回名称时以资源 UUID 展示）
 - **系统设置**：分组可视化表单（服务器/上游/池与熔断/冷却/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
 - **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
@@ -187,7 +187,6 @@ docker compose up -d --build
 | GET | `/panel/api/dashboard` | 账户侧数据看板 |
 | GET | `/panel/api/models` | 模型目录（自动刷新） |
 | GET | `/panel/api/usage` | 本地用量台账（显示 ≈费用） |
-| GET | `/panel/api/billing` | open-apis 账单快照（需 API Key；`?refresh=1` 触发拉取） |
 | GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/from/to` 筛选，`sort/order/page/limit` 排序分页） |
 | GET | `/panel/api/logs` | 运行日志 |
 | GET/POST | `/panel/api/config` | 配置读写（热生效） |
@@ -230,12 +229,10 @@ go test ./...
 发版（打时间标签，见 `AGENTS.md`）：
 
 ```bash
-git tag v2026.1.1.930 && git push origin v2026.1.1.930
+VERSION=$(TZ=Asia/Shanghai date +%Y.%-m.%-d.%-H%M); git tag "v$VERSION" && git push origin "v$VERSION"
 ```
 
-## 致谢
-
-目录结构、协议翻译层与面板形态沿用 [jornlin/xiaohuanxiong2api-panel](https://github.com/jornlin/xiaohuanxiong2api-panel)（其自身派生自 workbuddy2api-panel）。
+（Windows / git-bash 无 tzdata 时见 `AGENTS.md` 的显式 +8 小时写法。）
 
 ## License
 

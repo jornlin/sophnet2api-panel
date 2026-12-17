@@ -12,8 +12,6 @@
   "schedule": {
     "balance_refresh_enabled": true,
     "balance_refresh_minutes": 5,
-    "usage_pull_enabled": true,
-    "usage_pull_minutes": 10,
     "balance_refresh": {
       "concurrency": 1,
       "gap_min_seconds": 1,

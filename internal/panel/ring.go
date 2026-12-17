@@ -25,8 +25,7 @@ var (
 	tsPrefixRe = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} `)
 	secretRE   = regexp.MustCompile(`(?i)((?:bearer|cloud-ide-jwt)\s+|(?:refresh|access|api)_?(?:token|key)(?:"\s*:\s*"|=\s*"?))[^&\s"]+`)
 	jsonSecret = regexp.MustCompile(`(?i)"(?:accessToken|refreshToken|token|RefreshToken|api_key|apiKey|apikey)"\s*:\s*"[^"]*"`)
-	// 带凭据参数的 URL：路径不固定（面板自己的 /panel/oauth/callback/{id}、TRAE 的 /authorize、
-	// 自建隧道的任意路径），所以只认参数名，不认路径。
+	// 带凭据参数的 URL：只认参数名，不认路径。
 	callbackRE = regexp.MustCompile(`https?://\S*\?\S*(?:refreshToken|accessToken|userJwt|userInfo)\S*`)
 	apiKeyRE   = regexp.MustCompile(`(?:sk-|scak-)[A-Za-z0-9_-]{16,}`)
 )

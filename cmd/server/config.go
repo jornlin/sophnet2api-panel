@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,10 +35,7 @@ type Config struct {
 		// BalanceRefreshEnabled/Minutes 周期刷新组织余额（面板展示与阈值告警）。
 		BalanceRefreshEnabled bool `json:"balance_refresh_enabled"`
 		BalanceRefreshMinutes int  `json:"balance_refresh_minutes"`
-		// UsagePullEnabled/Minutes 周期拉取消耗记录/账单（落本地快照）。
-		UsagePullEnabled bool `json:"usage_pull_enabled"`
-		UsagePullMinutes int  `json:"usage_pull_minutes"`
-		BalanceRefresh   struct {
+		BalanceRefresh        struct {
 			Concurrency   int     `json:"concurrency"`
 			GapMinSeconds float64 `json:"gap_min_seconds"`
 			GapMaxSeconds float64 `json:"gap_max_seconds"`
@@ -102,7 +98,6 @@ type Config struct {
 	SessionTTL          time.Duration `json:"-"`
 	SessionGCInterval   time.Duration `json:"-"`
 	BalanceRefreshInt   time.Duration `json:"-"`
-	UsagePullInt        time.Duration `json:"-"`
 }
 
 // Default 返回默认配置。
@@ -118,8 +113,6 @@ func Default() *Config {
 	c.Cooldown.SoftRateMax = "60s"
 	c.Schedule.BalanceRefreshEnabled = true
 	c.Schedule.BalanceRefreshMinutes = 5
-	c.Schedule.UsagePullEnabled = true
-	c.Schedule.UsagePullMinutes = 10
 	c.Schedule.BalanceRefresh.Concurrency = 1
 	c.Schedule.BalanceRefresh.GapMinSeconds = 1
 	c.Schedule.BalanceRefresh.GapMaxSeconds = 2
@@ -228,7 +221,6 @@ func applyEnv(c *Config) {
 	str("Q2A_ACCOUNT_BASE", &c.Upstream.AccountBase)
 	integer("Q2A_MAX_IN_FLIGHT", &c.Pool.MaxInFlight)
 	integer("Q2A_BALANCE_REFRESH_MINUTES", &c.Schedule.BalanceRefreshMinutes)
-	integer("Q2A_USAGE_PULL_MINUTES", &c.Schedule.UsagePullMinutes)
 	str("Q2A_PROMPT_MODE", &c.Prompt.Mode)
 	str("Q2A_PROMPT_FILE", &c.Prompt.File)
 }
@@ -240,14 +232,6 @@ func envInt(name, v string, dst *int) {
 		return
 	}
 	*dst = n
-}
-
-func bindsAllInterfaces(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return true
-	}
-	return host == "" || host == "0.0.0.0" || host == "::"
 }
 
 func (c *Config) normalize() error {
@@ -357,14 +341,6 @@ func (c *Config) normalize() error {
 	}
 	if br.GapMaxSeconds > 300 {
 		return fmt.Errorf("schedule.balance_refresh.gap_max_seconds: %.2fs 过大（上限 300s）", br.GapMaxSeconds)
-	}
-	if c.Schedule.UsagePullEnabled {
-		if c.Schedule.UsagePullMinutes <= 0 {
-			c.Schedule.UsagePullMinutes = 10
-		}
-		c.UsagePullInt = time.Duration(c.Schedule.UsagePullMinutes) * time.Minute
-	} else {
-		c.UsagePullInt = 0
 	}
 	switch m := strings.ToLower(strings.TrimSpace(c.Prompt.Mode)); m {
 	case "", "passthrough":

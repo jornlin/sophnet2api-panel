@@ -35,7 +35,6 @@ type Config struct {
 	AuthDir    string
 	APIKey     string
 	Version    string
-	BindAll    bool
 	Logs       *Ring
 	Models     func() []map[string]any
 	Usage      *usage.Recorder
@@ -123,7 +122,6 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/services", p.withAuth(p.servicesView))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
-	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingView))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
 
 	return p
@@ -1429,18 +1427,6 @@ func (p *Panel) balanceGet(w http.ResponseWriter, r *http.Request) {
 	}
 	p.balanceMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"accounts": rows})
-}
-
-// billingView 返回最近一次 open-apis 账单快照（有 API Key 才拉得到）。
-// ?refresh=1 触发一次即时拉取。
-func (p *Panel) billingView(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("refresh") == "1" && p.cfg.Scheduler != nil {
-		p.cfg.Scheduler.RunUsageRefresh()
-	}
-	rows, at, errMsg := scheduler.BillingSnapshot()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"rows": rows, "updated_at": at, "error": errMsg,
-	})
 }
 
 func (p *Panel) usageView(w http.ResponseWriter, r *http.Request) {

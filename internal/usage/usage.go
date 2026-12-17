@@ -11,7 +11,7 @@
 // 落盘：与 state.json 同目录的 usage.json，原子替换 + 防抖刷新（默认 30s），重启不丢。
 // 桶数上界 ≈ 账号数 × 模型数 × (hourlyKeep + 已过天数)，实测单桶约 80 字节。
 //
-// ponytail: 未搬 workbuddy 的 realm 维度——trae 池只有一个域，多一维全是空值。
+// SophNet 只有一个域，不设 realm 维度（多一维全是空值）。
 package usage
 
 import (

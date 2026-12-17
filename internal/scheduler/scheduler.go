@@ -27,8 +27,6 @@ type Config struct {
 
 	// BalanceRefreshInterval > 0 时按它周期刷余额（0 = 不启动）。
 	BalanceRefreshInterval time.Duration
-	// UsageRefreshInterval > 0 时按它周期拉用量快照。
-	UsageRefreshInterval time.Duration
 	// BalancePace 余额刷新的节奏（并发 + 账号间间隔）。
 	BalancePace Pace
 	// OnBalance 余额刷新后的回调（面板 / 其他观察者）。
@@ -111,11 +109,10 @@ func (s *Scheduler) broadcast() {
 }
 
 // ApplySchedule 热替换周期（面板保存配置后调用）。
-func (s *Scheduler) ApplySchedule(balanceInterval, usageInterval time.Duration, pace Pace) {
+func (s *Scheduler) ApplySchedule(balanceInterval time.Duration, pace Pace) {
 	s.mu.Lock()
 	changed := s.cfg.BalanceRefreshInterval != balanceInterval
 	s.cfg.BalanceRefreshInterval = balanceInterval
-	s.cfg.UsageRefreshInterval = usageInterval
 	s.cfg.BalancePace = pace
 	s.mu.Unlock()
 	if changed {
@@ -134,7 +131,6 @@ func (s *Scheduler) Pace() Pace {
 // Status 返回排程状态。
 type Status struct {
 	BalanceIntervalSec int    `json:"balance_interval_sec,omitempty"`
-	UsageIntervalSec   int    `json:"usage_interval_sec,omitempty"`
 	BalanceNext        string `json:"balance_next,omitempty"`
 	LastBalanceAt      string `json:"last_balance_at,omitempty"`
 }
@@ -145,7 +141,6 @@ func (s *Scheduler) Status() Status {
 	defer s.mu.RUnlock()
 	st := Status{
 		BalanceIntervalSec: int(s.cfg.BalanceRefreshInterval / time.Second),
-		UsageIntervalSec:   int(s.cfg.UsageRefreshInterval / time.Second),
 	}
 	if s.cfg.BalanceRefreshInterval > 0 {
 		st.BalanceNext = time.Now().Add(s.cfg.BalanceRefreshInterval).Format(time.RFC3339)
@@ -156,18 +151,13 @@ func (s *Scheduler) Status() Status {
 	return st
 }
 
-// Run 阻塞直到 ctx 取消：余额刷新循环 + 用量拉取循环。
+// Run 阻塞直到 ctx 取消：余额刷新循环。
 func (s *Scheduler) Run(ctx context.Context) {
 	go s.runLoop(ctx, func() time.Duration {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		return s.cfg.BalanceRefreshInterval
 	}, func() { s.RunBalanceRefresh() })
-	go s.runLoop(ctx, func() time.Duration {
-		s.mu.RLock()
-		defer s.mu.RUnlock()
-		return s.cfg.UsageRefreshInterval
-	}, func() { s.RunUsageRefresh() })
 	<-ctx.Done()
 }
 
@@ -204,12 +194,6 @@ func (s *Scheduler) CatchUp() {
 	s.mu.RUnlock()
 	if en {
 		go s.RunBalanceRefresh()
-	}
-	s.mu.RLock()
-	uen := s.cfg.UsageRefreshInterval > 0
-	s.mu.RUnlock()
-	if uen {
-		go s.RunUsageRefresh()
 	}
 }
 
@@ -302,52 +286,6 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 	}
 	usable := b.CurrentBalance - b.CreditLimit
 	return true, usable <= thresh
-}
-
-// billingCache 最近的账单聚合行（按周期刷新缓存在内存，面板 /panel/api/billing 读它）。
-var billingMu sync.Mutex
-var billingRows []sophnet.BillingRow
-var billingAt time.Time
-var billingErr string
-
-// RunUsageRefresh 拉一轮用量账单（open-apis /usages/billing，需要组织管理员 API Key）。
-// 没有 API Key 的账号跳过（不报错）。
-func (s *Scheduler) RunUsageRefresh() {
-	now := time.Now()
-	begin := now.AddDate(0, 0, -7).UTC().Format("2006-01-02T15:04:05.000Z")
-	end := now.UTC().Format("2006-01-02T15:04:05.000Z")
-	var rows []sophnet.BillingRow
-	var lastErr error
-	for _, st := range s.cfg.Pool.List() {
-		a := s.cfg.Pool.AuthByUID(st.UID)
-		if a == nil || a.APIKeyValue() == "" {
-			continue
-		}
-		list, _, err := s.cfg.Upstream.OpenAPIBilling(a.APIKeyValue(), "day", begin, end, 0, 100)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		rows = append(rows, list...)
-	}
-	billingMu.Lock()
-	billingRows = rows
-	billingAt = now
-	if lastErr != nil {
-		billingErr = lastErr.Error()
-	} else {
-		billingErr = ""
-	}
-	billingMu.Unlock()
-}
-
-// BillingSnapshot 返回最近一次拉取的账单快照。
-func BillingSnapshot() (rows []sophnet.BillingRow, at time.Time, errMsg string) {
-	billingMu.Lock()
-	defer billingMu.Unlock()
-	cp := make([]sophnet.BillingRow, len(billingRows))
-	copy(cp, billingRows)
-	return cp, billingAt, billingErr
 }
 
 // SetOnBalance 设置余额刷新回调（面板在构建后注入，用于把余额写入概览/余额视图）。
