@@ -52,6 +52,7 @@ type Service struct {
 }
 
 // APIKey 项目下的 API Key 条目。
+// 注意：上游列表里的 apikey 是打码串（如 scak****zRfA），拿不到完整明文。
 type APIKey struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -60,6 +61,8 @@ type APIKey struct {
 	Creator    string `json:"creator,omitempty"`
 	CreatedAt  string `json:"createdAt,omitempty"`
 	LastUsedAt string `json:"lastUsedAt,omitempty"`
+	// InGateway 由面板按本地 api_key 拨款后标注：这行是否就是网关正在用的 Key。
+	InGateway bool `json:"in_gateway,omitempty"`
 }
 
 // OrgList 拉账号加入的组织列表（GET /api/orgs/joined-org）。
@@ -147,8 +150,8 @@ func (c *Client) KeyList(token, projectID string) ([]APIKey, error) {
 			Name:       text(m, "name"),
 			Key:        text(m, "apikey", "apiKey"),
 			Status:     text(m, "status"),
-			Creator:    text(m, "creator", "createUser", "createBy"),
-			CreatedAt:  text(m, "createTime", "createdAt"),
+			Creator:    text(m, "creator", "creatorName", "createUser", "createBy"),
+			CreatedAt:  text(m, "createdAt", "createTime"),
 			LastUsedAt: text(m, "lastUsedTime", "lastUsedAt"),
 		}
 		out = append(out, k)
@@ -691,4 +694,146 @@ func (c *Client) BillingOf(token, orgID, beginTime, endTime string) (*Billing, e
 		return nil, err
 	}
 	return &b, nil
+}
+
+// UserMe 是 /api/sys/user/me 的 result（用户中心资料：绑定、认证、创建时间）。
+type UserMe struct {
+	Name              string `json:"name"`
+	Email             string `json:"email"`
+	PhoneNumber       string `json:"phoneNumber"`
+	HasPassword       bool   `json:"hasPassword"`
+	WechatBindFlag    string `json:"wechatBindFlag"`
+	WechatNickname    string `json:"wechatNickname"`
+	AlipayBindFlag    string `json:"alipayBindFlag"`
+	AlipayNickname    string `json:"alipayNickname"`
+	CertificationUUID string `json:"certificationUuid"`
+	DualPassword      bool   `json:"dualPasswordEnabled"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+// UserMeOf 查用户中心资料（GET /api/sys/user/me，会话 token）。
+func (c *Client) UserMeOf(token string) (*UserMe, error) {
+	if token == "" {
+		return nil, &Error{Kind: ErrSessionDead, Status: 401, Msg: "缺少会话 token"}
+	}
+	obj, status, raw, err := c.accountJSON(http.MethodGet, "/api/sys/user/me", nil, token)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 400 || obj == nil {
+		return nil, &Error{Kind: Classify(status, string(raw)), Status: status, Msg: "拉取用户资料失败"}
+	}
+	return &UserMe{
+		Name:              text(obj, "name"),
+		Email:             text(obj, "email"),
+		PhoneNumber:       text(obj, "phoneNumber"),
+		HasPassword:       boolVal(obj["hasPassword"]),
+		WechatBindFlag:    text(obj, "wechatBindFlag"),
+		WechatNickname:    text(obj, "wechatNickname"),
+		AlipayBindFlag:    text(obj, "alipayBindFlag"),
+		AlipayNickname:    text(obj, "alipayNickname"),
+		CertificationUUID: text(obj, "certificationUuid"),
+		DualPassword:      boolVal(obj["dualPasswordEnabled"]),
+		CreatedAt:         text(obj, "createdAt"),
+	}, nil
+}
+
+// BalanceChange 是余额流水一行（/api/orgs/{org}/balance/details）。
+// changeType: user-recharge / deduction / system-gift / system-adjust / prepaid-card-recharge 等。
+type BalanceChange struct {
+	TransNo        string  `json:"transNo"`
+	ChangeType     string  `json:"changeType"`
+	ChangeAmount   float64 `json:"changeAmount"`
+	CurrentBalance float64 `json:"currentBalance"`
+	CurrentWithout float64 `json:"currentBalanceWithoutGift"`
+	PaymentMethod  string  `json:"paymentMethod,omitempty"`
+	Des            string  `json:"des,omitempty"`
+	CreatedAt      string  `json:"createdAt,omitempty"`
+}
+
+// BalanceDetailsPage 余额流水分页结果。
+type BalanceDetailsPage struct {
+	Total int             `json:"total"`
+	Pages int             `json:"pages"`
+	Page  int             `json:"page"`
+	Size  int             `json:"size"`
+	List  []BalanceChange `json:"list"`
+}
+
+// BalanceDetailsOf 查组织余额流水（GET /api/orgs/{org}/balance/details?pageNum&pageSize）。
+func (c *Client) BalanceDetailsOf(token, orgID string, pageNum, pageSize int) (*BalanceDetailsPage, error) {
+	if token == "" || orgID == "" {
+		return nil, &Error{Kind: ErrClient, Status: 400, Msg: "缺少参数"}
+	}
+	if pageNum <= 0 {
+		pageNum = 1
+	}
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 20
+	}
+	q := url.Values{}
+	q.Set("pageNum", strconv.Itoa(pageNum))
+	q.Set("pageSize", strconv.Itoa(pageSize))
+	obj, status, raw, err := c.accountJSON(http.MethodGet, "/api/orgs/"+url.PathEscape(orgID)+"/balance/details?"+q.Encode(), nil, token)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 400 || obj == nil {
+		return nil, &Error{Kind: Classify(status, string(raw)), Status: status, Msg: "拉取余额流水失败"}
+	}
+	out := &BalanceDetailsPage{
+		Total: int(ftext(obj, "total")),
+		Pages: int(ftext(obj, "pages")),
+		Page:  int(ftext(obj, "pageNum")),
+		Size:  int(ftext(obj, "pageSize")),
+	}
+	for _, m := range listOf(obj) {
+		out.List = append(out.List, BalanceChange{
+			TransNo:        text(m, "transNo"),
+			ChangeType:     text(m, "changeType"),
+			ChangeAmount:   ftext(m, "changeAmount"),
+			CurrentBalance: ftext(m, "currentBalance"),
+			CurrentWithout: ftext(m, "currentBalanceWithoutGift"),
+			PaymentMethod:  text(m, "paymentMethod"),
+			Des:            text(m, "des"),
+			CreatedAt:      text(m, "createdAt"),
+		})
+	}
+	if out.List == nil {
+		out.List = []BalanceChange{}
+	}
+	return out, nil
+}
+
+// BillingMonth 是 /api/orgs/{org}/billing_month 的月度费用趋势（近 N 个月）。
+type BillingMonth struct {
+	Months    []string  `json:"months"`
+	TotalCost []float64 `json:"totalCost"`
+}
+
+// BillingMonthOf 查月度费用趋势（GET /api/orgs/{org}/billing_month?beginTime&endTime，月初日期）。
+func (c *Client) BillingMonthOf(token, orgID, beginTime, endTime string) (*BillingMonth, error) {
+	if token == "" || orgID == "" {
+		return nil, &Error{Kind: ErrClient, Status: 400, Msg: "缺少参数"}
+	}
+	q := url.Values{}
+	if beginTime != "" {
+		q.Set("beginTime", beginTime)
+	}
+	if endTime != "" {
+		q.Set("endTime", endTime)
+	}
+	obj, status, raw, err := c.accountJSON(http.MethodGet, "/api/orgs/"+url.PathEscape(orgID)+"/billing_month?"+q.Encode(), nil, token)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 400 || obj == nil {
+		return nil, &Error{Kind: Classify(status, string(raw)), Status: status, Msg: "拉取月度趋势失败"}
+	}
+	raw2, _ := json.Marshal(obj)
+	var bm BillingMonth
+	if err := json.Unmarshal(raw2, &bm); err != nil {
+		return nil, err
+	}
+	return &bm, nil
 }

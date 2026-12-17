@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +61,8 @@ type Panel struct {
 	balanceMu   sync.Mutex
 	lastBalance map[string]*sophnet.Balance
 	balanceAt   map[string]time.Time
+	// balanceAlert 记录哪些账号最近一次刷新触发了「可用余额 ≤ 阈值」预警。
+	balanceAlert map[string]bool
 }
 
 // New 构建面板。
@@ -71,6 +74,7 @@ func New(cfg Config) *Panel {
 		cfg: cfg, mux: http.NewServeMux(), started: time.Now(), logs: cfg.Logs,
 		apiKey: cfg.APIKey, smsAttempts: map[string][]time.Time{},
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
+		balanceAlert: map[string]bool{},
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -89,6 +93,7 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/login/device/start", p.withAuth(p.deviceStart))
 	p.mux.HandleFunc("POST /panel/api/login/device/poll", p.withAuth(p.devicePoll))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/json", p.withAuth(p.accountCredential))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/key", p.withAuth(p.accountKeyGet))
 	p.mux.HandleFunc("POST /panel/api/accounts/import", p.withAuth(p.accountImport))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/refresh", p.withAuth(p.accountRefresh))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/disable", p.withAuth(p.accountDisable))
@@ -98,6 +103,8 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance", p.withAuth(p.accountBalance))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/balance", p.withAuth(p.accountBalance))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key", p.withAuth(p.accountCreateKey))
+	p.mux.HandleFunc("PUT /panel/api/accounts/{uid}/key", p.withAuth(p.accountSetKey))
+	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/key", p.withAuth(p.accountClearKey))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/reauth/options", p.withAuth(p.accountReauthOptions))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reauth/verify", p.withAuth(p.accountReauthVerify))
 
@@ -109,6 +116,9 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/deactivate", p.withAuth(p.accountDeactivate))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/restore", p.withAuth(p.accountRestore))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/keys", p.withAuth(p.accountKeys))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/me", p.withAuth(p.accountMe))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance/details", p.withAuth(p.accountBalanceDetails))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing_month", p.withAuth(p.accountBillingMonth))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/test", p.withAuth(p.accountKeyTest))
 	p.mux.HandleFunc("GET /panel/api/services", p.withAuth(p.servicesView))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
@@ -202,32 +212,113 @@ type accountRow struct {
 	Usage      *usage.Agg       `json:"usage,omitempty"`
 	Balance    *sophnet.Balance `json:"balance,omitempty"`
 	BalancedAt string           `json:"balanced_at,omitempty"`
+	// APIKeyHint 网关在用 Key 的打码形态（前 4 尾 4），永远不回显完整 Key。
+	APIKeyHint string `json:"api_key_hint,omitempty"`
+	// TokenState 会话态：ok / expiring（24h 内到期）/ expired（已过期）/ unknown。
+	TokenState string `json:"token_state,omitempty"`
+	Expires    string `json:"expires,omitempty"`
+	CreatedAt  string `json:"created_at,omitempty"`
+	Note       string `json:"note,omitempty"`
+	// KeyState 闭环状态：ready（网关有可用 Key）/ missing（清楚了但没有 Key）。
+	KeyState string `json:"key_state,omitempty"`
+	// BalanceAlert 最近一次刷新时可用余额（扣信控后）≤ 阈值。
+	BalanceAlert bool `json:"balance_alert,omitempty"`
+}
+
+// maskKey 把 Key 打码成「前 4 + **** + 后 4」；太短整串打码，绝不回显完整值。
+func maskKey(k string) string {
+	k = strings.TrimSpace(k)
+	if k == "" {
+		return ""
+	}
+	if len(k) <= 10 {
+		return "****"
+	}
+	return k[:4] + "****" + k[len(k)-4:]
+}
+
+// tokenStateOf 按 expires 给出会话状态。
+func tokenStateOf(expires string) string {
+	if expires == "" {
+		return "unknown"
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		t, err := time.Parse(layout, expires)
+		if err != nil {
+			continue
+		}
+		now := time.Now()
+		switch {
+		case t.Before(now):
+			return "expired"
+		case t.Before(now.Add(24 * time.Hour)):
+			return "expiring"
+		default:
+			return "ok"
+		}
+	}
+	return "unknown"
 }
 
 func (p *Panel) overview(w http.ResponseWriter, r *http.Request) { p.writeOverview(w) }
 
 func (p *Panel) writeOverview(w http.ResponseWriter) {
 	now := time.Now()
+	nicks := map[string]string{}
+	for _, st := range p.cfg.Pool.List() {
+		if a := p.cfg.Pool.AuthByUID(st.UID); a != nil {
+			if d := a.Snapshot(); d.Nickname != "" {
+				nicks[d.UID] = d.Nickname
+			}
+		}
+	}
+	var usageLife map[string]*usage.Agg
+	if p.cfg.Usage != nil {
+		snap := p.cfg.Usage.Snapshot(0, nicks)
+		usageLife = map[string]*usage.Agg{}
+		for i := range snap.ByAccount {
+			if snap.ByAccount[i].Life != nil {
+				usageLife[snap.ByAccount[i].Key] = snap.ByAccount[i].Life
+			}
+		}
+	}
 	var accounts []accountRow
 	for _, st := range p.cfg.Pool.List() {
-		row := accountRow{Status: st}
+		row := accountRow{Status: st, KeyState: "missing"}
+		if a := p.cfg.Pool.AuthByUID(st.UID); a != nil {
+			d := a.Snapshot()
+			row.APIKeyHint = maskKey(d.APIKey)
+			row.TokenState = tokenStateOf(d.Expires)
+			row.Expires = d.Expires
+			row.CreatedAt = d.CreatedAt
+			row.Note = d.Note
+			if d.APIKey != "" {
+				row.KeyState = "ready"
+			}
+		}
 		p.balanceMu.Lock()
 		row.Balance = p.lastBalance[st.UID]
 		if t, ok := p.balanceAt[st.UID]; ok {
 			row.BalancedAt = t.Format(time.RFC3339)
 		}
+		row.BalanceAlert = p.balanceAlert[st.UID]
 		p.balanceMu.Unlock()
+		if life, ok := usageLife[st.UID]; ok && life != nil {
+			row.Usage = life
+		}
 		accounts = append(accounts, row)
 	}
-	_ = accounts
 	health := "ok"
-	disabled, cooling, inflight := 0, 0, 0
+	disabled, cooling, inflight, ready := 0, 0, 0, 0
 	for _, a := range accounts {
 		if a.Disabled {
 			disabled++
 		}
 		if a.Cooling {
 			cooling++
+		}
+		if a.KeyState == "ready" {
+			ready++
 		}
 		inflight += a.InFlight
 	}
@@ -245,7 +336,7 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 		"accounts":   accounts,
 		"stats": map[string]any{
 			"accounts": len(accounts), "disabled": disabled, "cooling": cooling,
-			"in_flight": inflight,
+			"in_flight": inflight, "keys_ready": ready,
 		},
 		"scheduler":   schedStatus,
 		"api_key_set": p.key() != "",
@@ -286,13 +377,16 @@ func (p *Panel) saveConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart_fields": restart})
 }
 
+// requestLogs 请求记录：支持筛选 + 排序 + 分页。
+// 老调用方（无 page/sort 参数）行为不变：按时间倒序返回最近 limit 条。
 func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 	if p.cfg.RequestLog == nil {
 		writeErr(w, http.StatusNotImplemented, "request logger not available")
 		return
 	}
+	q := r.URL.Query()
 	limit := 200
-	if v := r.URL.Query().Get("limit"); v != "" {
+	if v := q.Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			limit = n
 		}
@@ -300,7 +394,15 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 	if limit > 1000 {
 		limit = 1000
 	}
-	q := r.URL.Query()
+	page := 1
+	if v, err := strconv.Atoi(q.Get("page")); err == nil && v > 0 {
+		page = v
+	}
+	sortKey := q.Get("sort")
+	if sortKey == "" {
+		sortKey = "time"
+	}
+	order := strings.ToLower(q.Get("order"))
 	flt := reqlog.Filter{
 		Outcome:   q.Get("outcome"),
 		Account:   q.Get("account"),
@@ -310,30 +412,96 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 		From:      parseTimeParam(q.Get("from")),
 		To:        parseTimeParam(q.Get("to")),
 	}
+	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
+		flt.Raw = kw
+	}
 	snap := p.cfg.RequestLog.Snapshot()
-	entries, err := p.cfg.RequestLog.ReadArchive(limit, flt)
+	// 统一多读到上限再在内存里排序、切页，避免排序/筛选后分页缺行。
+	readLimit := 1000
+	entries, err := p.cfg.RequestLog.ReadArchive(readLimit, flt)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// 归档关闭、或归档刚启用但分片还没落盘（异步写）时，回落到进程内最近事件，
+	// 否则「请求记录」页会出现「进程内完成 3 条但列表为 0」的空窗。
 	archived := snap.Archive.Enabled
-	if !archived {
+	if archived && len(entries) == 0 && len(snap.Recent) > 0 {
+		entries = make([]reqlog.Event, 0, len(snap.Recent))
+		for _, e := range snap.Recent {
+			if flt.Match(e) {
+				entries = append(entries, e)
+			}
+		}
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time.After(entries[j].Time) })
+		if len(entries) > readLimit && readLimit > 0 {
+			entries = entries[:readLimit]
+		}
+		archived = false
+	} else if !archived {
 		entries = entries[:0]
 		for _, e := range snap.Recent {
 			if flt.Match(e) {
 				entries = append(entries, e)
 			}
 		}
-		if len(entries) > limit {
-			entries = entries[:limit]
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time.After(entries[j].Time) })
+		if len(entries) > readLimit && readLimit > 0 {
+			entries = entries[:readLimit]
 		}
 	}
-	if entries == nil {
-		entries = []reqlog.Event{}
+	total := len(entries)
+	sortEvents(entries, sortKey, order != "" && order != "asc")
+	start := (page - 1) * limit
+	if start > len(entries) {
+		start = len(entries)
+	}
+	end := start + limit
+	if end > len(entries) {
+		end = len(entries)
+	}
+	paged := entries[start:end]
+	if paged == nil {
+		paged = []reqlog.Event{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"metrics": snap, "entries": entries, "limit": limit, "archived": archived,
+		"metrics": snap, "entries": paged, "limit": limit, "total": total,
+		"page": page, "pages": pageCount(total, limit), "archived": archived,
 	})
+}
+
+// sortEvents 按字段排序；desc=true 降序。零值排在同序末位。
+func sortEvents(es []reqlog.Event, key string, desc bool) {
+	less := func(i, j int) bool { return es[i].Time.Before(es[j].Time) }
+	switch key {
+	case "status":
+		less = func(i, j int) bool { return es[i].Status < es[j].Status }
+	case "duration":
+		less = func(i, j int) bool { return es[i].DurationMs < es[j].DurationMs }
+	case "ttfb":
+		less = func(i, j int) bool { return es[i].TTFBMs < es[j].TTFBMs }
+	case "total_tokens", "tokens":
+		less = func(i, j int) bool { return es[i].TotalTokens < es[j].TotalTokens }
+	case "model":
+		less = func(i, j int) bool { return strings.ToLower(es[i].Model) < strings.ToLower(es[j].Model) }
+	case "account":
+		less = func(i, j int) bool { return es[i].Account < es[j].Account }
+	case "path":
+		less = func(i, j int) bool { return es[i].Path < es[j].Path }
+	}
+	sort.SliceStable(es, func(i, j int) bool {
+		if desc {
+			return less(j, i)
+		}
+		return less(i, j)
+	})
+}
+
+func pageCount(total, size int) int {
+	if size <= 0 || total <= 0 {
+		return 0
+	}
+	return (total + size - 1) / size
 }
 
 // parseTimeParam 解析时间区间参数：unix 秒/毫秒 / RFC3339 / 本地 "2006-01-02T15:04"。
@@ -360,7 +528,11 @@ func parseTimeParam(v string) time.Time {
 }
 
 func (p *Panel) logsHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"logs": p.logs.Snapshot()})
+	logs := p.logs.Snapshot()
+	if logs == nil {
+		logs = []LogEntry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
 }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +845,12 @@ func (p *Panel) accountBalance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "balance": b})
 }
 
+// accountCreateKey 为账号建立网关可用的 API Key。
+// 上游列表接口只回打码串、拿不到明文，所以闭环只有两条路：
+//  1. 池里已有账号的 api_key 时先验证它还能用 → 直接复用（幂等，不会重复建 Key）；
+//  2. 没有可用的才调上游创建（明文只回这一次，立即落盘 accounts/<uid>.json 的 api_key）。
+//
+// 上游返回 SUDO_REQUIRED 时回 202 + sudu_required，前端引导走二次验证。
 func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
@@ -683,6 +861,20 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账号不存在")
 		return
 	}
+	// 幂等：已有 Key 且上游验证可用 → 复用，不再新建。
+	if cur := a.APIKeyValue(); cur != "" && strings.TrimSpace(r.URL.Query().Get("force")) != "1" {
+		if status, _ := p.cfg.Upstream.TestAPIKey(cur); status == http.StatusOK {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true, "reused": true, "api_key": cur,
+				"message": "网关已有可用 Key，已复用（未重复创建）",
+			})
+			return
+		}
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
@@ -691,6 +883,8 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "账号没有项目上下文")
 		return
 	}
+	// 走到这里说明本地没有可用 Key（或在 force=1 下强制重建）。上游列表只给打码串，
+	// 无法识别哪一行是本地这把，所以会新建一把；新明文只回这一次，立即落盘。
 	key, err := p.cfg.Upstream.CreateAccountKey(a.TokenValue(), a.ProjectID)
 	if err != nil {
 		var be *sophnet.BusinessError
@@ -705,8 +899,73 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.SetAPIKey(key)
-	_ = a.SaveAtomic()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "api_key": key})
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Key 已创建但落盘失败（未保存，请重试）: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reused": false, "api_key": key, "message": "Key 已创建并写入账号文件"})
+}
+
+// accountSetKey 粘贴录入已有的完整 Key（官方控制台创建的 Key 明文只在创建时展示一次）。
+// 先调 /v1/models 验证 Key 能用，再落盘。body: {api_key}.
+func (p *Panel) accountSetKey(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	var in struct {
+		APIKey string `json:"api_key"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	key := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(in.APIKey), "Bearer "))
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "api_key 必填")
+		return
+	}
+	if len(key) < 12 || len(key) > 512 || strings.ContainsAny(key, " \t\r\n") || strings.Contains(key, "****") {
+		writeErr(w, http.StatusBadRequest, "api_key 格式不对（应为完整 Key，不能只填打码串）")
+		return
+	}
+	if status, msg := p.cfg.Upstream.TestAPIKey(key); status != http.StatusOK {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": false, "saved": false, "status": status, "message": msg,
+			"error": "Key 验证未通过（上游返回 " + strconv.Itoa(status) + "），未保存：" + msg,
+		})
+		return
+	}
+	a.SetAPIKey(key)
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": true, "api_key_hint": maskKey(key), "message": "Key 验证通过并已写入账号文件"})
+}
+
+// accountClearKey 清除账号文件里保存的 Key（只解除网关绑定，不删上游 Key）。
+func (p *Panel) accountClearKey(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	a.SetAPIKey("")
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (p *Panel) accountReauthOptions(w http.ResponseWriter, r *http.Request) {
@@ -808,7 +1067,27 @@ func (p *Panel) accountRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// accountKeyGet 按需返回网关当前绑定的完整 API Key（面板已鉴权），供「查看 / 复制」。
+// 列表类接口（overview）仍只回打码值；完整值只通过本接口按需返回。
+func (p *Panel) accountKeyGet(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	key := a.APIKeyValue()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"uid": uid, "api_key": key, "api_key_hint": maskKey(key),
+	})
+}
+
 // accountKeys 列账号项目下的 API Key（含最后使用时间/状态）。
+// 上游 apikey 字段是打码串（scak****zRfA），拿不到明文；这里标注网关当前绑定的 Key
+// 是否在上游列表里（in_gateway），让「本地 Key ↔ 上游列表项」对得上。
 func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
@@ -817,6 +1096,10 @@ func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 	a := p.cfg.Pool.AuthByUID(uid)
 	if a == nil {
 		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
@@ -828,7 +1111,19 @@ func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": list})
+	localKey := a.APIKeyValue()
+	if list == nil {
+		list = []sophnet.APIKey{}
+	}
+	for i := range list {
+		if localKey != "" && list[i].Key == maskKey(localKey) {
+			list[i].InGateway = true
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"keys": list, "project_id": a.ProjectID,
+		"gateway_key_hint": maskKey(localKey), "gateway_key_set": localKey != "",
+	})
 }
 
 // accountKeyTest 测试账号 API Key 连通性（用 API Key 调 /v1/models）。
@@ -878,11 +1173,127 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "begin": begin, "end": end, "billing": b})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"uid": uid, "begin": begin, "end": end, "billing": b,
+		"projects": billingProjects(b),
+	})
+}
+
+// billingProjects 把月度账单按项目拆成行，每行带日费用/日 token 序列（供前端图表与表格）。
+func billingProjects(b *sophnet.Billing) []map[string]any {
+	if b == nil {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(b.Projects))
+	for _, pr := range b.Projects {
+		pid := fmt.Sprintf("%v", pr["projectId"])
+		name, _ := pr["projectName"].(string)
+		if name == "" {
+			name = pid
+		}
+		cost := b.ProjectCostLists[pid]
+		tok := b.ProjectTokenLists[pid]
+		var sumCost float64
+		var sumTok int64
+		for _, v := range cost {
+			sumCost += v
+		}
+		for _, v := range tok {
+			sumTok += v
+		}
+		out = append(out, map[string]any{
+			"project_id": pid, "name": name, "cost": cost, "tokens": tok,
+			"total_cost": sumCost, "total_tokens": sumTok,
+		})
+	}
+	return out
+}
+
+// accountMe 查账号的用户中心资料（绑定情况 / 实名 / 创建时间）。
+func (p *Panel) accountMe(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	me, err := p.cfg.Upstream.UserMeOf(a.TokenValue())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "me": me})
+}
+
+// accountBalanceDetails 查账号组织余额流水（分页）。
+func (p *Panel) accountBalanceDetails(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	size, _ := strconv.Atoi(q.Get("size"))
+	d, err := p.cfg.Upstream.BalanceDetailsOf(a.TokenValue(), a.OrgID, page, size)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// accountBillingMonth 查账号组织月度费用趋势（近 N 个月，默认 12）。
+func (p *Panel) accountBillingMonth(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	now := time.Now()
+	begin := now.AddDate(0, -11, 0).Format("2006-01-02")
+	end := now.Format("2006-01-02")
+	if v := r.URL.Query().Get("begin"); v != "" {
+		begin = v
+	}
+	if v := r.URL.Query().Get("end"); v != "" {
+		end = v
+	}
+	bm, err := p.cfg.Upstream.BillingMonthOf(a.TokenValue(), a.OrgID, begin, end)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "begin": begin, "end": end, "months": bm.Months, "total_cost": bm.TotalCost})
 }
 
 // servicesView 返回项目已启用服务（账户侧 /orgs/{org}/projects/{pid}/services）。
+// 支持 ?q= 关键词（命中账号 uid / 资源 UUID / 服务名）与服务级扁平分页。
 func (p *Panel) servicesView(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	var out []map[string]any
 	for _, st := range p.cfg.Pool.List() {
 		a := p.cfg.Pool.AuthByUID(st.UID)
@@ -897,6 +1308,17 @@ func (p *Panel) servicesView(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			row["error"] = publicErr(err)
 		} else {
+			if q != "" {
+				filtered := make([]map[string]any, 0, len(list))
+				for _, sv := range list {
+					raw, _ := json.Marshal(sv)
+					if strings.Contains(strings.ToLower(string(raw)), q) || strings.Contains(strings.ToLower(st.UID), q) {
+						filtered = append(filtered, sv)
+					}
+				}
+				list = filtered
+				row["count"] = len(list)
+			}
 			row["services"] = list
 		}
 		out = append(out, row)
@@ -1026,9 +1448,33 @@ func (p *Panel) usageView(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, "usage not available")
 		return
 	}
-	hours, _ := strconv.Atoi(r.URL.Query().Get("hours"))
-	snap := p.cfg.Usage.Snapshot(hours, nil)
+	q := r.URL.Query()
+	hours, _ := strconv.Atoi(q.Get("hours"))
+	nicks := map[string]string{}
+	for _, st := range p.cfg.Pool.List() {
+		if a := p.cfg.Pool.AuthByUID(st.UID); a != nil {
+			if d := a.Snapshot(); d.Nickname != "" {
+				nicks[d.UID] = d.Nickname
+			}
+		}
+	}
+	snap := p.cfg.Usage.Snapshot(hours, nicks)
+	// 关键词筛选：只影响返回的 by_account / by_model 列表，totals/totals 系列保持全量。
+	if kw := strings.ToLower(strings.TrimSpace(q.Get("q"))); kw != "" {
+		snap.ByAccount = filterKeyed(snap.ByAccount, kw)
+		snap.ByModel = filterKeyed(snap.ByModel, kw)
+	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func filterKeyed(list []usage.KeyedAgg, kw string) []usage.KeyedAgg {
+	out := make([]usage.KeyedAgg, 0, len(list))
+	for _, x := range list {
+		if strings.Contains(strings.ToLower(x.Key), kw) || strings.Contains(strings.ToLower(x.Extra), kw) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
@@ -1051,6 +1497,9 @@ func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	p.balanceMu.Lock()
 	p.lastBalance[uid] = b
 	p.balanceAt[uid] = time.Now()
+	// 预警口径与 scheduler 一致：可用余额 = 总余额 − 信控，≤ 阈值即告警。
+	usable := b.CurrentBalance - b.CreditLimit
+	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable <= b.BalanceThreshold
 	p.balanceMu.Unlock()
 }
 

@@ -102,7 +102,7 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 	// SophNet 推理/生图只认 API Key（scak-）；没有带 Key 的账号直接 503 说明。
 	if !h.cfg.Pool.HasAPIKey() {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_api_key",
-			"no account with API Key: 请到面板「API Key」页为账号创建 scak- Key，或把官方控制台创建的 Key 写入 accounts/<uid>.json 的 api_key 字段")
+			"no account with API Key: 请打开面板「账号与Key」页，在账号详情里创建 Key 或粘贴绑定已有的完整 Key（也会写入 accounts/<uid>.json 的 api_key）")
 		return
 	}
 	tried := map[string]bool{}

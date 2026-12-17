@@ -40,6 +40,7 @@
 
 - **账号会话 token** 只能用于账户侧接口（`sophnet.com/api/...`）；**推理 API 只接受 API Key**（`scak-` 前缀，以 `Bearer` 发送）——会话 token 打 `api.sophnet.com` 会得到 `授权信息不正确`。
 - API Key 创建走账户侧 `POST /api/projects/{projectId}/sophcode-apikey`；**首次会返回 SUDO_REQUIRED（HTTP 403 + `status:46001`）**，需要在官方控制台「验证身份」或完成二次验证（`/api/sys/re-auth/*`）后再创建。面板会如实提示。
+- **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key」→ 自动写入 `accounts/<uid>.json` 的 `api_key`（幂等：已有可用 Key 时直接复用不再新建）；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
 - 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`。
 - 没有 API Key 的账号不能推理：`/v1/chat/completions` 会返回 `503 no_api_key` 并给出指引。
 
@@ -134,17 +135,22 @@ docker compose up -d --build
 
 ## 面板
 
-- **概览**：账号数 / 禁用 / 冷却 / 在途 / 健康状态
-- **账号**：短信验证码登录 / 密码登录 / 账号 JSON 导入 / 刷新余额 / 续期 / 启停 / 注销恢复 / 删除
-- **API Key**：创建/复用 `scak-` 账户 Key（`SUDO_REQUIRED` 时提示走二次验证）、Key 列表、连通性测试
-- **余额**：组织余额（充值 / 赠送 / 信控 / 欠费 / 阈值）、数据看板（本月/今日/预测费用、活跃 Key）
-- **模型广场**：模型目录（ID / 名称 / 上下文 / 价格）
-- **用量**：本地台账（请求 / 错误 / tokens / ≈费用，按模型）
-- **请求记录**：逐请求明细（时间/模型/账号/状态/ttfb/耗时/tokens/结果）
-- **服务**：项目已启用服务列表
-- **账单**：月度账单（日费用/Token 趋势）
-- **设置**：`config.json` 热编辑
-- **日志**：运行日志（脱敏）
+面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页、账号详情抽屉，全部事件委托、无外部依赖。
+
+- **概览**：账号数 / 可用 Key / 总余额 / 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（上下次刷新时间）、余额预警提示
+- **账号与 Key**（融合）：账号池列表（搜索、状态筛选、排序、分页），点击进入详情抽屉：
+  - 账号信息与状态、余额刷新、续期、启停/清冷却、注销/恢复/删除、导出 JSON
+  - **Key 闭环**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时内嵌二次验证 OTP 流程）、粘贴已有完整 Key 验证并绑定、连通性测试、解除绑定
+  - 上游项目 Key 列表（打码展示，标注「正在使用」的条目）、本月费用概览
+  - 添加账号：短信验证码登录 / 密码登录 / 账号 JSON 导入 / 设备授权
+- **模型广场**：模型目录（搜索、能力筛选、排序、分页；上下文/输出/价格）
+- **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）
+- **请求记录**：服务端筛选（关键词/账号/模型/结果/时间区间）+ 排序 + 分页，指标卡，单条详情
+- **月度账单**：按账号 + 日期区间查询、费用/Token 柱状图、近 12 个月费用趋势、按项目汇总、按日明细（筛选/排序/分页）
+- **余额看板**：数据看板 KPI（可切换账号）、组织余额表（排序/搜索/分页）、设置余额提醒阈值、一键刷新全部、余额流水
+- **项目服务**：各账号项目已启用服务（搜索、排序、分页）
+- **系统设置**：分组可视化表单（服务器/上游/池与熔断/冷却/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
+- **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
 ---
 
@@ -158,15 +164,21 @@ docker compose up -d --build
 | POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |
+| GET | `/panel/api/accounts/{uid}/key` | 查看完整网关 Key（仅面板鉴权后可取，按需揭示/复制） |
+| GET | `/panel/api/accounts/{uid}/me` | 用户中心资料（邮箱/微信/支付宝/实名/密码状态） |
+| GET | `/panel/api/accounts/{uid}/balance/details` | 组织余额流水（`?page=&size=` 分页） |
+| GET | `/panel/api/accounts/{uid}/billing_month` | 月度费用趋势（近 12 个月） |
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间） |
 | POST | `/panel/api/accounts/{uid}/key/test` | 用 API Key 测连通性 |
 | POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
-| GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`） |
+| GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/services` | 项目已启用服务列表 |
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
 | POST | `/panel/api/accounts/{uid}/disable` / `enable` / `remove` / `clear-cooldown` | 账号操作 |
 | GET/POST | `/panel/api/accounts/{uid}/balance` | 刷新余额 |
-| POST | `/panel/api/accounts/{uid}/key` | 创建/复用账户 API Key（SUDO_REQUIRED 时返回 202 + `sudu_required`） |
+| POST | `/panel/api/accounts/{uid}/key` | 创建/复用账户 API Key（已有可用 Key 时复用；`?force=1` 强制新建；SUDO_REQUIRED 时返回 202 + `sudu_required`） |
+| PUT | `/panel/api/accounts/{uid}/key` | 粘贴绑定已有完整 Key（`{api_key}`，先验证再落盘） |
+| DELETE | `/panel/api/accounts/{uid}/key` | 解除网关绑定（不删上游 Key） |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
 | POST | `/panel/api/accounts/{uid}/reauth/verify` | 提交二次验证（OTP/密码） |
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
@@ -176,7 +188,7 @@ docker compose up -d --build
 | GET | `/panel/api/models` | 模型目录（自动刷新） |
 | GET | `/panel/api/usage` | 本地用量台账（显示 ≈费用） |
 | GET | `/panel/api/billing` | open-apis 账单快照（需 API Key；`?refresh=1` 触发拉取） |
-| GET | `/panel/api/request_logs` | 请求记录（筛选） |
+| GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/from/to` 筛选，`sort/order/page/limit` 排序分页） |
 | GET | `/panel/api/logs` | 运行日志 |
 | GET/POST | `/panel/api/config` | 配置读写（热生效） |
 

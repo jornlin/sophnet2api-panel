@@ -104,6 +104,8 @@ type Filter struct {
 	UserAgent string
 	From      time.Time
 	To        time.Time
+	// Raw 关键词：命中任意文本字段（request_id / path / model / account / outcome / ip / ua）。
+	Raw string
 }
 
 // ArchiveStats 归档存储状态。
@@ -626,6 +628,12 @@ func (f Filter) match(e Event) bool {
 	}
 	if !f.To.IsZero() && e.Time.After(f.To) {
 		return false
+	}
+	if f.Raw != "" {
+		hay := e.RequestID + " " + e.Path + " " + e.Model + " " + e.Account + " " + e.Outcome + " " + e.ClientIP + " " + e.UserAgent
+		if !containsFold(hay, f.Raw) {
+			return false
+		}
 	}
 	return true
 }

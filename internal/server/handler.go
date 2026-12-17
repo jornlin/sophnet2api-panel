@@ -486,7 +486,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 直接给清楚的 503，避免逐个账号打上游 401 再把它们记成失效。
 	if !h.cfg.Pool.HasAPIKey() {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_api_key",
-			"no account with API Key: 请到面板「API Key」页为账号创建 scak- Key，或把官方控制台创建的 Key 写入 accounts/<uid>.json 的 api_key 字段")
+			"no account with API Key: 请打开面板「账号与Key」页，在账号详情里创建 Key 或粘贴绑定已有的完整 Key（也会写入 accounts/<uid>.json 的 api_key）")
 		return
 	}
 
@@ -732,7 +732,7 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 	if acct.APIKeyValue() == "" {
 		// 选号已优先选带 Key 的账号；走到这里说明所有候选都没 Key（或只在 held-key 账号间轮转）。
 		return false, &sophnet.Error{Kind: sophnet.ErrNone, Status: 503,
-			Msg: "该账号没有 API Key（scak-）：请到面板「API Key」页创建（需二次验证）或在官方控制台创建后写入 accounts/<uid>.json 的 api_key 字段"}
+			Msg: "该账号没有 API Key（scak-）：请在面板「账号与Key」页账号详情里创建 Key（可能需二次验证）或粘贴绑定已有完整 Key"}
 	}
 	attemptStart := time.Now()
 	// 标题带本请求的 rid：上游把它写进扣费流水（「任务消耗 · req-xxxx」），

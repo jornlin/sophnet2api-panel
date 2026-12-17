@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
+	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 )
 
@@ -161,5 +163,200 @@ func TestAccountBalanceRouteAcceptsPOST(t *testing.T) {
 	// 账号无 org 上下文且上游不可达 → 502（但绝不能是 404/405 路由缺失）。
 	if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
 		t.Fatalf("balance route missing: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMaskKey(t *testing.T) {
+	cases := map[string]string{"": "", "short": "****", "scak-1234567890abcd": "scak****abcd", "0123456789": "****"}
+	for in, want := range cases {
+		if got := maskKey(in); got != want {
+			t.Errorf("maskKey(%q)=%q want %q", in, got, want)
+		}
+	}
+}
+
+func TestAccountKeySetAndClear(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New("")
+	up := sophnet.New()
+	pn := New(Config{Pool: p, Upstream: up, AuthDir: dir, APIKey: ""})
+	raw := `{"token":"tok","refreshToken":"rt","uid":"100001"}`
+	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %d", rec.Code)
+	}
+	// 空 Key 拒收
+	rec := doPanel(t, pn, http.MethodPut, "/panel/api/accounts/100001/key", `{"api_key":""}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty key should 400, got %d", rec.Code)
+	}
+	// 只填打码串（含 ****）拒收
+	rec = doPanel(t, pn, http.MethodPut, "/panel/api/accounts/100001/key", `{"api_key":"scak****zRfA"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("masked key should 400, got %d %s", rec.Code, rec.Body.String())
+	}
+	// 清除：无 Key 也能成功返回 ok
+	if rec := doPanel(t, pn, http.MethodDelete, "/panel/api/accounts/100001/key", ""); rec.Code != http.StatusOK {
+		t.Fatalf("clear: %d", rec.Code)
+	}
+	// 概览带 key_state / token_state，且不回显完整 key
+	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	if !strings.Contains(rec.Body.String(), `"key_state":"missing"`) || !strings.Contains(rec.Body.String(), `"token_state":"unknown"`) {
+		t.Fatalf("overview missing key_state: %s", rec.Body.String())
+	}
+}
+
+func TestOverviewMasksAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New("")
+	pn := New(Config{Pool: p, Upstream: sophnet.New(), AuthDir: dir, APIKey: ""})
+	raw := `{"token":"tok","refreshToken":"rt","uid":"100001","api_key":"scak-secretvalue1234","expires":"2030-01-01T00:00:00Z"}`
+	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %d", rec.Code)
+	}
+	rec := doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	body := rec.Body.String()
+	if strings.Contains(body, "scak-secretvalue1234") {
+		t.Fatalf("overview leaks full api key: %s", body)
+	}
+	if !strings.Contains(body, `"api_key_hint":"scak****1234"`) || !strings.Contains(body, `"key_state":"ready"`) {
+		t.Fatalf("overview missing hint/state: %s", body)
+	}
+	if !strings.Contains(body, `"keys_ready":1`) {
+		t.Fatalf("stats missing keys_ready: %s", body)
+	}
+}
+
+func TestRequestLogsSortAndPage(t *testing.T) {
+	p := newTestPanel(t)
+	rec := doPanel(t, p, http.MethodGet, "/panel/api/request_logs?limit=5&page=2&sort=duration&order=desc", "")
+	// 无 RequestLog 配置时仍是 501（路由存在，不 404/405）
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("expected 501, got %d", rec.Code)
+	}
+}
+
+func TestRequestLogsFilterSortPage(t *testing.T) {
+	rl := reqlog.New(reqlog.Config{Enabled: false})
+	defer rl.Close()
+	p := pool.New("")
+	pn := New(Config{Pool: p, Upstream: sophnet.New(), RequestLog: rl, AuthDir: t.TempDir()})
+	base := time.Now().Add(-time.Minute)
+	rl.Record(reqlog.Event{Time: base, RequestID: "a", Path: "/v1/chat/completions", Account: "u1", Model: "m1", Status: 200, OK: true, Outcome: "success", DurationMs: 100})
+	rl.Record(reqlog.Event{Time: base.Add(time.Second), RequestID: "b", Path: "/v1/messages", Account: "u2", Model: "m2", Status: 429, OK: false, Outcome: "rate_limited", DurationMs: 300})
+	rl.Record(reqlog.Event{Time: base.Add(2 * time.Second), RequestID: "c", Path: "/v1/chat/completions", Account: "u1", Model: "m2", Status: 500, OK: false, Outcome: "upstream_error", DurationMs: 200})
+	get := func(q string) map[string]any {
+		rec := doPanel(t, pn, http.MethodGet, "/panel/api/request_logs?"+q, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request_logs %s: %d %s", q, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := get("limit=2&page=1&sort=duration&order=desc")
+	if out["total"].(float64) != 3 || len(out["entries"].([]any)) != 2 {
+		t.Fatalf("page1: total=%v len=%v", out["total"], len(out["entries"].([]any)))
+	}
+	first := out["entries"].([]any)[0].(map[string]any)
+	if first["request_id"] != "b" {
+		t.Fatalf("expected duration-desc first=b, got %v", first["request_id"])
+	}
+	out = get("limit=2&page=2&sort=duration&order=desc")
+	if ents := out["entries"].([]any); len(ents) != 1 || ents[0].(map[string]any)["request_id"] != "a" {
+		t.Fatalf("page2 wrong: %v", out["entries"])
+	}
+	out = get("q=upstream_error")
+	if out["total"].(float64) != 1 {
+		t.Fatalf("raw keyword filter failed: %v", out["total"])
+	}
+	out = get("outcome=rate_limited")
+	if out["total"].(float64) != 1 {
+		t.Fatalf("outcome filter failed: %v", out["total"])
+	}
+}
+
+func TestAccountKeyGetReturnsFullKey(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New("")
+	pn := New(Config{Pool: p, Upstream: sophnet.New(), AuthDir: dir, APIKey: "secret"})
+	raw := `{"token":"tok","refreshToken":"rt","uid":"100001","api_key":"scak-fullsecret5678"}`
+	req := httptest.NewRequest(http.MethodPost, "/panel/api/accounts/import", strings.NewReader(raw))
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer secret")
+	rec := httptest.NewRecorder()
+	pn.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+	}
+	// 未鉴权不能拿完整 Key
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/panel/api/accounts/100001/key", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	pn.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without auth, got %d", rec.Code)
+	}
+	// 鉴权后可拿完整 Key
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/panel/api/accounts/100001/key", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer secret")
+	pn.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"api_key":"scak-fullsecret5678"`) {
+		t.Fatalf("GET key: %d %s", rec.Code, rec.Body.String())
+	}
+	// 未绑定 Key 的账号返回空串
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/panel/api/accounts/999/key", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer secret")
+	pn.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing account should 404, got %d", rec.Code)
+	}
+}
+
+func TestBalanceAlertFlagInOverview(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New("")
+	pn := New(Config{Pool: p, Upstream: sophnet.New(), AuthDir: dir, APIKey: ""})
+	raw := `{"token":"tok","refreshToken":"rt","uid":"100001","api_key":"scak-key12345678"}`
+	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %d", rec.Code)
+	}
+	// 可用余额 = 总余额 − 信控。100 − 100 = 0 ≤ 阈值 10 → 预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 100, CreditLimit: 100, BalanceThreshold: 10})
+	rec := doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	if !strings.Contains(rec.Body.String(), `"balance_alert":true`) {
+		t.Fatalf("expected balance_alert true: %s", rec.Body.String())
+	}
+	// 余额充足 → 不预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 500, CreditLimit: 100, BalanceThreshold: 10})
+	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	if strings.Contains(rec.Body.String(), `"balance_alert":true`) {
+		t.Fatalf("expected no balance_alert: %s", rec.Body.String())
+	}
+}
+
+func TestNewEndpointsRegistered(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New("")
+	pn := New(Config{Pool: p, Upstream: sophnet.New(), AuthDir: dir, APIKey: ""})
+	raw := `{"token":"tok","refreshToken":"rt","uid":"100001","org_id":"200001","project_id":"300001"}`
+	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %d", rec.Code)
+	}
+	// 路由存在（上游不可达会 502，但绝不能 404/405）
+	for _, path := range []string{
+		"/panel/api/accounts/100001/me",
+		"/panel/api/accounts/100001/balance/details?page=1&size=5",
+		"/panel/api/accounts/100001/billing_month",
+	} {
+		rec := doPanel(t, pn, http.MethodGet, path, "")
+		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Fatalf("route missing: %s → %d", path, rec.Code)
+		}
 	}
 }
