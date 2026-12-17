@@ -1,0 +1,59 @@
+{
+  "listen": "127.0.0.1:7867",
+  "api_key": "",
+  "auth_dir": "./accounts",
+  "state_file": "./data/state.json",
+  "default_model": "DeepSeek-Flash",
+  "cooldown": {
+    "plan_credit": "12h",
+    "soft_rate": "10s",
+    "soft_rate_max": "60s"
+  },
+  "schedule": {
+    "balance_refresh_enabled": true,
+    "balance_refresh_minutes": 5,
+    "usage_pull_enabled": true,
+    "usage_pull_minutes": 10,
+    "balance_refresh": {
+      "concurrency": 1,
+      "gap_min_seconds": 1,
+      "gap_max_seconds": 2
+    }
+  },
+  "upstream": {
+    "timeout_seconds": 120,
+    "header_timeout_seconds": 120,
+    "idle_timeout_seconds": 300,
+    "user_agent": "sophnet2api-panel",
+    "llm_base": "https://api.sophnet.com",
+    "manage_base": "https://www.sophnet.com/api/open-apis",
+    "account_base": "https://sophnet.com"
+  },
+  "pool": {
+    "max_in_flight": 3,
+    "breaker_threshold": 3,
+    "breaker_cooldown": "10m",
+    "breaker_cooldown_max": "2h",
+    "degrade_threshold": 5,
+    "degrade_cooldown": "10m",
+    "degrade_cooldown_max": "2h",
+    "idle_weight_per_hour": 0.5,
+    "idle_weight_max": 5
+  },
+  "session_sticky": {
+    "enabled": true,
+    "ttl": "30m",
+    "gc_interval": "5m"
+  },
+  "prompt": {
+    "mode": "passthrough",
+    "file": ""
+  },
+  "logging": {
+    "request_client_info": true,
+    "request_archive_enabled": true,
+    "request_archive_dir": "",
+    "request_archive_retention_days": 7,
+    "request_archive_max_mb": 64
+  }
+}

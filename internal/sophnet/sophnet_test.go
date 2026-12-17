@@ -1,0 +1,114 @@
+package sophnet
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jornlin/sophnet2api-panel/internal/auth"
+)
+
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   ErrKind
+	}{
+		{"401", 401, `授权信息不正确`, ErrSessionDead},
+		{"20012 key invalid", 200, `{"status":20012,"message":"请设置有效的ApiKey","error":{"code":"APIKEY_ERROR"}}`, ErrSessionDead},
+		{"quota", 402, `{"message":"insufficient credit balance"}`, ErrPlanLimit},
+		{"quota 403", 403, `{"message":"积分不足，服务繁忙"}`, ErrPlanLimit},
+		{"403 busy", 403, `{"message":"model is queued","serviceAvailable":false}`, ErrBusy},
+		{"403 client", 403, `{"message":"insufficient permissions to access this resource"}`, ErrClient},
+		{"429 queue", 429, `{"message":"busy","serviceAvailable":false}`, ErrBusy},
+		{"429 rate", 429, `slow down`, ErrSoftRate},
+		{"404", 404, `not found`, ErrNotFound},
+		{"502", 502, `bad gateway`, ErrGateway},
+		{"500", 500, `internal error`, ErrServer},
+		{"400", 400, `{"error":{"message":"bad param"}}`, ErrClient},
+		{"200", 200, `{}`, ErrNone},
+	}
+	for _, c := range cases {
+		if got := Classify(c.status, c.body); got != c.want {
+			t.Errorf("%s: Classify(%d) = %v, want %v", c.name, c.status, got, c.want)
+		}
+	}
+}
+
+func TestParseEnvelopeStatusZero(t *testing.T) {
+	obj, err := parseEnvelope([]byte(`{"status":0,"message":"请求成功","result":{"id":"100001"}}`))
+	if err != nil {
+		t.Fatalf("parseEnvelope: %v", err)
+	}
+	if obj["id"] != "100001" {
+		t.Errorf("result not unwrapped: %v", obj)
+	}
+}
+
+func TestParseEnvelopeBusinessError(t *testing.T) {
+	_, err := parseEnvelope([]byte(`{"status":20012,"message":"请设置有效的ApiKey","error":{"code":"APIKEY_ERROR"}}`))
+	if err == nil {
+		t.Fatal("expected business error")
+	}
+	be, ok := err.(*BusinessError)
+	if !ok || be.Code != 20012 {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+func TestIsSudoRequired(t *testing.T) {
+	if !isSudoRequired(403, []byte(`{"status":46001,"message":"请重新验证身份后继续操作","error":{"code":"SUDO_REQUIRED"}}`)) {
+		t.Fatal("SUDO_REQUIRED not detected")
+	}
+	if isSudoRequired(403, []byte(`{"message":"other"}`)) {
+		t.Fatal("false positive")
+	}
+}
+
+func TestLoginEnvelope(t *testing.T) {
+	lr := loginEnvelope(map[string]any{
+		"token": "tok", "expires": "2026-12-17T16:35:50+08:00",
+		"refreshToken": "rt", "refreshExpires": "2026-12-31T06:35:50+00:00",
+		"isFirstLogin": false,
+		"userInfo":     map[string]any{"id": float64(100001), "name": "测试用户"},
+	})
+	if lr == nil || lr.Token != "tok" || lr.RefreshToken != "rt" || lr.UserInfo["name"] != "测试用户" {
+		t.Fatalf("loginEnvelope = %+v", lr)
+	}
+}
+
+func TestDeltaFrameOf(t *testing.T) {
+	raw := []byte(`{"id":"x","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
+	out := deltaFrameOf(raw)
+	if len(out) == 0 {
+		t.Fatal("empty")
+	}
+	ev := parseSSELine(string(out))
+	if ev.Kind != sseChunk {
+		t.Fatalf("not chunk: %+v", ev)
+	}
+	choices, _ := ev.Chunk["choices"].([]any)
+	ch := choices[0].(map[string]any)
+	if _, ok := ch["delta"]; !ok {
+		t.Fatalf("delta missing: %v", ch)
+	}
+}
+
+// 有 API Key 时不再在请求链路上续期会话（推理用 API Key）。
+func TestRefreshTokenIfNeededSkipsWithAPIKey(t *testing.T) {
+	c := New()
+	a := &auth.Auth{Data: auth.Data{UID: "u", Token: "tok", RefreshToken: "rt", APIKey: "scak-x",
+		Expires: "2020-01-01T00:00:00Z"}}
+	refreshed, err := c.RefreshTokenIfNeeded(a, time.Minute)
+	if err != nil || refreshed {
+		t.Fatalf("should skip refresh when API key present: refreshed=%v err=%v", refreshed, err)
+	}
+}
+
+func TestEnsureSessionReturnsNilWithoutRefreshToken(t *testing.T) {
+	c := New()
+	a := &auth.Auth{Data: auth.Data{UID: "u", Token: "tok", Expires: "2099-01-01T00:00:00Z"}}
+	if err := c.EnsureSession(a); err != nil {
+		t.Fatalf("EnsureSession = %v", err)
+	}
+}

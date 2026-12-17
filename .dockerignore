@@ -1,0 +1,14 @@
+accounts/
+data/
+docs/
+*.key
+*.pem
+.git/
+.gitignore
+README.md
+config.json
+.env
+*.tmp
+__pycache__/
+sophnet2api
+sophnet2api.exe
