@@ -172,6 +172,31 @@ func (c *Client) CreateAccountKey(token, projectID string) (string, error) {
 	return key, nil
 }
 
+// DeleteAccountKey 删除项目下的 API Key（DELETE /api/projects/apikey/{id}）。
+// 实测（官网前端同款路径）：成功返回 {status:0,result:null}；若 Key 正被 Sophclaw 服务使用会返回业务错误。
+// 注意：必须传上游列表里的数字 id，不能用打码值。
+func (c *Client) DeleteAccountKey(token, id string) error {
+	obj, status, raw, err := c.accountJSON(http.MethodDelete, "/api/projects/apikey/"+url.PathEscape(id), nil, token)
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		// 删除和其它写操作一样可能要求二次验证（sudo required）：
+		// HTTP 403 + {status:46001, error:{code:"SUDO_REQUIRED"}}；转成 BusinessError 让上层引导重验证。
+		if isSudoRequired(status, raw) {
+			return &BusinessError{Code: 46001, Message: "请重新验证身份后继续操作"}
+		}
+		kind := Classify(status, string(raw))
+		if kind == ErrSessionDead {
+			return &Error{Kind: ErrSessionDead, Status: 401, Msg: "登录态失效，请重新登录"}
+		}
+		return &Error{Kind: kind, Status: status, Msg: "删除 API Key 失败"}
+	}
+	// result 为 null，obj 为 nil 也算成功；但业务外壳 status!=0 会被 accountJSON 转成 BusinessError。
+	_ = obj
+	return nil
+}
+
 // listOf 从 result 对象里取列表（result 可能是数组或 {list:[...]} 或 {items}）。
 func listOf(obj map[string]any) []map[string]any {
 	if obj == nil {

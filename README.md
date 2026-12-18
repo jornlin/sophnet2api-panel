@@ -141,7 +141,7 @@ docker compose up -d --build
 - **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量多维筛选、排序、分页），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
   - 概览：可用余额/累计用量/会话剩余/创建时间，账号信息与操作（续期、刷新余额、启停、清冷却、注销、恢复、删除、邀请奖励）
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
-  - **Key 与项目**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表，网关在用的行高亮并带行内 查看/复制/测试/解绑，其余本地已保存的 Key 可 查看/复制/测试/设为在用/移除记录；上游只返回打码值，本地保存的明文不丢
+  - **Key 与项目**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表，网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
   - **资料**：账号密码（保存/查看/复制/清除）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入 / 短信登录（暂不可用） / 密码登录（暂不可用）
@@ -192,6 +192,8 @@ docker compose up -d --build
 | DELETE | `/panel/api/accounts/{uid}/key` | 解除网关绑定（不删上游 Key） |
 | POST | `/panel/api/accounts/{uid}/key/use?hint=` | 切换网关使用的本地保存 Key（按打码值 hint） |
 | DELETE | `/panel/api/accounts/{uid}/key/record?hint=` | 移除本地保存的 Key 记录（不删上游 Key） |
+| DELETE | `/panel/api/accounts/{uid}/keys/{id}` | 从上游删除项目 API Key（`DELETE /api/projects/apikey/{id}`）并清理本地记录；网关在用 Key 拒绝删除；上游要求二次验证时返回 202 + `sudu_required` |
+| POST | `/panel/api/accounts/{uid}/keys/{id}/with-reauth` | 二次验证后一步删除 API Key（`{method,channel,code,password}`） |
 | GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除账号登录密码 |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
 | POST | `/panel/api/accounts/{uid}/reauth/verify` | 提交二次验证（OTP/密码） |

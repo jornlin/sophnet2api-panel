@@ -127,6 +127,8 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/deactivate", p.withAuth(p.accountDeactivate))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/restore", p.withAuth(p.accountRestore))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/keys", p.withAuth(p.accountKeys))
+	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/keys/{id}", p.withAuth(p.accountKeyDelete))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/keys/{id}/with-reauth", p.withAuth(p.accountKeyDeleteWithReauth))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/me", p.withAuth(p.accountMe))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance/details", p.withAuth(p.accountBalanceDetails))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing_month", p.withAuth(p.accountBillingMonth))
@@ -1349,6 +1351,7 @@ func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	// 每行上游条目对照本地明文（按打码值匹配）：标出网关在用 & 本地有明文的行。
 	// 用打码值 hint 标识本地 Key（index 会随切换漂移，不可用）。
+	// 上游列表按 id 删除；网关在用的那把行内高亮（删前前端二次确认）。
 	type keyRow struct {
 		sophnet.APIKey
 		HasLocal bool `json:"has_local,omitempty"`
@@ -1372,6 +1375,152 @@ func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 		"gateway_key_hint": maskKey(localKey), "gateway_key_set": localKey != "",
 		"local_keys": len(localKeys),
 	})
+}
+
+// accountKeyDelete 删除账号项目下的一把上游 API Key（DELETE /api/projects/apikey/{id}）。
+// 同时清理本地保存的明文记录（api_key / api_keys 里打码值匹配的那把），避免本地残留失效 Key。
+// 安全约束：不允许删除网关当前在用的 Key，需先切换或解绑，避免推理链路被意外打断。
+// 上游首次删除会要求二次验证（SUDO_REQUIRED 46001），此时返回 202 + sudu_required，前端走重验证弹窗。
+func (p *Panel) accountKeyDelete(w http.ResponseWriter, r *http.Request) {
+	result, err := p.deleteAccountKeyCore(r)
+	if err != nil {
+		writeKeyDeleteErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// accountKeyDeleteWithReauth 二次验证 + 删除 API Key 一步完成。
+// body: {method:OTP|PASSWORD, channel, code, password}。
+func (p *Panel) accountKeyDeleteWithReauth(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	var in struct {
+		Method   string `json:"method"`
+		Channel  string `json:"channel"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	if in.Method == "" {
+		in.Method = "OTP"
+	}
+	if err := p.cfg.Upstream.ReAuthVerify(a.TokenValue(), "API_KEY", in.Method, in.Channel, in.Code, in.Password); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	result, err := p.deleteAccountKeyCore(r)
+	if err != nil {
+		writeKeyDeleteErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// keyDeleteError 携带 HTTP 状态码，统一由 writeKeyDeleteErr 输出。
+type keyDeleteError struct {
+	status int
+	msg    string
+}
+
+func (e *keyDeleteError) Error() string { return e.msg }
+
+func writeKeyDeleteErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, errKeyDeleteSudo) {
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"sudu_required": true,
+			"message":       "需要二次验证：先完成身份验证（短信/邮箱验证码或登录密码）后再删除 Key",
+		})
+		return
+	}
+	var ke *keyDeleteError
+	if errors.As(err, &ke) {
+		writeErr(w, ke.status, ke.msg)
+		return
+	}
+	writeErr(w, http.StatusBadGateway, publicErr(err))
+}
+
+// deleteAccountKeyCore 执行删除的公共主体（校验 + 调上游 + 清本地记录）。
+// SUDO_REQUIRED 时返回 errSudoRequired 哨兵，由调用方转成 202 让前端走重验证。
+var errKeyDeleteSudo = &keyDeleteError{status: http.StatusAccepted, msg: "sudu_required"}
+
+func (p *Panel) deleteAccountKeyCore(r *http.Request) (map[string]any, error) {
+	uid := r.PathValue("uid")
+	if !validUID(uid) {
+		return nil, &keyDeleteError{status: http.StatusBadRequest, msg: "bad uid"}
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		return nil, &keyDeleteError{status: http.StatusNotFound, msg: "账号不存在"}
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" || strings.ContainsAny(id, "/?#% ") {
+		return nil, &keyDeleteError{status: http.StatusBadRequest, msg: "缺少上游 Key id"}
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		return nil, err
+	}
+	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		return nil, err
+	}
+	list, err := p.cfg.Upstream.KeyList(a.TokenValue(), a.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	// 先在上游列表里定位这行：拿到打码值用于清理本地记录，并拦住「删除网关在用 Key」。
+	var target *sophnet.APIKey
+	for i := range list {
+		if list[i].ID == id {
+			target = &list[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, &keyDeleteError{status: http.StatusNotFound, msg: "上游列表里没有这把 Key（可能已被删除）"}
+	}
+	cur := a.APIKeyValue()
+	if cur != "" && target.Key != "" && target.Key == maskKey(cur) {
+		return nil, &keyDeleteError{status: http.StatusBadRequest, msg: "这把 Key 正在被网关使用，请先「设为在用」切换到其它 Key 或解绑后再删除"}
+	}
+	if err := p.cfg.Upstream.DeleteAccountKey(a.TokenValue(), id); err != nil {
+		var be *sophnet.BusinessError
+		if errors.As(err, &be) && be.Code == 46001 {
+			return nil, errKeyDeleteSudo
+		}
+		return nil, err
+	}
+	// 清理本地记录：打码值匹配的那把明文。
+	removedLocal := false
+	if target.Key != "" {
+		for _, k := range a.APIKeysSnapshot() {
+			if k != "" && maskKey(k) == target.Key {
+				if a.RemoveAPIKey(k) {
+					removedLocal = true
+				}
+			}
+		}
+	}
+	if removedLocal {
+		if err := a.SaveAtomic(); err != nil {
+			return nil, &keyDeleteError{status: http.StatusInternalServerError, msg: "上游已删除但本地记录保存失败: " + err.Error()}
+		}
+	}
+	return map[string]any{"ok": true, "removed_local": removedLocal}, nil
 }
 
 // accountKeyTest 测试账号 API Key 连通性（用 API Key 调 /v1/models）。
