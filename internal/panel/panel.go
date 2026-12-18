@@ -68,13 +68,11 @@ type Panel struct {
 	profileMu sync.Mutex
 	profileAt map[string]time.Time
 
-	// inviteMu 保护全局邀请/签到汇总缓存：inviteAll 每次要对每个账号打 3 个上游接口，
-	// 缓存 TTL 内直接复用，避免每次切页都全量拉取；写操作（签到/领取/提现/兑换）后失效。
-	inviteMu      sync.Mutex
-	inviteCache   map[string]any    // 缓存响应
-	inviteCacheAt time.Time         // 缓存时间
-	inviteSig     string            // 账号签名（账号列表/昵称变化时失效）
-	inviteWait    chan struct{}     // 正在刷新时的等待通道（single-flight）
+	// 全账号聚合接口的内存缓存（TTL + single-flight），避免每次切页都全量拉上游。
+	// inviteCache：邀请/签到汇总（签到/领取/提现/兑换后失效）；
+	// dashCache：各账号 billing_board 看板（余额刷新后失效）。
+	inviteCache panelResourceCache
+	dashCache   panelResourceCache
 }
 
 // New 构建面板。
@@ -88,7 +86,6 @@ func New(cfg Config) *Panel {
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
 		balanceAlert: map[string]bool{},
 		profileAt:    map[string]time.Time{},
-		inviteCache:  map[string]any{},
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -1786,10 +1783,7 @@ func (p *Panel) invitePoolSig() string {
 
 // invalidateInviteCache 清掉全局邀请/签到汇总缓存（签到/领取/提现/兑换/批量操作后调用）。
 func (p *Panel) invalidateInviteCache() {
-	p.inviteMu.Lock()
-	p.inviteCache = nil
-	p.inviteCacheAt = time.Time{}
-	p.inviteMu.Unlock()
+	p.inviteCache.invalidate()
 }
 
 // fetchInviteAll 拉全账号邀请/签到汇总（每账号并发 3 个轻量上游请求）。
@@ -1921,53 +1915,73 @@ func (p *Panel) fetchInviteAll() map[string]any {
 	}
 }
 
+// panelResourceCache 全账号聚合接口的通用内存缓存（TTL + single-flight）。
+// sig 变化（账号增删/昵称变化）或 force=true 时重新拉取；并发请求只拉一次。
+type panelResourceCache struct {
+	mu   sync.Mutex
+	data map[string]any
+	at   time.Time
+	sig  string
+	wait chan struct{}
+}
+
+// get 返回缓存数据（命中缓存时 ok=true）。force 强制刷新；sig 是当前账号签名。
+func (c *panelResourceCache) get(sig string, force bool, ttl time.Duration, fetch func() map[string]any) (map[string]any, time.Time, bool) {
+	for {
+		c.mu.Lock()
+		if !force && c.data != nil && c.sig == sig && time.Since(c.at) < ttl {
+			d, at := c.data, c.at
+			c.mu.Unlock()
+			return d, at, true
+		}
+		if !force && c.wait != nil {
+			w := c.wait
+			c.mu.Unlock()
+			<-w
+			continue
+		}
+		w := make(chan struct{})
+		c.wait = w
+		c.mu.Unlock()
+
+		result := fetch()
+
+		c.mu.Lock()
+		c.data = result
+		c.at = time.Now()
+		c.sig = sig
+		c.wait = nil
+		at := c.at
+		c.mu.Unlock()
+		close(w)
+		return result, at, false
+	}
+}
+
+// invalidate 清空缓存。
+func (c *panelResourceCache) invalidate() {
+	c.mu.Lock()
+	c.data = nil
+	c.at = time.Time{}
+	c.mu.Unlock()
+}
+
+// writeCachedJSON 输出带 cached / cached_at 标记的响应。
+func writeCachedJSON(w http.ResponseWriter, data map[string]any, at time.Time, cached bool) {
+	out := cloneMap(data)
+	out["cached"] = cached
+	out["cached_at"] = at.Format(time.RFC3339)
+	writeJSON(w, http.StatusOK, out)
+}
+
 // inviteAll 全账号邀请/签到汇总（列表页用）。
 // 带内存缓存（TTL 60s）+ single-flight：命中缓存直接返回；?refresh=1 强制刷新。
 // 写操作（签到/领取/提现/兑换）后调用 invalidateInviteCache 让缓存失效。
 func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
 	sig := p.invitePoolSig()
-	writeCached := func(cached map[string]any, at time.Time, isCached bool) {
-		out := cloneMap(cached)
-		out["cached"] = isCached
-		out["cached_at"] = at.Format(time.RFC3339)
-		writeJSON(w, http.StatusOK, out)
-	}
-
-	for {
-		p.inviteMu.Lock()
-		// 1) 命中有效缓存（非强制刷新、签名一致、TTL 内）→ 直接返回
-		if !force && p.inviteCache != nil && p.inviteSig == sig && time.Since(p.inviteCacheAt) < inviteCacheTTL {
-			cached, at := p.inviteCache, p.inviteCacheAt
-			p.inviteMu.Unlock()
-			writeCached(cached, at, true)
-			return
-		}
-		// 2) 已有刷新在跑：等它完成后再读缓存（single-flight）
-		if !force && p.inviteWait != nil {
-			wait := p.inviteWait
-			p.inviteMu.Unlock()
-			<-wait
-			continue
-		}
-		// 3) 由本次请求负责刷新
-		wait := make(chan struct{})
-		p.inviteWait = wait
-		p.inviteMu.Unlock()
-
-		result := p.fetchInviteAll()
-
-		p.inviteMu.Lock()
-		p.inviteCache = result
-		p.inviteCacheAt = time.Now()
-		p.inviteSig = sig
-		p.inviteWait = nil
-		at := p.inviteCacheAt
-		p.inviteMu.Unlock()
-		close(wait)
-		writeCached(result, at, false)
-		return
-	}
+	data, at, cached := p.inviteCache.get(sig, force, inviteCacheTTL, p.fetchInviteAll)
+	writeCachedJSON(w, data, at, cached)
 }
 
 // cloneMap 浅拷贝响应 map，附加 cached 标记时不影响缓存本体。
@@ -2469,27 +2483,55 @@ func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // dashboard 汇总各账号的资源看板（账户侧 billing_board）。
-func (p *Panel) dashboard(w http.ResponseWriter, r *http.Request) {
-	var rows []map[string]any
-	for _, st := range p.cfg.Pool.List() {
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
-			continue
-		}
-		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-			rows = append(rows, map[string]any{"uid": st.UID, "error": publicErr(err)})
-			continue
-		}
-		d, err := p.cfg.Upstream.DashBoardOf(a.TokenValue(), a.OrgID)
-		row := map[string]any{"uid": st.UID}
-		if err != nil {
-			row["error"] = publicErr(err)
-		} else {
-			row["dashboard"] = d
-		}
-		rows = append(rows, row)
+// dashCacheTTL 各账号 billing_board 看板缓存有效期（与余额刷新节奏对齐，余额刷新后失效）。
+const dashCacheTTL = 60 * time.Second
+
+// fetchDashboard 并发拉全账号资源看板（账户侧 billing_board）。
+func (p *Panel) fetchDashboard() map[string]any {
+	type ref struct {
+		uid string
+		a   *auth.Auth
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": rows})
+	refs := make([]ref, 0)
+	for _, st := range p.cfg.Pool.List() {
+		if a := p.cfg.Pool.AuthByUID(st.UID); a != nil {
+			refs = append(refs, ref{uid: st.UID, a: a})
+		}
+	}
+	rows := make([]map[string]any, len(refs))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, rf := range refs {
+		i, rf := i, rf
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := p.cfg.Upstream.EnsureContext(rf.a); err != nil {
+				rows[i] = map[string]any{"uid": rf.uid, "error": publicErr(err)}
+				return
+			}
+			d, err := p.cfg.Upstream.DashBoardOf(rf.a.TokenValue(), rf.a.OrgID)
+			row := map[string]any{"uid": rf.uid}
+			if err != nil {
+				row["error"] = publicErr(err)
+			} else {
+				row["dashboard"] = d
+			}
+			rows[i] = row
+		}()
+	}
+	wg.Wait()
+	return map[string]any{"accounts": rows}
+}
+
+// dashboard 汇总各账号的资源看板（账户侧 billing_board）。
+// 带内存缓存（TTL 60s）+ single-flight；?refresh=1 强制刷新；余额刷新后缓存失效。
+func (p *Panel) dashboard(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("refresh") == "1"
+	data, at, cached := p.dashCache.get(p.invitePoolSig(), force, dashCacheTTL, p.fetchDashboard)
+	writeCachedJSON(w, data, at, cached)
 }
 
 func (p *Panel) accountThreshold(w http.ResponseWriter, r *http.Request) {
@@ -2592,6 +2634,8 @@ func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	usable := b.CurrentBalance
 	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 	p.balanceMu.Unlock()
+	// 余额刷新后，看板缓存失效（下月费用等与会话相关，下次读取重新拉）。
+	p.dashCache.invalidate()
 }
 
 // ---------------------------------------------------------------------------
