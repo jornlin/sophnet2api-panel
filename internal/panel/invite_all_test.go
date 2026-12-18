@@ -188,3 +188,69 @@ func TestInviteOverviewAndBatchOps(t *testing.T) {
 		t.Errorf("exchange calls=%d types=%v amounts=%v", exchangeCalls, exchangeTypes, exchangeAmounts)
 	}
 }
+
+// 全局邀请汇总缓存：第二次请求命中缓存不打上游；?refresh=1 强制刷新；写操作后缓存失效。
+func TestInviteAllCache(t *testing.T) {
+	var welfareCalls, codeCalls, statCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/sys/checkin/welfare":
+			welfareCalls++
+			w.Write([]byte(welfareFor("1", false, 100000, "")))
+		case "/api/sys/user/invite/code":
+			codeCalls++
+			w.Write([]byte(`{"status":0,"result":{"inviteCode":"C1","inviteUrl":"u"}}`))
+		case "/api/sys/user/invite/statistics/info":
+			statCalls++
+			w.Write([]byte(`{"status":0,"result":{"totalInviteCount":1}}`))
+		case "/api/sys/checkin/do":
+			w.Write([]byte(`{"status":0,"result":{"totalReward":100000}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	accts := pool.New(dir)
+	up := sophnet.New()
+	up.SetHosts("", "", srv.URL)
+	p := New(Config{Pool: accts, Upstream: up, AuthDir: dir, APIKey: "", Version: "test"})
+	raw := `{"token":"` + testJWT + `","refreshToken":"rt","uid":"1","org_id":"1","project_id":"2"}`
+	if rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %s", rec.Body.String())
+	}
+
+	var out struct {
+		Cached bool `json:"cached"`
+	}
+	// 1) 首次：拉上游
+	rec := doPanel(t, p, http.MethodGet, "/panel/api/invite", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || welfareCalls != 1 || codeCalls != 1 || statCalls != 1 {
+		t.Fatalf("first: cached=%v calls=%d/%d/%d", out.Cached, welfareCalls, codeCalls, statCalls)
+	}
+	// 2) 第二次：命中缓存，不再打上游
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/invite", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if !out.Cached || welfareCalls != 1 || codeCalls != 1 || statCalls != 1 {
+		t.Fatalf("second: cached=%v calls=%d/%d/%d", out.Cached, welfareCalls, codeCalls, statCalls)
+	}
+	// 3) refresh=1：强制刷新
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/invite?refresh=1", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || welfareCalls != 2 || codeCalls != 2 || statCalls != 2 {
+		t.Fatalf("refresh: cached=%v calls=%d/%d/%d", out.Cached, welfareCalls, codeCalls, statCalls)
+	}
+	// 4) 写操作（签到）后缓存失效：下次 GET 重新拉上游
+	rec = doPanel(t, p, http.MethodPost, "/panel/api/accounts/1/checkin/do", "{}")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("checkin do: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/invite", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || welfareCalls != 3 {
+		t.Fatalf("after write: cached=%v welfare=%d", out.Cached, welfareCalls)
+	}
+}

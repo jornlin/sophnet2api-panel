@@ -48,6 +48,31 @@ type PrepaidCard struct {
 	CardKey       string  `json:"card_key"` // 官方列表给打码值（前 2 后 2）
 }
 
+// InviteSummaryOf 只拉邀请码 + 统计（汇总列表用，不拉邀请记录/充值卡分页，少 2 个上游请求）。
+func (c *Client) InviteSummaryOf(token string) (*InviteInfo, error) {
+	info := &InviteInfo{}
+	if obj, st, raw, err := c.accountJSON(http.MethodGet, "/api/sys/user/invite/code", nil, token); err == nil && st < 400 && obj != nil {
+		info.InviteCode = text(obj, "inviteCode")
+		info.InviteURL = text(obj, "inviteUrl")
+	} else if err != nil {
+		return nil, err
+	} else if st >= 400 {
+		return nil, &Error{Kind: Classify(st, string(raw)), Status: st, Msg: "拉取邀请码失败"}
+	}
+	if obj, st, raw, err := c.accountJSON(http.MethodGet, "/api/sys/user/invite/statistics/info", nil, token); err == nil && st < 400 && obj != nil {
+		info.TotalInviteCount = int(ftext(obj, "totalInviteCount"))
+		info.MonthInviteCount = int(ftext(obj, "monthInviteCount"))
+		info.RechargeCount = int(ftext(obj, "rechargeCount"))
+		info.TotalRewardAmount = ftext(obj, "totalInviteRewardAmount")
+		info.CurrentRewardAmt = ftext(obj, "currentInviteRewardAmount")
+	} else if err != nil {
+		return nil, err
+	} else if st >= 400 {
+		return nil, &Error{Kind: Classify(st, string(raw)), Status: st, Msg: "拉取邀请统计失败"}
+	}
+	return info, nil
+}
+
 // InviteInfoOf 拉账号的邀请概览 + 记录 + 充值卡（pageNum/pageSize 用于两个分页列表）。
 func (c *Client) InviteInfoOf(token string, pageNum, pageSize int) (*InviteInfo, error) {
 	info := &InviteInfo{Records: []InviteRecord{}, Cards: []PrepaidCard{}}
