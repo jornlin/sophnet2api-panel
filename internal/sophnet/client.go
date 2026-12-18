@@ -39,8 +39,6 @@ const (
 	DefaultConfigName = "DeepSeek-Flash"
 	// DefaultConfigNameIntl 国际版默认（SophNet 无国际版，保留符号同口径）。
 	DefaultConfigNameIntl = DefaultConfigName
-	// ImageModel 生图模型标识。
-	ImageModel = "Doubao-Seedream-5.5"
 )
 
 var (

@@ -32,8 +32,8 @@
 
 | 面 | 基址 | 鉴权 | 用途 |
 |---|---|---|---|
-| 推理 | `https://api.sophnet.com/v1` | `Authorization: Bearer <API Key>` | chat / messages / responses / images |
-| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 模型定价（含折扣） |
+| 推理 | `https://api.sophnet.com/v1` | `Authorization: Bearer <API Key>` | chat / messages / responses |
+| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 模型定价（含折扣）；生图（`/projects/{pid}/easyllms/imagegenerator*`） |
 | 账户侧 | `https://sophnet.com/api/...` | 账号会话 JWT | 登录、组织/项目、建 Key、账单 |
 
 **凭证要点（实测）**：
@@ -221,6 +221,21 @@ base_url = "http://127.0.0.1:7867/v1"
 # 任意 OpenAI SDK
 base_url = "http://127.0.0.1:7867/v1"
 ```
+
+### 生图（OpenAI 兼容）
+
+`POST /v1/images/generations`（文生图）与 `POST /v1/images/edits`（图生图，multipart `image`+`prompt`）。
+入站 `{model, prompt, size, response_format, n}`、出站 `{created, model, data:[{url|b64_json}]}`。
+`model` 支持（直连 SophNet easyllms 端点，上游返回临时 URL，`b64_json` 由网关下载转码）：
+
+| 模型 | 端点 | 说明 |
+|---|---|---|
+| `cn:Doubao-Seedream-5.5`（缺省） | 同步 `imagegenerator` | 文生图；`size` 支持 `1K/2K/4K` 或 `WxH` |
+| `cn:Qwen-Image` | 异步任务 `imagegenerator/task` + 轮询 | 文生图；上游只接受 `1328*1328`（网关自动归一） |
+| `cn:Qwen-Image-Edit-2509` | 异步任务；`input.images` 传参考图 | 图生图；`/v1/images/edits` 缺省走它；不传 `parameters` |
+
+未部署的模型（`Z-Image-Turbo`、`Qwen-Image-3.0-Pro`）已从 `/v1/models` 与面板模型目录过滤，调用会回 400 `model_not_found`。
+`/v1/images/edits` 缺省用 `Qwen-Image-Edit-2509`（Seedream 是文生图模型，带参考图会 400 提示）。
 
 ---
 

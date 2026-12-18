@@ -246,7 +246,11 @@ func (h *Handler) modelRealm(model string) string {
 func (h *Handler) modelList() []map[string]any {
 	out := make([]map[string]any, 0, 32)
 	for _, mi := range h.cfg.Upstream.Catalog() {
-		out = append(out, map[string]any{
+		// 生图类条目只暴露实际可用的模型（上游有些 AIGC 条目未部署，选了下单会 400）。
+		if mi.Category == "image" && !sophnet.IsImageModel(mi.ID) {
+			continue
+		}
+		entry := map[string]any{
 			"id":                mi.Realm + ":" + mi.ID,
 			"object":            "model",
 			"created":           1753600000,
@@ -262,17 +266,21 @@ func (h *Handler) modelList() []map[string]any {
 			"credits":           mi.Credits,
 			"input_price":       mi.InputPrice,
 			"output_price":      mi.OutputPrice,
-		})
+		}
+		if mi.Category == "image" {
+			entry["capability"] = "image_generation"
+		}
+		out = append(out, entry)
 	}
 	// 生图模型：客户端要能在 /v1/models 里发现它才能选。目录已含同名 AIGC 条目时不再
 	// 重复追加；capability 标 image_generation，与 chat 模型区分开。
 	for _, mi := range h.cfg.Upstream.Catalog() {
-		if strings.EqualFold(mi.ID, sophnet.ImageModel) {
+		if strings.EqualFold(mi.ID, sophnet.ImageModelSeedream) {
 			return out
 		}
 	}
 	out = append(out, map[string]any{
-		"id":         sophnet.ImageModel,
+		"id":         sophnet.ImageModelSeedream,
 		"object":     "model",
 		"created":    1753600000,
 		"owned_by":   "sophnet-cn",
@@ -289,6 +297,9 @@ func (h *Handler) Models() []map[string]any {
 	catalog := h.cfg.Upstream.Catalog()
 	out := make([]map[string]any, 0, len(catalog))
 	for _, mi := range catalog {
+		if mi.Category == "image" && !sophnet.IsImageModel(mi.ID) {
+			continue
+		}
 		entry := map[string]any{
 			"id":                      mi.Realm + ":" + mi.ID,
 			"name":                    mi.Name,
@@ -329,14 +340,14 @@ func (h *Handler) Models() []map[string]any {
 	// 生图模型同样要出现在面板「模型」页：目录没有同名 AIGC 条目时才补一条。
 	hasImage := false
 	for _, mi := range catalog {
-		if strings.EqualFold(mi.ID, sophnet.ImageModel) {
+		if strings.EqualFold(mi.ID, sophnet.ImageModelSeedream) {
 			hasImage = true
 			break
 		}
 	}
 	if !hasImage {
 		out = append(out, map[string]any{
-			"id":             sophnet.ImageModel,
+			"id":             sophnet.ImageModelSeedream,
 			"name":           "生图（SophNet Image）",
 			"object":         "model",
 			"function":       "sophnet",
