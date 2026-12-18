@@ -451,7 +451,7 @@ async function viewOverview(root) {
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
       ${statCard('总可用余额', fmtMoney(totalBal), 'accent', '各账号余额之和（含信控）', 'money')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
-      ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + (m.success_rate != null ? Math.round(m.success_rate * 100) + '%' : '—'), 'pulse')}
+      ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + (m.success_rate != null ? Math.round(m.success_rate) + '%' : '—'), 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
     </div>
     ${ready === 0 && accs.length > 0 ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>当前没有账号绑定网关用 API Key，推理请求会返回 <code>503 no_api_key</code>。到「账号与Key」页点击某个账号，创建 Key 或粘贴已有的完整 Key（<code>scak-…</code>）。</div></div>` : ''}
@@ -505,6 +505,10 @@ const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['m
 const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<5m)'], ['expired', '已过期']];
 const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
 const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
+// 工具栏统一下拉（options: [[value,label],...]），尺寸默认 w-sm（120px）。
+function sel(attr, opts, cur, cls) {
+  return `<select class="${cls || 'w-sm'}" ${attr}>${opts.map(o => `<option value="${esc(o[0])}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+}
 
 // 账号筛选单一事实来源（切换状态/会话/余额/用量/关键词共用）。
 function accFilter(list, st) {
@@ -568,7 +572,6 @@ async function viewAccounts(root) {
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
   ];
-  const sel = (attr, opts, cur) => `<select class="w-sm" ${attr}>${opts.map(o => `<option value="${esc(o[0])}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
   root.innerHTML = `
     <div class="stats">
       ${statCard('账号', all.length, '', '共 ' + all.length + ' 个', 'user')}
@@ -1561,37 +1564,59 @@ async function viewUsage(root) {
 }
 
 /* ── 视图：请求记录（后端分页排序筛选） ───────────────── */
+const REQ_OUTCOME_OPTS = [['', '全部结果'], ['success', '成功'], ['http_error', 'HTTP 错误']];
+const REQ_RANGE_OPTS = [['all', '全部时间'], ['1h', '近 1 小时'], ['6h', '近 6 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天'], ['custom', '自定义时间']];
+// yyyy-MM-ddTHH:mm（datetime-local 与后端 parseTimeParam 通用）
+function fmtDateTimeLocal(d) {
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// 预设时间范围 → from（本地时间字符串）；all/custom 返回 ''。
+function reqRangeFrom(range) {
+  const map = { '1h': 1, '6h': 6, '24h': 24, '7d': 24 * 7 };
+  if (!map[range]) return '';
+  return fmtDateTimeLocal(new Date(Date.now() - map[range] * 3600 * 1000));
+}
 async function viewRequests(root) {
-  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', client_ip: '' });
+  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', range: 'all' });
+  if (!st.range) st.range = (st.from || st.to) ? 'custom' : 'all';
+  if (st.range !== 'custom' && st.range !== 'all') st.from = reqRangeFrom(st.range);
   const params = new URLSearchParams();
   params.set('limit', st.size); params.set('page', st.page); params.set('sort', st.sort); params.set('order', st.dir);
-  ['q', 'account', 'model', 'outcome', 'from', 'to', 'client_ip'].forEach(k => { if (st[k]) params.set(k, st[k]); });
-  const d = await api('/panel/api/request_logs?' + params.toString());
+  ['q', 'account', 'model', 'outcome', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
+  const [d, opts, mdl] = await Promise.all([
+    api('/panel/api/request_logs?' + params.toString()),
+    api('/panel/api/overview').catch(() => null),
+    api('/panel/api/models').catch(() => null),
+  ]);
   const es = d.entries || [];
   const m = d.metrics || {};
-  const opts = await api('/panel/api/overview').catch(() => null);
-  const accList = (opts && opts.accounts || []).map(a => a.uid);
-  const modList = Array.from(new Set(es.map(e => e.model).filter(Boolean)));
+  const accs = (opts && opts.accounts) || [];
+  const accOpts = [['', '全部账号']].concat(accs.map(a => [a.uid, (a.nickname && a.nickname !== a.uid ? a.nickname : a.uid) + '（' + a.uid + '）']));
+  const modelSet = new Set();
+  ((mdl && mdl.models) || []).forEach(x => { if (x.upstream_key) modelSet.add(x.upstream_key); if (x.id) modelSet.add(x.id); });
+  es.forEach(e => { if (e.model) modelSet.add(e.model); });
+  if (st.model) modelSet.add(st.model);
+  const modOpts = [['', '全部模型']].concat(Array.from(modelSet).sort().map(x => [x, x]));
+  const custom = st.range === 'custom';
   root.innerHTML = `
       <div class="stats" id="reqStats"></div>
       <div class="box">
         <header><h3>${S().list}请求记录</h3><span class="grow"></span><span class="hint" id="reqMeta"></span></header>
         <div class="toolbar" id="reqToolbar">
-          <div class="search w-lg">${S().search}<input type="text" data-req="q" placeholder="搜索 request_id / 路径 / UA / IP / 模型…"></div>
-          <input class="w-md" list="reqAccList" data-req="account" placeholder="账号 uid">
-          <datalist id="reqAccList"></datalist>
-          <input class="w-md" list="reqModList" data-req="model" placeholder="模型">
-          <datalist id="reqModList"></datalist>
-          <select class="w-sm" data-req="outcome"><option value="">全部结果</option><option value="success">成功</option><option value="http_error">HTTP 错误</option></select>
-          <input class="w-sm" type="datetime-local" data-req="from" title="开始时间">
-          <input class="w-sm" type="datetime-local" data-req="to" title="结束时间">
-          <button class="btn sec sm" data-act="req-clear">清空筛选</button>
+          <div class="search w-md">${S().search}<input type="text" data-req="q" placeholder="搜索 request_id / 路径 / UA / IP" value="${esc(st.q || '')}"></div>
+          ${sel('data-req="account"', accOpts, st.account || '', 'w-md')}
+          ${sel('data-req="model"', modOpts, st.model || '', 'w-md')}
+          ${sel('data-req="outcome"', REQ_OUTCOME_OPTS, st.outcome || '')}
+          ${sel('data-req-range', REQ_RANGE_OPTS, st.range || 'all', 'w-sm')}
+          ${custom ? `<span class="req-range"><input type="datetime-local" data-req="from" title="开始时间" value="${esc(st.from || '')}"><span class="hint">至</span><input type="datetime-local" data-req="to" title="结束时间" value="${esc(st.to || '')}"></span>` : ''}
+          <span class="grow"></span>
+          <button class="btn ghost sm" data-act="req-clear">清空筛选</button>
         </div>
         <div id="reqTable"></div>
       </div>`;
   {
     const tb = $('reqToolbar');
-    ['q', 'account', 'model', 'outcome', 'from', 'to'].forEach(k => { const el = tb.querySelector(`[data-req="${k}"]`); if (el) el.value = st[k] || ''; });
     tb.querySelectorAll('[data-req]').forEach(el => {
       const k = el.dataset.req;
       const handler = () => {
@@ -1599,17 +1624,21 @@ async function viewRequests(root) {
         if (k === 'q' || k === 'account' || k === 'model') debounce(() => reloadCurrent(), 350);
         else reloadCurrent();
       };
-      el.addEventListener(k === 'q' || k === 'account' || k === 'model' ? 'input' : 'change', handler);
+      el.addEventListener(k === 'q' ? 'input' : 'change', handler);
+    });
+    const rangeSel = tb.querySelector('[data-req-range]');
+    if (rangeSel) rangeSel.addEventListener('change', () => {
+      st.range = rangeSel.value; st.page = 1;
+      if (st.range === 'custom') { if (!st.from) st.from = reqRangeFrom('24h'); st.to = st.to || ''; }
+      else { st.from = reqRangeFrom(st.range); st.to = ''; }
+      reloadCurrent();
     });
   }
   $('reqStats').innerHTML = statCard('进程内请求', fmtNum(m.completed || 0), '', '成功 ' + fmtNum(m.succeeded || 0) + ' · 失败 ' + fmtNum(m.failed || 0) + '（自进程启动）', 'pulse') +
-    statCard('成功率', m.success_rate != null && m.completed ? Math.round(m.success_rate * 100) + '%' : '—', m.success_rate >= 0.95 ? 'ok' : (m.completed && m.success_rate < 0.8 ? 'bad' : ''), 'HTTP ' + (m.http_success_rate != null && m.completed ? Math.round(m.http_success_rate * 100) + '%' : '—'), 'check') +
+    statCard('成功率', m.success_rate != null && m.completed ? Math.round(m.success_rate) + '%' : '—', m.success_rate >= 95 ? 'ok' : (m.completed && m.success_rate < 80 ? 'bad' : ''), 'HTTP ' + (m.http_success_rate != null && m.completed ? Math.round(m.http_success_rate) + '%' : '—'), 'check') +
     statCard('平均耗时', m.avg_duration_ms ? fmtSec(m.avg_duration_ms) : '—', '', '', 'clock') +
     statCard('在途', fmtNum(m.in_flight || 0), '', '', 'refresh') +
     statCard('归档', (m.archive && m.archive.enabled) ? fmtNum(m.archive.files || 0) + ' 文件' : '关闭', '', (m.archive && m.archive.enabled) ? fmtNum(m.archive.bytes || 0) + ' B' : '仅内存', 'box');
-  const accDl = $('reqAccList'), modDl = $('reqModList');
-  if (accDl) accDl.innerHTML = accList.map(a => `<option value="${esc(a)}">`).join('');
-  if (modDl) modDl.innerHTML = modList.map(a => `<option value="${esc(a)}">`).join('');
   $('reqMeta').textContent = '共 ' + fmtNum(d.total != null ? d.total : es.length) + ' 条' + (d.archived ? '（归档 ' + d.limit + ' / 页）' : '（内存最近事件）');
   const ecols = [
     { key: 'time', label: '时间', sortable: true, render: e => `<span class="mono nowrap">${esc(fmtTimeSec(e.time))}</span>` },
@@ -2537,7 +2566,6 @@ function setPagerSize(size) {
   const st = pageStateFor(currentView);
   if (!st) return;
   st.size = size; st.page = 1;
-  if (currentView === 'requests') { $('reqToolbar') && (document.querySelector('#reqToolbar').remove()); }
   reloadCurrent();
 }
 
@@ -2590,7 +2618,7 @@ async function dispatchAct(act, btn, uid) {
     await accountAction(act, uid, btn); return;
   }
   if (act.startsWith('add-')) { await addAccountAction(act); return; }
-  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '' }; reloadCurrent(); return; }
+  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
   if (act === 'bill-reload') { toast('正在刷新账单…', ''); reloadCurrent(); return; }
