@@ -1348,6 +1348,7 @@ function modCaps(m) {
   if (cat === 'embedding') tags.push('<span class="tag">文本向量</span>');
   if (m.thinking && m.thinking !== 'disabled') tags.push('<span class="tag warn">思考</span>');
   if (m.credits && m.credits !== 'x1') tags.push(`<span class="tag">${esc(m.credits)}</span>`);
+  if (m.available === false) tags.push(`<span class="tag bad" title="${esc(m.status_note || '上游未部署或暂不支持')}">不可用</span>`);
   return tags.join(' ');
 }
 function modCtx(m) {
@@ -1371,6 +1372,8 @@ function modelRows(st) {
     if (st.fn && modCatOf(m) !== st.fn) return false;
     if (st.ctx && !ctxPass(m.context_length, st.ctx)) return false;
     if (st.mm && !modPass(m, st.mm)) return false;
+    if (st.avail === 'available' && m.available === false) return false;
+    if (st.avail === 'unavailable' && m.available !== false) return false;
     if (kw && ![m.id, m.name, m.upstream_key, m.provider, m.description, m.category].join(' ').toLowerCase().includes(kw)) return false;
     return true;
   });
@@ -1402,7 +1405,7 @@ const CTX_OPTS = [
 const MM_OPTS = [['all', '全部模态'], ['text', '仅文本'], ['image', '含图像'], ['video', '含视频']];
 async function viewModels(root) {
   const d = await api('/panel/api/models');
-  const st = qs('models', { page: 1, size: 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all' });
+  const st = qs('models', { page: 1, size: 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all', avail: 'all' });
   const rows = d.models || [];
   __models = rows;
   const cats = Array.from(new Set(rows.map(modCatOf)));
@@ -1425,6 +1428,7 @@ async function viewModels(root) {
         <select class="w-md" data-mod-fn><option value="">全部能力</option>${cats.map(f => `<option value="${esc(f)}" ${st.fn === f ? 'selected' : ''}>${esc(modCatLabel(f))}</option>`).join('')}</select>
         <select class="w-md" data-mod-ctx>${CTX_OPTS.map(o => `<option value="${esc(o[0])}" ${st.ctx === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
         <select class="w-md" data-mod-mm>${MM_OPTS.map(o => `<option value="${esc(o[0])}" ${st.mm === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+        <select class="w-md" data-mod-avail><option value="all" ${st.avail === 'all' ? 'selected' : ''}>全部状态</option><option value="available" ${st.avail === 'available' ? 'selected' : ''}>可用</option><option value="unavailable" ${st.avail === 'unavailable' ? 'selected' : ''}>不可用</option></select>
         <span class="grow"></span><span class="hint">共 ${list.length} 个模型</span>
       </div>
       <div id="modTable">${clientTable(list, cols, st, kw, { empty: '没有匹配的模型' })}</div>
@@ -1439,6 +1443,8 @@ async function viewModels(root) {
   if (ctxSel) ctxSel.addEventListener('change', () => { st.ctx = ctxSel.value; st.page = 1; filterModelTable(); });
   const mmSel = root.querySelector('[data-mod-mm]');
   if (mmSel) mmSel.addEventListener('change', () => { st.mm = mmSel.value; st.page = 1; filterModelTable(); });
+  const avSel = root.querySelector('[data-mod-avail]');
+  if (avSel) avSel.addEventListener('change', () => { st.avail = avSel.value; st.page = 1; filterModelTable(); });
 }
 
 /* ── 视图：用量统计 ───────────────────────────────────── */
@@ -1666,58 +1672,104 @@ async function viewBilling(root) {
 /* ── 视图：余额看板 ───────────────────────────────────── */
 async function viewBalance(root) {
   const st = qs('balance', { page: 1, size: 20, sort: 'currentBalance', dir: 'desc', q: '' });
-  const [d, dash] = await Promise.all([api('/panel/api/balance'), api('/panel/api/dashboard').catch(() => null)]);
-  const dashRows = (dash && dash.accounts) || [];
+  const [d, dash, ov] = await Promise.all([api('/panel/api/balance'), api('/panel/api/dashboard').catch(() => null), api('/panel/api/overview').catch(() => null)]);
+  if (ov) lastOverview = ov;
+  const dashMap = {}; ((dash && dash.accounts) || []).forEach(r => { dashMap[r.uid] = r; });
   const rows = d.accounts || [];
-  const dashMap = {}; dashRows.forEach(r => { dashMap[r.uid] = r; });
-  if (!st.uid || !rows.some(r => r.uid === st.uid)) st.uid = rows[0] && rows[0].uid;
-  const st2 = dashMap[st.uid] && dashMap[st.uid].dashboard;
-  const tot = rows.reduce((s, r) => s + (r.balance ? +r.balance.currentBalance || 0 : 0), 0);
-  const gift = rows.reduce((s, r) => s + (r.balance ? +r.balance.currentGiftBalance || 0 : 0), 0);
-  const debt = rows.reduce((s, r) => s + (r.balance ? +r.balance.currentDebt || 0 : 0), 0);
+  const accInfo = {};
+  ((lastOverview && lastOverview.accounts) || []).forEach(a => { accInfo[a.uid] = a; });
+  const num = (r, k) => r.balance ? +r.balance[k] || 0 : 0;
+  const tot = rows.reduce((s, r) => s + num(r, 'currentBalance'), 0);
+  const recharge = rows.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
+  const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
+  const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
+  const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
+  const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
+  const alertCnt = rows.filter(r => { const b = r.balance; return b && b.balanceThreshold > 0 && (num(r, 'currentBalance') - num(r, 'creditLimit')) <= +b.balanceThreshold; }).length;
   const kw = (st.q || '').trim().toLowerCase();
-  const list = rows.filter(r => !kw || [r.uid, r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
+  const rowName = uid => { const a = accInfo[uid]; const nm = a && a.nickname && a.nickname !== uid ? a.nickname : ''; return nm || uid; };
+  const list = rows.filter(r => !kw || [r.uid, rowName(r.uid), r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
   const cols = [
-    { key: 'uid', label: '账号 UID', sortable: true, mono: true, render: r => `<b>${hl(r.uid, kw)}</b>` },
+    { key: 'uid', label: '账号', sortable: true, sortVal: r => rowName(r.uid) + r.uid, render: r => { const nm = rowName(r.uid); return `<div><b>${hl(nm, kw)}</b></div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}`; } },
     { key: 'currentBalance', label: '总余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? +r.balance.currentBalance || 0 : -1, render: r => r.balance ? `<b>${fmtMoney(r.balance.currentBalance)}</b>` : '—' },
-    { key: 'currentBalanceWithoutGift', label: '充值余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? +r.balance.currentBalanceWithoutGift || 0 : -1, render: r => r.balance ? fmtMoney(r.balance.currentBalanceWithoutGift) : '—' },
-    { key: 'currentGiftBalance', label: '赠送余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? +r.balance.currentGiftBalance || 0 : -1, render: r => r.balance ? fmtMoney(r.balance.currentGiftBalance) : '—' },
-    { key: 'creditLimit', label: '信控额度', sortable: true, right: true, mono: true, sortVal: r => r.balance ? +r.balance.creditLimit || 0 : -1, render: r => r.balance ? fmtMoney(r.balance.creditLimit) : '—' },
-    { key: 'currentDebt', label: '欠费', sortable: true, right: true, mono: true, sortVal: r => r.balance ? +r.balance.currentDebt || 0 : 0, render: r => (r.balance && r.balance.currentDebt) ? `<span class="tag bad">${fmtMoney(r.balance.currentDebt)}</span>` : '—' },
-    { key: 'balanceThreshold', label: '提醒阈值', sortable: true, right: true, mono: true, render: r => r.balance ? fmtMoney(r.balance.balanceThreshold) : '—' },
-    { key: 'ops', label: '操作', right: true, render: r => `<button class="btn sec sm" data-act="bal-threshold" data-uid="${esc(r.uid)}" data-cur="${r.balance ? r.balance.balanceThreshold : 0}">设阈值</button>` },
+    { key: 'currentBalanceWithoutGift', label: '充值', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentBalanceWithoutGift'), render: r => r.balance ? fmtMoney(r.balance.currentBalanceWithoutGift) : '—' },
+    { key: 'currentGiftBalance', label: '赠送', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentGiftBalance'), render: r => r.balance ? fmtMoney(r.balance.currentGiftBalance) : '—' },
+    { key: 'creditLimit', label: '信控', sortable: true, right: true, mono: true, sortVal: r => num(r, 'creditLimit'), render: r => r.balance ? fmtMoney(r.balance.creditLimit) : '—' },
+    { key: 'currentDebt', label: '欠费', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentDebt'), render: r => (r.balance && r.balance.currentDebt) ? `<span class="tag bad">${fmtMoney(r.balance.currentDebt)}</span>` : '—' },
+    { key: 'alert', label: '提醒', sortable: true, sortVal: r => { const b = r.balance; return b && b.balanceThreshold > 0 && (num(r, 'currentBalance') - num(r, 'creditLimit')) <= +b.balanceThreshold ? 1 : 0; }, render: r => { const b = r.balance; const al = b && b.balanceThreshold > 0 && (num(r, 'currentBalance') - num(r, 'creditLimit')) <= +b.balanceThreshold; return al ? '<span class="tag warn"><span class="p"></span>预警</span>' : '<span class="hint">正常</span>'; } },
+    { key: 'ops', label: '', right: true, render: r => `<button class="btn sec sm" data-act="bal-open" data-uid="${esc(r.uid)}">详情</button>` },
   ];
   root.innerHTML = `
-    ${st2 ? `<div class="box"><header><h3>${S().chart}数据看板（${esc(st.uid)}）</h3><span class="grow"></span><select id="balDashUid" style="width:auto;font-size:12px">${rows.map(r => `<option value="${esc(r.uid)}" ${r.uid === st.uid ? 'selected' : ''}>${esc(r.uid)}</option>`).join('')}</select><span class="hint">账户侧 billing_board</span></header><div class="body"><div class="stats" style="margin-bottom:0">
-      ${statCard('本月费用', fmtMoney(st2.curMonthFee), 'accent', '上月 ' + fmtMoney(st2.lastMonthFee), 'money')}
-      ${statCard('今日费用', fmtMoney(st2.todayFee), '', '昨日 ' + fmtMoney(st2.yesterdayFee), 'chart')}
-      ${statCard('预测月末', fmtMoney(st2.estimateMonthFee), '', '', 'chart')}
-      ${statCard('本月 Tokens', fmtNum(st2.curMonthTokens), '', '上月 ' + fmtNum(st2.lastMonthTokens), 'pulse')}
-      ${statCard('活跃 Key', st2.liveApiKeys ?? 0, '', '', 'key')}
-    </div></div></div>` : ''}
     <div class="stats">
       ${statCard('账号总余额', fmtMoney(tot), 'accent', rows.length + ' 个账号', 'money')}
-      ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'chart')}
-      ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '', 'alert')}
+      ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
+      ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
+      ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0)), 'bill')}
+      ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit), 'alert')}
+      ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 ≤ 阈值' : '全部正常', 'clock')}
     </div>
     <div class="box">
-      <header><h3>${S().money}组织余额</h3><span class="grow"></span><button class="btn sm" data-act="bal-refresh">${S().refresh}立即刷新全部</button></header>
-      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID" value="${esc(st.q || '')}"></div></div>
-      <div id="balTable">${clientTable(list, cols, st, kw, { empty: '暂无余额数据，点击「立即刷新全部」' })}</div>
-    </div>
-    <div class="box">
-      <header><h3>${S().clock}余额流水（${esc(st.uid || '—')}）</h3><span class="grow"></span><button class="btn ghost sm" data-act="bal-flow-reload" data-uid="${esc(st.uid || '')}">${S().refresh}刷新</button></header>
-      <div id="balFlowBox"></div>
+      <header><h3>${S().money}账号余额</h3><span class="grow"></span><button class="btn sm" data-act="bal-refresh">${S().refresh}立即刷新全部</button></header>
+      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div></div>
+      <div id="balTable">${clientTable(list, cols, st, kw, { empty: '暂无余额数据，点击「立即刷新全部」', rowClick: true, rowKey: 'uid' })}</div>
     </div>`;
-  if (st.uid) loadBalanceDetails(st.uid, 'balFlowBox', 20);
-  const drawBal = () => { const k2 = (st.q || '').trim().toLowerCase(); $('balTable').innerHTML = clientTable(rows.filter(r => !k2 || String(r.uid).toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号' }); };
+  const drawBal = () => { const k2 = (st.q || '').trim().toLowerCase(); $('balTable').innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, rowName(r.uid)].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' }); };
   root._balFilter = drawBal;
   const el = root.querySelector('[data-bal-q]');
   if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; drawBal(); });
-  const dsel = root.querySelector('#balDashUid');
-  if (dsel) dsel.addEventListener('change', () => { st.uid = dsel.value; reloadCurrent(); });
 }
 
+// 余额账号详情弹窗：数据看板 + 余额流水 + 阈值设置。
+async function openBalanceDetail(uid) {
+  const a = ((lastOverview && lastOverview.accounts) || []).find(x => x.uid === uid) || {};
+  const nm = a.nickname && a.nickname !== uid ? a.nickname : uid;
+  openModalWide('余额详情 · ' + nm, `<div id="balDetailBody"><div class="empty"><span class="spin"></span><span>正在加载…</span></div></div>`, null, 'bal-modal');
+  drawBalanceDetail(uid);
+}
+async function drawBalanceDetail(uid) {
+  const box = $('balDetailBody');
+  if (!box) return;
+  try {
+    const [bal, dash] = await Promise.all([
+      api('/panel/api/accounts/' + encodeURIComponent(uid) + '/balance').catch(() => null),
+      api('/panel/api/dashboard').catch(() => null),
+    ]);
+    const b = (bal && bal.balance) || null;
+    const dr = dash && (dash.accounts || []).find(r => r.uid === uid);
+    const db = dr && dr.dashboard;
+    box.innerHTML = `
+      <div class="stats" style="margin-bottom:14px">
+        ${statCard('总余额', b ? fmtMoney(b.currentBalance) : '—', 'accent', '', 'money')}
+        ${statCard('充值余额', b ? fmtMoney(b.currentBalanceWithoutGift) : '—', '', '赠送 ' + (b ? fmtMoney(b.currentGiftBalance) : '—'), 'chart')}
+        ${statCard('信控额度', b ? fmtMoney(b.creditLimit) : '—', b && b.currentDebt ? 'bad' : '', '欠费 ' + (b ? fmtMoney(b.currentDebt) : '—'), 'shield')}
+        ${statCard('提醒阈值', b ? fmtMoney(b.balanceThreshold) : '—', '', '', 'clock')}
+      </div>
+      ${db ? `<div class="acc-card">
+        <div class="t">${S().chart}数据看板<span class="grow"></span><span class="hint">账户侧 billing_board</span></div>
+        <div class="stats" style="margin-bottom:0">
+          ${statCard('本月费用', fmtMoney(db.curMonthFee), 'accent', '上月 ' + fmtMoney(db.lastMonthFee), 'money')}
+          ${statCard('今日费用', fmtMoney(db.todayFee), '', '昨日 ' + fmtMoney(db.yesterdayFee), 'chart')}
+          ${statCard('预测月末', fmtMoney(db.estimateMonthFee), '', '', 'chart')}
+          ${statCard('本月 Tokens', fmtNum(db.curMonthTokens), '', '上月 ' + fmtNum(db.lastMonthTokens), 'pulse')}
+          ${statCard('活跃 Key', db.liveApiKeys ?? 0, '', '', 'key')}
+        </div></div>` : ''}
+      <div class="acc-card">
+        <div class="t">${S().sliders}余额提醒阈值</div>
+        <div class="row">
+          <input class="w-md mono" id="balThrInput" type="number" min="0" step="1" value="${b ? (b.balanceThreshold || 0) : ''}" placeholder="阈值">
+          <button class="btn sm" data-act="bal-threshold-set" data-uid="${esc(uid)}">保存阈值</button>
+          <span class="hint">可用余额（总余额 − 信控）≤ 阈值时触发预警</span>
+        </div>
+      </div>
+      <div class="acc-card">
+        <div class="t">${S().clock}余额流水</div>
+        <div id="balFlowBox"><div class="empty"><span class="spin"></span><span>加载中…</span></div></div>
+      </div>`;
+    loadBalanceDetails(uid, 'balFlowBox', 20);
+  } catch (e) {
+    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+  }
+}
 /* ── 视图：邀请奖励 ───────────────────────────────────── */
 async function viewInvite(root) {
   const st = qs('invite', { uid: '', page: 1, size: 20, sort: 'created_at', dir: 'desc', cpage: 0, csize: 20 });
@@ -2364,7 +2416,11 @@ function handleClick(e) {
   if (e.target.matches('[data-cmodal]')) { const r = $('overlayRoot'); const fn = r._cm || r._cp; r._cm = null; r._cp = null; r.innerHTML = ''; if (fn) fn(false); return; }
   // 表格行点击（账号行）
   const row = e.target.closest('tr[data-trow]');
-  if (row && !e.target.closest('button, a, input, select')) { if (currentView === 'accounts') openAccount(row.dataset.trow); return; }
+  if (row && !e.target.closest('button, a, input, select')) {
+    if (currentView === 'accounts') openAccount(row.dataset.trow);
+    else if (currentView === 'balance') openBalanceDetail(row.dataset.trow);
+    return;
+  }
   // 按钮动作
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
@@ -2419,6 +2475,16 @@ async function dispatchAct(act, btn, uid) {
     const st = QS.billing; st.uid = $('billUid').value; st.begin = $('billBegin').value; st.end = $('billEnd').value; st.page = 1;
     // 重新渲染：清掉缓存的头部标记，强制重建
     const rh = document.querySelector('#viewRoot'); if (rh) rh.innerHTML = ''; reloadCurrent(); return;
+  }
+  if (act === 'bal-open') { openBalanceDetail(uid); return; }
+  if (act === 'bal-threshold-set') {
+    const inp = $('balThrInput');
+    const n = Number(inp && inp.value);
+    if (inp && inp.value !== '' && (isNaN(n) || n < 0)) { toast('请输入有效金额', 'err'); return; }
+    await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/threshold', { method: 'POST', body: JSON.stringify({ threshold: n || 0 }) });
+    toast('阈值已更新', 'ok');
+    drawBalanceDetail(uid);
+    return;
   }
   if (act === 'bal-flow-reload') { await loadBalanceDetails(uid, 'balFlowBox', 20); return; }
   if (act === 'bal-refresh') { toast('正在刷新余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); reloadCurrent(); return; }
