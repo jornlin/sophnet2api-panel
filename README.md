@@ -234,7 +234,21 @@ base_url = "http://127.0.0.1:7867/v1"
 | `cn:Qwen-Image` | 异步任务 `imagegenerator/task` + 轮询 | 文生图；上游只接受 `1328*1328`（网关自动归一） |
 | `cn:Qwen-Image-Edit-2509` | 异步任务；`input.images` 传参考图 | 图生图；`/v1/images/edits` 缺省走它；不传 `parameters` |
 
-未部署的模型（`Z-Image-Turbo`、`Qwen-Image-3.0-Pro`）已从 `/v1/models` 与面板模型目录过滤，调用会回 400 `model_not_found`。
+未部署的模型（`Z-Image-Turbo`、`Qwen-Image-3.0-Pro`）**保留在 `/v1/models` 与面板模型目录里**，但标 `available: false` / `status: "unavailable"` / `status_note`（面板模型广场显示「不可用」红色标签，并可按状态筛选），调用会回 400 `model_not_found`。上游恢复后无需改代码，状态随模型目录刷新自动变回可用。
+
+### 视频（OpenAI 风格异步任务）
+
+```
+POST /v1/videos               提交任务 {model, prompt, image?, size?, seconds?, watermark?}
+GET  /v1/videos/{id}          查询状态（queued / in_progress / completed / failed）
+GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
+```
+
+- `model`：`cn:Wan2.2-T2V-Plus`（文生视频）、`cn:Wan2.2-I2V-Plus`（图生视频，`image` 传首帧 URL）；缺省 T2V
+- 也可以传上游原始 `content` 数组（`[{type:"text",text}, {type:"image_url",image_url:{url}}]`）
+- `size`：如 `480*832`（竖屏）/ `1280*720`（横屏）；`seconds`/`duration` 缺省 5
+- 返回 `{id, object:"video", model, status, created_at, url?, video_url?, content_url?, seconds?, size?, resolution?, usage?}`；`completed` 时带临时视频 URL（约 24h 有效）
+- `MiniMax-H3` 上游未部署：在目录里保留但标 `available:false`，调用回 400 `model_not_found` 并列出可用模型
 `/v1/images/edits` 缺省用 `Qwen-Image-Edit-2509`（Seedream 是文生图模型，带参考图会 400 提示）。
 
 ---

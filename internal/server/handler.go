@@ -95,6 +95,9 @@ func NewHandler(cfg Config) *Handler {
 	// 生图：与 chat 共用账号池，但出站走 sophnet.ImageGen（独立 300s 超时）。
 	h.mux.HandleFunc("POST /v1/images/generations", h.withAuth(h.imagesGenerations))
 	h.mux.HandleFunc("POST /v1/images/edits", h.withAuth(h.imagesEdits))
+	h.mux.HandleFunc("POST /v1/videos", h.withAuth(h.videosCreate))
+	h.mux.HandleFunc("GET /v1/videos/{id}", h.withAuth(h.videosGet))
+	h.mux.HandleFunc("GET /v1/videos/{id}/content", h.withAuth(h.videosContent))
 	h.mux.HandleFunc("GET /v1/models", h.withAuth(h.models))
 	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
 	h.mux.HandleFunc("GET /healthz", h.healthz)
@@ -246,10 +249,6 @@ func (h *Handler) modelRealm(model string) string {
 func (h *Handler) modelList() []map[string]any {
 	out := make([]map[string]any, 0, 32)
 	for _, mi := range h.cfg.Upstream.Catalog() {
-		// 生图类条目只暴露实际可用的模型（上游有些 AIGC 条目未部署，选了下单会 400）。
-		if mi.Category == "image" && !sophnet.IsImageModel(mi.ID) {
-			continue
-		}
 		entry := map[string]any{
 			"id":                mi.Realm + ":" + mi.ID,
 			"object":            "model",
@@ -267,8 +266,21 @@ func (h *Handler) modelList() []map[string]any {
 			"input_price":       mi.InputPrice,
 			"output_price":      mi.OutputPrice,
 		}
-		if mi.Category == "image" {
+		// 生图/视频等能力类模型：不在「可用清单」里的仍保留条目（标 available:false，
+		// 便于后续恢复；不删条目），下单会被网关拒绝并提示。
+		avail, note := sophnet.ModelAvailable(mi.Category, mi.ID)
+		entry["available"] = avail
+		if avail {
+			entry["status"] = "available"
+		} else {
+			entry["status"] = "unavailable"
+			entry["status_note"] = note
+		}
+		switch mi.Category {
+		case "image":
 			entry["capability"] = "image_generation"
+		case "video":
+			entry["capability"] = "video_generation"
 		}
 		out = append(out, entry)
 	}
@@ -285,6 +297,8 @@ func (h *Handler) modelList() []map[string]any {
 		"created":    1753600000,
 		"owned_by":   "sophnet-cn",
 		"capability": "image_generation",
+		"available":  true,
+		"status":     "available",
 		"vision":     false,
 		"reasoning":  false,
 	})
@@ -297,9 +311,6 @@ func (h *Handler) Models() []map[string]any {
 	catalog := h.cfg.Upstream.Catalog()
 	out := make([]map[string]any, 0, len(catalog))
 	for _, mi := range catalog {
-		if mi.Category == "image" && !sophnet.IsImageModel(mi.ID) {
-			continue
-		}
 		entry := map[string]any{
 			"id":                      mi.Realm + ":" + mi.ID,
 			"name":                    mi.Name,
@@ -331,6 +342,20 @@ func (h *Handler) Models() []map[string]any {
 		if mi.Reasoning {
 			entry["capability"] = "reasoning_model"
 		}
+		avail, note := sophnet.ModelAvailable(mi.Category, mi.ID)
+		entry["available"] = avail
+		if avail {
+			entry["status"] = "available"
+		} else {
+			entry["status"] = "unavailable"
+			entry["status_note"] = note
+		}
+		if mi.Category == "image" {
+			entry["capability"] = "image_generation"
+		}
+		if mi.Category == "video" {
+			entry["capability"] = "video_generation"
+		}
 		var factor float64
 		if _, err := fmt.Sscanf(mi.Credits, "x%g", &factor); err == nil {
 			entry["credit_rate"] = factor
@@ -353,6 +378,8 @@ func (h *Handler) Models() []map[string]any {
 			"function":       "sophnet",
 			"category":       "image",
 			"capability":     "image_generation",
+			"available":      true,
+			"status":         "available",
 			"supports_image": false,
 			"credits":        "x1.0",
 		})
