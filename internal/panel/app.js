@@ -765,7 +765,7 @@ function accountDrawerHTML(a) {
       <div class="acc-btns">
         <button class="btn sec sm" data-act="acc-refresh" data-uid="${uid}">${S().refresh}续期会话</button>
         <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().money}刷新余额</button>
-        <button class="btn sec sm" data-act="acc-disable" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
+        <button class="btn sec sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
         ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${uid}">清除冷却</button>` : ''}
         <button class="btn sec sm" data-act="acc-invite" data-uid="${uid}">${S().gift}邀请奖励</button>
         <button class="btn sec sm" data-act="acc-deactivate" data-uid="${uid}">注销</button>
