@@ -107,9 +107,11 @@ body { background: var(--bg); background-image: var(--bg-grad); background-attac
 .btn.danger:hover:not(:disabled) { background: var(--bad); color: #fff; filter: none; }
 .btn.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
 .btn:disabled { opacity: .5; cursor: default; }
-input[type=text], input[type=password], input[type=number], input[type=date], select, textarea {
-  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); border-radius: var(--r-sm); padding: 7px 10px; font-size: 13px; font-family: inherit; width: 100%; transition: border-color .12s, box-shadow .12s;
+input[type=text], input[type=password], input[type=number], input[type=date], input[type=datetime-local], input[type=time], input[type=email], input[type=url], input[type=search], select, textarea {
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink); border-radius: var(--r-sm); padding: 7px 10px; font-size: 13px; font-family: inherit; width: 100%; box-sizing: border-box; height: 34px; transition: border-color .12s, box-shadow .12s;
 }
+textarea { height: auto; }
+input[type=datetime-local], input[type=date], input[type=time] { font-family: var(--mono); font-size: 12px; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 select { cursor: pointer; }
@@ -126,7 +128,13 @@ label.fld .k { display: block; font-size: 12px; color: var(--ink-3); margin-bott
 .search { position: relative; }
 .search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--ink-3); pointer-events: none; }
 .search input { padding-left: 29px; }
-.toolbar .w-sm { width: 120px; } .toolbar .w-md { width: 170px; } .toolbar .w-lg { width: 220px; }
+.toolbar .w-sm { width: 120px; } .toolbar .w-md { width: 170px; } .toolbar .w-lg { width: 220px; } .toolbar .w-xl { width: 280px; }
+.toolbar input[type=datetime-local] { width: 168px; }
+.nowrap { white-space: nowrap; }
+.toolbar input[type=text], .toolbar input[type=datetime-local], .toolbar select { height: 32px; padding: 5px 10px; font-size: 12.5px; }
+.toolbar .search input { padding-left: 29px; }
+.toolbar .btn { height: 32px; }
+.toolbar .btn.sm { padding: 0 10px; }
 
 /* 表格 */
 .tbl-wrap { overflow-x: auto; }
