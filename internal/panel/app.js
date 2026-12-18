@@ -1527,6 +1527,7 @@ async function viewRequests(root) {
   root.innerHTML = `
       <div class="stats" id="reqStats"></div>
       <div class="box">
+        <header><h3>${S().list}请求记录</h3><span class="grow"></span><span class="hint" id="reqMeta"></span></header>
         <div class="toolbar" id="reqToolbar">
           <div class="search w-lg">${S().search}<input type="text" data-req="q" placeholder="搜索 request_id / 路径 / UA / IP / 模型…"></div>
           <input class="w-md" list="reqAccList" data-req="account" placeholder="账号 uid">
@@ -1534,10 +1535,9 @@ async function viewRequests(root) {
           <input class="w-md" list="reqModList" data-req="model" placeholder="模型">
           <datalist id="reqModList"></datalist>
           <select class="w-sm" data-req="outcome"><option value="">全部结果</option><option value="success">成功</option><option value="http_error">HTTP 错误</option></select>
-          <input class="w-md" type="datetime-local" data-req="from" title="开始时间">
-          <input class="w-md" type="datetime-local" data-req="to" title="结束时间">
+          <input class="w-sm" type="datetime-local" data-req="from" title="开始时间">
+          <input class="w-sm" type="datetime-local" data-req="to" title="结束时间">
           <button class="btn sec sm" data-act="req-clear">清空筛选</button>
-          <span class="grow"></span><span class="hint" id="reqMeta"></span>
         </div>
         <div id="reqTable"></div>
       </div>`;
@@ -1564,15 +1564,15 @@ async function viewRequests(root) {
   if (modDl) modDl.innerHTML = modList.map(a => `<option value="${esc(a)}">`).join('');
   $('reqMeta').textContent = '共 ' + fmtNum(d.total != null ? d.total : es.length) + ' 条' + (d.archived ? '（归档 ' + d.limit + ' / 页）' : '（内存最近事件）');
   const ecols = [
-    { key: 'time', label: '时间', sortable: true, render: e => `<span class="mono">${esc(fmtTimeSec(e.time))}</span>` },
-    { key: 'path', label: '路径', sortable: true, mono: true, render: e => esc(e.path || '—') },
-    { key: 'model', label: '模型', sortable: true, mono: true, render: e => hl(e.model || '—', st.q) },
-    { key: 'account', label: '账号', sortable: true, hint: true, render: e => hl(e.account || '—', st.q) },
+    { key: 'time', label: '时间', sortable: true, render: e => `<span class="mono nowrap">${esc(fmtTimeSec(e.time))}</span>` },
+    { key: 'path', label: '路径', sortable: true, mono: true, render: e => `<span class="nowrap">${esc(e.path || '—')}</span>` },
+    { key: 'model', label: '模型', sortable: true, mono: true, render: e => `<span class="nowrap">${hl(e.model || '—', st.q)}</span>` },
+    { key: 'account', label: '账号', sortable: true, hint: true, render: e => `<span class="nowrap">${hl(e.account || '—', st.q)}</span>` },
     { key: 'status', label: '状态码', sortable: true, right: true, mono: true, render: e => `<span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || '—'}</span>` },
     { key: 'outcome', label: '结果', render: e => `<span class="tag ${e.ok ? 'ok' : 'warn'}">${esc(e.outcome || '—')}</span>` },
-    { key: 'duration', label: '耗时', sortable: true, right: true, mono: true, render: e => e.duration_ms != null ? e.duration_ms + ' ms' : '—' },
-    { key: 'ttfb', label: 'TTFB', sortable: true, right: true, mono: true, render: e => e.ttfb_ms ? e.ttfb_ms + ' ms' : '—' },
-    { key: 'total_tokens', label: 'Tokens 入/出', sortable: true, right: true, mono: true, render: e => e.prompt_tokens != null ? fmtNum(e.prompt_tokens) + ' / ' + fmtNum(e.completion_tokens || 0) : '—' },
+    { key: 'duration', label: '耗时', sortable: true, right: true, mono: true, render: e => e.duration_ms != null ? `<span class="nowrap">${e.duration_ms} ms</span>` : '—' },
+    { key: 'ttfb', label: 'TTFB', sortable: true, right: true, mono: true, render: e => e.ttfb_ms ? `<span class="nowrap">${e.ttfb_ms} ms</span>` : '—' },
+    { key: 'total_tokens', label: 'Tokens 入/出', sortable: true, right: true, mono: true, render: e => e.prompt_tokens != null ? `<span class="nowrap">${fmtNum(e.prompt_tokens)} / ${fmtNum(e.completion_tokens || 0)}</span>` : '—' },
     { key: 'ops', label: '', right: true, render: e => (e.total_tokens || e.attempts || e.has_credit || e.cache_hit_tokens || e.tool_calls || e.client_ip) ? `<button class="btn ghost sm" data-act="req-detail" data-exp="${esc(e.time + '|' + (e.request_id || ''))}">详情</button>` : '' },
   ];
   const pager = `<div class="pager"><span>共 <b class="mono">${d.total != null ? d.total : es.length}</b> 条 · 第 ${d.page} / ${Math.max(1, d.pages)} 页</span><span class="grow"></span><select data-tpsize>${PAGE_SIZES.map(s => `<option value="${s}" ${s === st.size ? 'selected' : ''}>${s} 条/页</option>`).join('')}</select>
