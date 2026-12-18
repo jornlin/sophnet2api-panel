@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,11 +66,14 @@ type Data struct {
 	// UserInfo 登录响应 userInfo 原样保留底（{id,email,name,phoneNumber,
 	// loginIdentityType,dualPasswordEnabled}）。按 map 存，避免字段漂移丢数据。
 	UserInfo map[string]any `json:"userInfo,omitempty"`
-	// APIKey 是自动化流程为该账号创建/复用的账户 Key（scak- 前缀）。可选：
-	// 面板/脚本可直接拿它调用模型，不必再经会话换票。
+	// APIKey 是网关当前在用的账户 API Key（scak- 前缀），推理出站用它。
 	APIKey string `json:"api_key,omitempty"`
-	// Password 可选：用户选择在此保存登录密码（加密存），用于自动重新登录。
-	// 空 = 不保存。
+	// APIKeys 保存该账号历次创建/绑定的全部 Key 明文（不含 APIKey，去重），
+	// 每把都能查看/复制/切换回网关；api_key 只是其中「当前在用」的那把。
+	APIKeys []string `json:"api_keys,omitempty"`
+	// Password 可选：用户选择在此保存账号登录密码（明文，仅本地面板查看/使用）。
+	// 空 = 未保存。
+	Password    string `json:"password,omitempty"`
 	CreatedAt   string `json:"created_at,omitempty"`
 	LastRefresh string `json:"last_refresh,omitempty"`
 	// Exhausted / Disabled：Key/账号额度或权限异常时的面板标记（不参与登录逻辑）。
@@ -128,11 +132,110 @@ func (a *Auth) SetSession(token, refreshToken, expires, refreshExpires string) {
 	}
 }
 
-// SetAPIKey 写入账户 API Key。
-func (a *Auth) SetAPIKey(key string) {
+// PasswordValue 返回已保存的账号登录密码（读锁快照）。
+func (a *Auth) PasswordValue() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.Password
+}
+
+// SetPassword 保存/清除账号登录密码（空串 = 清除）。
+func (a *Auth) SetPassword(pw string) {
 	a.mu.Lock()
-	a.APIKey = strings.TrimSpace(key)
+	a.Password = strings.TrimSpace(pw)
 	a.mu.Unlock()
+}
+
+// SetAPIKey 写入当前在用的账户 API Key（同时把旧值收进 APIKeys，不再丢明文）。
+func (a *Auth) SetAPIKey(key string) {
+	key = strings.TrimSpace(key)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.APIKey != "" && a.APIKey != key {
+		a.pushKeyLocked(a.APIKey)
+	}
+	a.APIKey = key
+	if key != "" {
+		a.pushKeyLocked(key)
+	}
+}
+
+// pushKeyLocked 追加去重（调用方持写锁）。
+func (a *Auth) pushKeyLocked(key string) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return
+	}
+	for _, k := range a.APIKeys {
+		if k == key {
+			return
+		}
+	}
+	a.APIKeys = append(a.APIKeys, key)
+}
+
+// APIKeysSnapshot 返回全部已知 Key 明文（当前在用的 APIKey 排在最前，去重）。
+func (a *Auth) APIKeysSnapshot() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	out := make([]string, 0, len(a.APIKeys)+1)
+	if a.APIKey != "" {
+		out = append(out, a.APIKey)
+	}
+	for _, k := range a.APIKeys {
+		if k != "" && k != a.APIKey {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// UseAPIKey 把某把本地保存的 Key 设为网关在用的（旧值保留在 APIKeys）。
+func (a *Auth) UseAPIKey(key string) bool {
+	key = strings.TrimSpace(key)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := false
+	for _, k := range a.APIKeys {
+		if k == key {
+			found = true
+			break
+		}
+	}
+	if !found && key != a.APIKey {
+		return false
+	}
+	if key == "" {
+		a.APIKey = ""
+		return true
+	}
+	if a.APIKey != "" && a.APIKey != key {
+		a.pushKeyLocked(a.APIKey)
+	}
+	a.APIKey = key
+	return true
+}
+
+// RemoveAPIKey 删除本地保存的一把 Key（不删上游）；若它是当前在用的，则清空 APIKey。
+func (a *Auth) RemoveAPIKey(key string) bool {
+	key = strings.TrimSpace(key)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	removed := false
+	kept := a.APIKeys[:0]
+	for _, k := range a.APIKeys {
+		if k == key {
+			removed = true
+			continue
+		}
+		kept = append(kept, k)
+	}
+	a.APIKeys = kept
+	if a.APIKey == key {
+		a.APIKey = ""
+		removed = true
+	}
+	return removed
 }
 
 // SetContext 写入登录后补全的组织/项目上下文。
@@ -230,12 +333,15 @@ func (a *Auth) SaveAtomic() error {
 // snapshotLocked 返回可序列化副本（调用方持锁）。
 func (a *Auth) snapshotLocked() Data {
 	d := a.Data
-	// map 浅拷贝：避免外部拿到内部 map 引用后并发写。
+	// map/切片浅拷贝：避免外部拿到内部引用后并发写。
 	if a.UserInfo != nil {
 		d.UserInfo = make(map[string]any, len(a.UserInfo))
 		for k, v := range a.UserInfo {
 			d.UserInfo[k] = v
 		}
+	}
+	if len(a.APIKeys) > 0 {
+		d.APIKeys = append([]string(nil), a.APIKeys...)
 	}
 	return d
 }
@@ -256,15 +362,18 @@ func Parse(raw []byte) (*Auth, error) {
 	var in struct {
 		Token          string         `json:"token"`
 		AccessToken    string         `json:"access_token"`
+		AccessToken2   string         `json:"accessToken"`
 		RefreshToken   string         `json:"refreshToken"`
 		RefreshToken2  string         `json:"refresh_token"`
 		Expires        any            `json:"expires"`
 		ExpiresAt      any            `json:"expires_at"`
 		RefreshExpires any            `json:"refreshExpires"`
-		UID            string         `json:"uid"`
-		UserID         string         `json:"user_id"`
+		UID            any            `json:"uid"`
+		UserID         any            `json:"user_id"`
+		UserID2        any            `json:"userId"`
 		Nickname       string         `json:"nickname"`
 		Name           string         `json:"name"`
+		Username       string         `json:"username"`
 		Phone          string         `json:"phone"`
 		OrgID          string         `json:"org_id"`
 		OrgUUID        string         `json:"org_uuid"`
@@ -272,27 +381,55 @@ func Parse(raw []byte) (*Auth, error) {
 		ProjectUUID    string         `json:"project_uuid"`
 		UserInfo       map[string]any `json:"userInfo"`
 		APIKey         string         `json:"api_key"`
+		APIKeys        []string       `json:"api_keys"`
+		Password       string         `json:"password"`
 		CreatedAt      string         `json:"created_at"`
 		LastRefresh    string         `json:"last_refresh"`
 		Note           string         `json:"note"`
+		// p 是浏览器 localStorage 形如 {u, uid, p:{accessToken,...}, t} 的嵌套凭证。
+		P struct {
+			AccessToken    string `json:"accessToken"`
+			RefreshToken   string `json:"refreshToken"`
+			Expires        any    `json:"expires"`
+			RefreshExpires any    `json:"refreshExpires"`
+			Username       string `json:"username"`
+			Nickname       string `json:"nickname"`
+			UserID         any    `json:"userId"`
+			UID            any    `json:"uid"`
+		} `json:"p"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, fmt.Errorf("解析账号 JSON: %w", err)
 	}
-	token := stripBearer(firstNonEmpty(in.Token, in.AccessToken))
-	if token == "" {
-		return nil, errors.New("缺少 token")
+	token := stripBearer(firstNonEmpty(in.Token, in.AccessToken, in.AccessToken2, in.P.AccessToken))
+	refresh := stripBearer(firstNonEmpty(in.RefreshToken, in.RefreshToken2, in.P.RefreshToken))
+	// 允许只有 refreshToken 的格式（浏览器存储的裸对象）：导入后由调用方续期换 token。
+	if token == "" && refresh == "" {
+		return nil, errors.New("缺少 token（或 refreshToken）")
 	}
 	if len(token) > MaxTokenLength {
 		return nil, errors.New("token 过长")
 	}
-	refresh := stripBearer(firstNonEmpty(in.RefreshToken, in.RefreshToken2))
-	exp := stringifyTime(in.Expires, in.ExpiresAt)
-	rexp := stringifyTime(in.RefreshExpires, nil)
+	expVal := in.Expires
+	if expVal == nil {
+		expVal = in.P.Expires
+	}
+	rexpVal := in.RefreshExpires
+	if rexpVal == nil {
+		rexpVal = in.P.RefreshExpires
+	}
+	exp := stringifyTime(expVal, in.ExpiresAt)
+	rexp := stringifyTime(rexpVal, nil)
+
+	uid := firstNonEmpty(anyStr(in.UID), anyStr(in.UserID), anyStr(in.UserID2), anyStr(in.P.UID), anyStr(in.P.UserID), userInfoID(in.UserInfo))
+	nick := firstNonEmpty(in.Nickname, in.Name, in.Username, userInfoStr(in.UserInfo, "name"))
+	if nick == "" {
+		nick = firstNonEmpty(in.P.Nickname, in.P.Username)
+	}
 
 	a := &Auth{Data: Data{
-		UID:            firstNonEmpty(in.UID, in.UserID, userInfoID(in.UserInfo)),
-		Nickname:       firstNonEmpty(in.Nickname, in.Name, userInfoStr(in.UserInfo, "name")),
+		UID:            uid,
+		Nickname:       nick,
 		Phone:          firstNonEmpty(in.Phone, userInfoStr(in.UserInfo, "phoneNumber")),
 		Token:          token,
 		RefreshToken:   refresh,
@@ -304,6 +441,8 @@ func Parse(raw []byte) (*Auth, error) {
 		ProjectUUID:    in.ProjectUUID,
 		UserInfo:       in.UserInfo,
 		APIKey:         strings.TrimSpace(in.APIKey),
+		APIKeys:        in.APIKeys,
+		Password:       strings.TrimSpace(in.Password),
 		CreatedAt:      in.CreatedAt,
 		LastRefresh:    in.LastRefresh,
 		Note:           in.Note,
@@ -324,6 +463,23 @@ func Parse(raw []byte) (*Auth, error) {
 		}
 	}
 	return a, nil
+}
+
+// anyStr 把 JSON 任意值（字符串/数字）转成字符串；nil 返回空串。
+func anyStr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case float64:
+		return strconv.FormatInt(int64(x), 10)
+	case json.Number:
+		return x.String()
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int:
+		return strconv.Itoa(x)
+	}
+	return ""
 }
 
 // LoadDir 读目录下所有 *.json 账号（单个坏文件只跳过，不阻塞启动）。
