@@ -502,7 +502,7 @@ function keyTag(a) {
 }
 
 const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['missing', '缺 Key'], ['enabled', '可用中'], ['cooling', '冷却中'], ['disabled', '已禁用'], ['alert', '余额预警']];
-const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<30m)'], ['expired', '已过期']];
+const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<5m)'], ['expired', '已过期']];
 const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
 const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
 
@@ -574,8 +574,8 @@ async function viewAccounts(root) {
       ${statCard('账号', all.length, '', '共 ' + all.length + ' 个', 'user')}
       ${statCard('Key 已绑定', ready, ready === all.length && all.length ? 'ok' : (ready === 0 && all.length ? 'bad' : ''), '网关可调用', 'key')}
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
-      ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 30 分钟内到期' : '无即将过期'), 'clock')}
-      ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 ≤ 阈值' : '全部正常', 'money')}
+      ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 5 分钟内到期' : '无即将过期'), 'clock')}
+      ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 < 阈值' : '全部正常', 'money')}
     </div>
     <div class="box">
       <header>
