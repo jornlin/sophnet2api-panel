@@ -326,17 +326,23 @@ func TestBalanceAlertFlagInOverview(t *testing.T) {
 	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
 		t.Fatalf("import: %d", rec.Code)
 	}
-	// 可用余额 = 总余额 − 信控。100 − 100 = 0 ≤ 阈值 10 → 预警
-	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 100, CreditLimit: 100, BalanceThreshold: 10})
+	// 可用余额 = 上游 currentBalance（已含信控额度、已扣欠费）。低于阈值 10 → 预警。
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 5, CreditLimit: 100, BalanceThreshold: 10})
 	rec := doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
 	if !strings.Contains(rec.Body.String(), `"balance_alert":true`) {
 		t.Fatalf("expected balance_alert true: %s", rec.Body.String())
 	}
-	// 余额充足 → 不预警
-	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 500, CreditLimit: 100, BalanceThreshold: 10})
+	// 信控额度算入可用额度：余额 24.46（信控 100 − 欠费 75.54）≥ 阈值 10 → 不预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 24.46, CreditLimit: 100, CurrentDebt: 75.54, BalanceThreshold: 10})
 	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
 	if strings.Contains(rec.Body.String(), `"balance_alert":true`) {
-		t.Fatalf("expected no balance_alert: %s", rec.Body.String())
+		t.Fatalf("expected no balance_alert with credit: %s", rec.Body.String())
+	}
+	// 正好等于阈值不算「低于」→ 不预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 10, CreditLimit: 100, BalanceThreshold: 10})
+	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	if strings.Contains(rec.Body.String(), `"balance_alert":true`) {
+		t.Fatalf("expected no balance_alert at threshold: %s", rec.Body.String())
 	}
 }
 

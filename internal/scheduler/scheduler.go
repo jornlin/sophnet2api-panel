@@ -279,13 +279,15 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 	if s.cfg.OnBalance != nil {
 		s.cfg.OnBalance(a.UID, b)
 	}
-	// 预警：扣除信控后余额 ≤ 阈值。
+	// 预警：可用余额（上游 currentBalance，已包含信控额度、已扣欠费）低于阈值。
+	// 上游 currentBalance = 充值 + 赠送 + 信控额度 − 欠费，信控额度本身就是真实可用额度，
+	// 不能再把 creditLimit 减一遍（否则会把 100 信控算成 0 → 负数）。
 	thresh := b.BalanceThreshold
 	if thresh <= 0 {
 		thresh = 0
 	}
-	usable := b.CurrentBalance - b.CreditLimit
-	return true, usable <= thresh
+	usable := b.CurrentBalance
+	return true, usable < thresh
 }
 
 // SetOnBalance 设置余额刷新回调（面板在构建后注入，用于把余额写入概览/余额视图）。
