@@ -1909,30 +1909,44 @@ async function viewInvite(root) {
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-inv-q placeholder="搜索账号 UID / 昵称 / 邀请码" value="${esc(st.q || '')}"></div>
         <span class="grow"></span>
-        <span class="hint">签到领 Token · 邀请充值返 5% · 点击行查看详情</span>
+        <span class="hint" id="invMeta">签到领 Token · 邀请充值返 5% · 点击行查看详情</span>
         <button class="btn ghost sm" data-act="inv-clear-filters">清空筛选</button>
       </div>
-      <div id="invTable"><div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div></div>
+      <div id="invTable"></div>
     </div>`;
   const q = root.querySelector('[data-inv-q]');
   if (q) q.addEventListener('input', () => { st.q = q.value; st.page = 1; filterInviteTable(); });
+  // 已有内存数据：先渲染（无 loading 闪烁），再后台拉取服务端缓存（TTL 60s，基本瞬时）
+  if (__invRows.length) { renderInviteStats(); filterInviteTable(); }
+  else $('invTable').innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
   await loadInviteOverview(st);
 }
 
-let __invRows = [], __invSummary = {};
-async function loadInviteOverview(st) {
+let __invRows = [], __invSummary = {}, __invCachedAt = '';
+// loadInviteOverview 拉全账号汇总；force=true 时带 ?refresh=1 让后端跳过缓存。
+async function loadInviteOverview(st, force) {
   const box = $('invTable');
   if (!box) return;
-  box.innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
+  if (!__invRows.length) box.innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
   try {
-    const d = await api('/panel/api/invite');
+    const d = await api('/panel/api/invite' + (force ? '?refresh=1' : ''));
     __invRows = d.accounts || [];
     __invSummary = d.summary || {};
+    __invCachedAt = d.cached_at || '';
     renderInviteStats();
     filterInviteTable();
+    updateInviteMeta(d.cached);
   } catch (e) {
     box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
   }
+}
+
+// updateInviteMeta 在工具栏 hint 显示「更新于 HH:mm · 缓存」。
+function updateInviteMeta(cached) {
+  const el = $('invMeta');
+  if (!el) return;
+  const t = __invCachedAt ? fmtTime(__invCachedAt).slice(11) : '';
+  el.textContent = '签到领 Token · 邀请充值返 5% · 点击行查看详情' + (t ? ' · ' + (cached ? '缓存 ' : '更新于 ') + t : '');
 }
 function renderInviteStats() {
   const s = __invSummary || {};
@@ -2594,7 +2608,7 @@ function setPagerSize(size) {
 
 async function dispatchAct(act, btn, uid) {
   if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
-  if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' })); } return; }
+  if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }), true); } return; }
   if (act === 'inv-batch') { await runInviteBatch(btn && btn.dataset.op); return; }
   if (act === 'inv-open') { openInviteDetail(uid); return; }
   if (act === 'inv-claim-one' || act === 'chk-claim-all') {

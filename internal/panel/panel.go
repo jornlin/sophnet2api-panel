@@ -67,6 +67,14 @@ type Panel struct {
 	// profileMu/profileAt 限流后台的「用户中心资料」回填（每账号最多 N 分钟一次）。
 	profileMu sync.Mutex
 	profileAt map[string]time.Time
+
+	// inviteMu 保护全局邀请/签到汇总缓存：inviteAll 每次要对每个账号打 3 个上游接口，
+	// 缓存 TTL 内直接复用，避免每次切页都全量拉取；写操作（签到/领取/提现/兑换）后失效。
+	inviteMu      sync.Mutex
+	inviteCache   map[string]any    // 缓存响应
+	inviteCacheAt time.Time         // 缓存时间
+	inviteSig     string            // 账号签名（账号列表/昵称变化时失效）
+	inviteWait    chan struct{}     // 正在刷新时的等待通道（single-flight）
 }
 
 // New 构建面板。
@@ -80,6 +88,7 @@ func New(cfg Config) *Panel {
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
 		balanceAlert: map[string]bool{},
 		profileAt:    map[string]time.Time{},
+		inviteCache:  map[string]any{},
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -1657,6 +1666,7 @@ func (p *Panel) accountCheckinDo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
@@ -1672,6 +1682,7 @@ func (p *Panel) accountCheckinClaim(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
@@ -1686,6 +1697,7 @@ func (p *Panel) accountCheckinWithdraw(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
@@ -1732,6 +1744,7 @@ func (p *Panel) accountRewardExchange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
@@ -1756,80 +1769,137 @@ type inviteAllRow struct {
 	Error            string  `json:"error,omitempty"`
 }
 
-// inviteAll 全账号邀请/签到汇总（列表页用）。
-func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
-	rows := make([]inviteAllRow, 0)
-	var sumTotReward, sumCurReward float64
-	var sumToken, sumEarned, sumWithdrawn, sumClaimReward int64
-	var sumTotalInvite, sumMonthInvite, sumRecharge, sumClaimTasks, sumCheckinAcc, sumTodayChecked, sumCurRewardAcc, sumTokenAcc int
+// inviteCacheTTL 全局邀请/签到汇总缓存有效期。
+const inviteCacheTTL = 60 * time.Second
+
+// invitePoolSig 账号列表签名：账号增删/昵称变化时缓存失效。
+func (p *Panel) invitePoolSig() string {
+	var b strings.Builder
+	for _, st := range p.cfg.Pool.List() {
+		b.WriteString(st.UID)
+		b.WriteByte('|')
+		b.WriteString(st.Nickname)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+// invalidateInviteCache 清掉全局邀请/签到汇总缓存（签到/领取/提现/兑换/批量操作后调用）。
+func (p *Panel) invalidateInviteCache() {
+	p.inviteMu.Lock()
+	p.inviteCache = nil
+	p.inviteCacheAt = time.Time{}
+	p.inviteMu.Unlock()
+}
+
+// fetchInviteAll 拉全账号邀请/签到汇总（每账号并发 3 个轻量上游请求）。
+func (p *Panel) fetchInviteAll() map[string]any {
+	type acctRef struct {
+		uid      string
+		nickname string
+		a        *auth.Auth
+	}
+	refs := make([]acctRef, 0)
 	for _, st := range p.cfg.Pool.List() {
 		a := p.cfg.Pool.AuthByUID(st.UID)
 		if a == nil {
 			continue
 		}
-		row := inviteAllRow{UID: st.UID, Nickname: st.Nickname}
-		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
-			row.Error = publicErr(err)
-			rows = append(rows, row)
-			continue
-		}
-		inv, invErr := p.cfg.Upstream.InviteInfoOf(a.TokenValue(), 1, 1)
-		chk, chkErr := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
-		if invErr != nil && chkErr != nil {
-			row.Error = publicErr(invErr)
-			rows = append(rows, row)
-			continue
-		}
-		if invErr == nil && inv != nil {
-			row.InviteCode = inv.InviteCode
-			row.TotalInviteCount = inv.TotalInviteCount
-			row.MonthInviteCount = inv.MonthInviteCount
-			row.RechargeCount = inv.RechargeCount
-			row.TotalReward = inv.TotalRewardAmount
-			row.CurrentReward = inv.CurrentRewardAmt
-			sumTotalInvite += inv.TotalInviteCount
-			sumMonthInvite += inv.MonthInviteCount
-			sumRecharge += inv.RechargeCount
-			sumTotReward += inv.TotalRewardAmount
-			sumCurReward += inv.CurrentRewardAmt
-			if inv.CurrentRewardAmt > 0 {
-				sumCurRewardAcc++
-			}
-		} else {
-			row.Error = publicErr(invErr)
-		}
-		if chkErr == nil && chk != nil {
-			ci := chk.CheckIn
-			row.TokenBalance = ci.TokenBalance
-			row.TotalEarned = ci.TotalEarned
-			row.TotalWithdrawn = ci.TotalWithdrawn
-			row.TodayCheckedIn = ci.TodayCheckedIn
-			row.ContinuousDays = ci.CurrentContinuousDays
-			row.TotalCheckInDays = ci.TotalCheckInDays
-			for _, t := range chk.DailyTasks.Tasks {
-				if t.Completed && !t.Rewarded {
-					row.ClaimableTasks++
-					row.ClaimableReward += t.RewardTokens
-				}
-			}
-			sumToken += ci.TokenBalance
-			sumEarned += ci.TotalEarned
-			sumWithdrawn += ci.TotalWithdrawn
-			sumCheckinAcc++
-			if ci.TodayCheckedIn {
-				sumTodayChecked++
-			}
-			if ci.TokenBalance > 0 {
-				sumTokenAcc++
-			}
-			sumClaimTasks += row.ClaimableTasks
-			sumClaimReward += row.ClaimableReward
-		} else if row.Error == "" {
-			row.Error = publicErr(chkErr)
-		}
-		rows = append(rows, row)
+		refs = append(refs, acctRef{uid: st.UID, nickname: st.Nickname, a: a})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	rows := make([]inviteAllRow, len(refs))
+	checkinOK := make([]bool, len(refs))
+	// 有限并发：同一账号的 invite 汇总与签到福利并行拉；账号之间最多 4 个并发。
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, ref := range refs {
+		i, ref := i, ref
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			row := inviteAllRow{UID: ref.uid, Nickname: ref.nickname}
+			if err := p.cfg.Upstream.EnsureSession(ref.a); err != nil {
+				row.Error = publicErr(err)
+				rows[i] = row
+				return
+			}
+			tok := ref.a.TokenValue()
+			var inv *sophnet.InviteInfo
+			var invErr error
+			var chk *sophnet.CheckinWelfare
+			var chkErr error
+			var w2 sync.WaitGroup
+			w2.Add(2)
+			go func() { defer w2.Done(); inv, invErr = p.cfg.Upstream.InviteSummaryOf(tok) }()
+			go func() { defer w2.Done(); chk, chkErr = p.cfg.Upstream.CheckinWelfareOf(tok) }()
+			w2.Wait()
+			if invErr != nil && chkErr != nil {
+				row.Error = publicErr(invErr)
+				rows[i] = row
+				return
+			}
+			if invErr == nil && inv != nil {
+				row.InviteCode = inv.InviteCode
+				row.TotalInviteCount = inv.TotalInviteCount
+				row.MonthInviteCount = inv.MonthInviteCount
+				row.RechargeCount = inv.RechargeCount
+				row.TotalReward = inv.TotalRewardAmount
+				row.CurrentReward = inv.CurrentRewardAmt
+			} else {
+				row.Error = publicErr(invErr)
+			}
+			if chkErr == nil && chk != nil {
+				checkinOK[i] = true
+				ci := chk.CheckIn
+				row.TokenBalance = ci.TokenBalance
+				row.TotalEarned = ci.TotalEarned
+				row.TotalWithdrawn = ci.TotalWithdrawn
+				row.TodayCheckedIn = ci.TodayCheckedIn
+				row.ContinuousDays = ci.CurrentContinuousDays
+				row.TotalCheckInDays = ci.TotalCheckInDays
+				for _, t := range chk.DailyTasks.Tasks {
+					if t.Completed && !t.Rewarded {
+						row.ClaimableTasks++
+						row.ClaimableReward += t.RewardTokens
+					}
+				}
+			} else if row.Error == "" {
+				row.Error = publicErr(chkErr)
+			}
+			rows[i] = row
+		}()
+	}
+	wg.Wait()
+	var sumTotReward, sumCurReward float64
+	var sumToken, sumEarned, sumWithdrawn, sumClaimReward int64
+	var sumTotalInvite, sumMonthInvite, sumRecharge, sumClaimTasks, sumCheckinAcc, sumTodayChecked, sumCurRewardAcc, sumTokenAcc int
+	for ri, row := range rows {
+		sumTotalInvite += row.TotalInviteCount
+		sumMonthInvite += row.MonthInviteCount
+		sumRecharge += row.RechargeCount
+		sumTotReward += row.TotalReward
+		sumCurReward += row.CurrentReward
+		if row.CurrentReward > 0 {
+			sumCurRewardAcc++
+		}
+		if checkinOK[ri] {
+			sumCheckinAcc++
+		}
+		if row.TodayCheckedIn {
+			sumTodayChecked++
+		}
+		if row.TokenBalance > 0 {
+			sumTokenAcc++
+		}
+		sumToken += row.TokenBalance
+		sumEarned += row.TotalEarned
+		sumWithdrawn += row.TotalWithdrawn
+		sumClaimTasks += row.ClaimableTasks
+		sumClaimReward += row.ClaimableReward
+	}
+	return map[string]any{
 		"accounts": rows,
 		"summary": map[string]any{
 			"accounts":            len(rows),
@@ -1848,7 +1918,65 @@ func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
 			"cur_reward_accounts": sumCurRewardAcc,
 			"token_accounts":      sumTokenAcc,
 		},
-	})
+	}
+}
+
+// inviteAll 全账号邀请/签到汇总（列表页用）。
+// 带内存缓存（TTL 60s）+ single-flight：命中缓存直接返回；?refresh=1 强制刷新。
+// 写操作（签到/领取/提现/兑换）后调用 invalidateInviteCache 让缓存失效。
+func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("refresh") == "1"
+	sig := p.invitePoolSig()
+	writeCached := func(cached map[string]any, at time.Time, isCached bool) {
+		out := cloneMap(cached)
+		out["cached"] = isCached
+		out["cached_at"] = at.Format(time.RFC3339)
+		writeJSON(w, http.StatusOK, out)
+	}
+
+	for {
+		p.inviteMu.Lock()
+		// 1) 命中有效缓存（非强制刷新、签名一致、TTL 内）→ 直接返回
+		if !force && p.inviteCache != nil && p.inviteSig == sig && time.Since(p.inviteCacheAt) < inviteCacheTTL {
+			cached, at := p.inviteCache, p.inviteCacheAt
+			p.inviteMu.Unlock()
+			writeCached(cached, at, true)
+			return
+		}
+		// 2) 已有刷新在跑：等它完成后再读缓存（single-flight）
+		if !force && p.inviteWait != nil {
+			wait := p.inviteWait
+			p.inviteMu.Unlock()
+			<-wait
+			continue
+		}
+		// 3) 由本次请求负责刷新
+		wait := make(chan struct{})
+		p.inviteWait = wait
+		p.inviteMu.Unlock()
+
+		result := p.fetchInviteAll()
+
+		p.inviteMu.Lock()
+		p.inviteCache = result
+		p.inviteCacheAt = time.Now()
+		p.inviteSig = sig
+		p.inviteWait = nil
+		at := p.inviteCacheAt
+		p.inviteMu.Unlock()
+		close(wait)
+		writeCached(result, at, false)
+		return
+	}
+}
+
+// cloneMap 浅拷贝响应 map，附加 cached 标记时不影响缓存本体。
+func cloneMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m)+2)
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // batchResult 批量操作的一行结果。
@@ -1885,6 +2013,7 @@ func (p *Panel) runBatch(w http.ResponseWriter, fn func(a *auth.Auth, st pool.St
 		sumAmount += r.Amount
 		sumReward += r.Reward
 	}
+	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": okCnt, "failed": errCnt, "total": len(rows),
 		"amount": sumAmount, "reward": sumReward,
