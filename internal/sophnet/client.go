@@ -365,6 +365,11 @@ func (c *Client) RefreshTokenIfNeeded(a *auth.Auth, skew time.Duration) (bool, e
 	return true, nil
 }
 
+// sessionRefreshSkew 会话自动续期的提前量：access token 只有 ~2 小时有效期，调度器
+// 余额刷新间隔默认 5 分钟，太小的窗口（原来是 1 分钟）会频繁错过，导致会话先过期再
+// 被动续期。留 10 分钟让周期性刷新能稳定命中。
+const sessionRefreshSkew = 10 * time.Minute
+
 // EnsureSession 保证账户侧会话有效（过期时尝试续期）；仅在没有 refreshToken 或续期失败时
 // 返回 false（调用方按失败处理）。账户侧调用（余额/看板/建 Key/组织）前调用。
 func (c *Client) EnsureSession(a *auth.Auth) error {
@@ -374,7 +379,7 @@ func (c *Client) EnsureSession(a *auth.Auth) error {
 	if a.TokenValue() == "" {
 		return &Error{Kind: ErrSessionDead, Status: 401, Msg: "缺少会话 token"}
 	}
-	if !a.CanRefresh() || !a.NeedsRefresh(time.Minute) {
+	if !a.CanRefresh() || !a.NeedsRefresh(sessionRefreshSkew) {
 		return nil
 	}
 	return c.RefreshToken(a)

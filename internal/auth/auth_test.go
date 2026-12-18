@@ -81,3 +81,91 @@ func TestNeedsRefresh(t *testing.T) {
 	}
 	_ = raw
 }
+
+// 浏览器 localStorage 两种格式：{u, uid, p:{accessToken,...}, t} 与裸 {refreshToken, username, userId}。
+func TestParseBrowserStorageFormat(t *testing.T) {
+	wrapped := []byte(`{"u":"测试用户","uid":100001,"p":{"accessToken":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwibmFtZSI6Iua1i-ivleeUqOaItyIsImV4cCI6MTc5NzU5NjcxNX0.sig","expires":1797596715521,"refreshToken":"IUXU-fake-refresh-token-000000000000000000000000000000000000000","authRevision":"11111111-2222-3333-4444-555555555555","authSessionId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","secureMode":false,"username":"测试用户","userId":100001,"refreshExpires":1798799115519},"t":1797589516331}`)
+	a, err := Parse(wrapped)
+	if err != nil {
+		t.Fatalf("Parse wrapped: %v", err)
+	}
+	if a.UID != "100001" || a.Nickname != "测试用户" {
+		t.Fatalf("wrapped profile: %+v", a.Data)
+	}
+	if a.TokenValue() == "" || a.RefreshTokenValue() == "" {
+		t.Fatalf("wrapped creds: %+v", a.Data)
+	}
+	if a.ExpiresValue() == 0 || a.RefreshExpires == "" {
+		t.Fatalf("wrapped expires: expires=%q refreshExpires=%q", a.Expires, a.RefreshExpires)
+	}
+
+	bare := []byte(`{"refreshToken":"IUXU-fake-refresh-token-000000000000000000000000000000000000000","expires":1797596715521,"refreshExpires":1798799115519,"avatar":"","username":"测试用户","nickname":"测试用户","roles":[],"authRevision":"11111111-2222-3333-4444-555555555555","authSessionId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","secureMode":false,"userId":100001}`)
+	a2, err := Parse(bare)
+	if err != nil {
+		t.Fatalf("Parse bare: %v (no accessToken should still import via refreshToken)", err)
+	}
+	if a2.UID != "100001" || a2.Nickname != "测试用户" || a2.RefreshTokenValue() == "" {
+		t.Fatalf("bare: %+v", a2.Data)
+	}
+	if a2.CanRefresh() != true {
+		t.Fatal("bare should be refreshable")
+	}
+}
+
+func TestMultiAPIKeyKeepAndSwitch(t *testing.T) {
+	a := &Auth{}
+	a.SetAPIKey("scak-first")
+	a.SetAPIKey("scak-second") // 旧值不能丢
+	keys := a.APIKeysSnapshot()
+	if len(keys) != 2 || keys[0] != "scak-second" || keys[1] != "scak-first" {
+		t.Fatalf("snapshot: %v", keys)
+	}
+	if !a.UseAPIKey("scak-first") {
+		t.Fatal("switch failed")
+	}
+	if a.APIKeyValue() != "scak-first" {
+		t.Fatalf("active = %q", a.APIKeyValue())
+	}
+	if len(a.APIKeysSnapshot()) != 2 {
+		t.Fatalf("after switch: %v", a.APIKeysSnapshot())
+	}
+	// 解绑当前在用：只清 active，明文仍可找回
+	a.SetAPIKey("")
+	if a.APIKeyValue() != "" {
+		t.Fatal("should be cleared")
+	}
+	if len(a.APIKeysSnapshot()) != 2 {
+		t.Fatalf("after clear: %v", a.APIKeysSnapshot())
+	}
+	if !a.UseAPIKey("scak-second") || a.APIKeyValue() != "scak-second" {
+		t.Fatal("re-use failed")
+	}
+	if !a.RemoveAPIKey("scak-first") || a.RemoveAPIKey("scak-first") {
+		t.Fatal("remove semantics wrong")
+	}
+	if a.APIKeyValue() != "scak-second" {
+		t.Fatal("removing non-active should not change active")
+	}
+}
+
+func TestPasswordSaveAndParse(t *testing.T) {
+	a := &Auth{}
+	if a.PasswordValue() != "" {
+		t.Fatal("init password should be empty")
+	}
+	a.SetPassword(" s3cret ")
+	if a.PasswordValue() != "s3cret" {
+		t.Fatalf("password = %q", a.PasswordValue())
+	}
+	a.SetPassword("")
+	if a.PasswordValue() != "" {
+		t.Fatal("clear failed")
+	}
+	p, err := Parse([]byte(`{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwiZXhwIjo0MTAyNDQ0ODAwfQ.x","uid":"100001","password":"pw-123"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.PasswordValue() != "pw-123" {
+		t.Fatalf("parse password = %q", p.PasswordValue())
+	}
+}
