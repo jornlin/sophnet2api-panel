@@ -2,7 +2,7 @@
 
 把 [SophNet](https://www.sophnet.com) 的账号会话与 API Key 池，包成本地 **OpenAI / Anthropic 兼容反代网关**，附 Web 管理面板。
 
-- **三协议入站**：`/v1/chat/completions`（OpenAI）、`/v1/messages`（Anthropic）、`/v1/responses`（Codex），另有 `/v1/messages/count_tokens` 与 `/v1/images/*`
+- **三协议入站**：`/v1/chat/completions`（OpenAI）、`/v1/messages`（Anthropic）、`/v1/responses`（Codex），另有 `/v1/messages/count_tokens`、`/v1/images/*`（生图）与 `/v1/videos`（视频生成）
 - **账号生命周期**：设备授权登录 / 短信验证码登录 / 密码登录 / token 文件导入 / 续期 / 注销恢复（当前上游对短信、密码登录强制阿里云智能人机验证，面板侧可用的是**设备授权**与 JSON 导入）
 - **API Key 池**：多账号 Key 负载均衡、失效隔离、额度告警
 - **额度可观测**：组织余额（充值/赠送/信控/欠费/阈值）、数据看板、模型目录与定价、用量台账、请求记录、月度账单
