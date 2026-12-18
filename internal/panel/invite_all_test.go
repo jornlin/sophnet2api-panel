@@ -254,3 +254,55 @@ func TestInviteAllCache(t *testing.T) {
 		t.Fatalf("after write: cached=%v welfare=%d", out.Cached, welfareCalls)
 	}
 }
+
+// 余额看板 dashboard 缓存：第二次命中缓存不打上游；?refresh=1 强制；余额刷新（NoteBalance）后失效。
+func TestDashboardCache(t *testing.T) {
+	var boardCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/orgs/1/billing_board":
+			boardCalls++
+			w.Write([]byte(`{"status":0,"result":{"curMonthFee":12.5,"todayFee":1,"liveApiKeys":2}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	accts := pool.New(dir)
+	up := sophnet.New()
+	up.SetHosts("", "", srv.URL)
+	p := New(Config{Pool: accts, Upstream: up, AuthDir: dir, APIKey: "", Version: "test"})
+	raw := `{"token":"` + testJWT + `","refreshToken":"rt","uid":"1","org_id":"1","project_id":"2"}`
+	if rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %s", rec.Body.String())
+	}
+	var out struct {
+		Cached   bool             `json:"cached"`
+		Accounts []map[string]any `json:"accounts"`
+	}
+	rec := doPanel(t, p, http.MethodGet, "/panel/api/dashboard", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || boardCalls != 1 || len(out.Accounts) != 1 {
+		t.Fatalf("first: cached=%v calls=%d accounts=%v", out.Cached, boardCalls, out.Accounts)
+	}
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/dashboard", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if !out.Cached || boardCalls != 1 {
+		t.Fatalf("second: cached=%v calls=%d", out.Cached, boardCalls)
+	}
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/dashboard?refresh=1", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || boardCalls != 2 {
+		t.Fatalf("refresh: cached=%v calls=%d", out.Cached, boardCalls)
+	}
+	// 余额刷新（NoteBalance）后缓存失效
+	p.NoteBalance("1", &sophnet.Balance{CurrentBalance: 10, BalanceThreshold: 10})
+	rec = doPanel(t, p, http.MethodGet, "/panel/api/dashboard", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.Cached || boardCalls != 3 {
+		t.Fatalf("after balance: cached=%v calls=%d", out.Cached, boardCalls)
+	}
+}
