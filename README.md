@@ -167,12 +167,12 @@ docker compose up -d --build
 | POST | `/panel/api/login/device/start` / `poll` | 设备授权登录（当前可用） |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |
-| GET | `/panel/api/accounts/{uid}/key` | 查看完整网关 Key（仅面板鉴权后可取，按需揭示/复制） |
+| GET | `/panel/api/accounts/{uid}/key?hint=` | 查看本地保存的完整 Key（缺省为网关当前在用；按打码值 hint 指定某把） |
 | GET | `/panel/api/accounts/{uid}/me` | 用户中心资料（邮箱/微信/支付宝/实名/密码状态） |
 | GET | `/panel/api/accounts/{uid}/balance/details` | 组织余额流水（`?page=&size=` 分页） |
 | GET | `/panel/api/accounts/{uid}/billing_month` | 月度费用趋势（近 12 个月） |
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间） |
-| POST | `/panel/api/accounts/{uid}/key/test` | 用 API Key 测连通性 |
+| POST | `/panel/api/accounts/{uid}/key/test?hint=` | 测指定/在用 API Key 连通性 |
 | POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
 | POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 创建 Key 一步完成（`{method, channel, code, password}`） |
 | GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
@@ -191,6 +191,9 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/key` | 创建/复用账户 API Key（已有可用 Key 时复用；`?force=1` 强制新建；SUDO_REQUIRED 时返回 202 + `sudu_required`） |
 | PUT | `/panel/api/accounts/{uid}/key` | 粘贴绑定已有完整 Key（`{api_key}`，先验证再落盘） |
 | DELETE | `/panel/api/accounts/{uid}/key` | 解除网关绑定（不删上游 Key） |
+| POST | `/panel/api/accounts/{uid}/key/use?hint=` | 切换网关使用的本地保存 Key（按打码值 hint） |
+| DELETE | `/panel/api/accounts/{uid}/key/record?hint=` | 移除本地保存的 Key 记录（不删上游 Key） |
+| GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除账号登录密码 |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
 | POST | `/panel/api/accounts/{uid}/reauth/verify` | 提交二次验证（OTP/密码） |
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
