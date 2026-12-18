@@ -562,6 +562,7 @@ async function viewAccounts(root) {
         <h3>${S().user}账号与 API Key</h3>
         <span class="grow"></span>
         <button class="btn sm" data-act="acc-new">${S().plus}添加账号</button>
+        <button class="btn sec sm" data-act="acc-reload">${S().refresh}刷新</button>
         <button class="btn sec sm" data-act="acc-refresh-all">${S().refresh}刷新全部余额</button>
       </header>
       <div class="toolbar">
@@ -2371,6 +2372,7 @@ async function dispatchAct(act, btn, uid) {
     if (act === 'acc-invite') { closeOverlay(); drawerUid = null; QS.invite = { uid: uid, page: 1, size: 20, sort: 'created_at', dir: 'desc' }; switchView('invite'); return; }
     if (act === 'acc-new') { openAddAccount(); return; }
     if (act === 'acc-clear-filters') { const r = document.querySelector('#viewRoot'); if (r && r._accClear) r._accClear(); return; }
+    if (act === 'acc-reload') { reloadCurrent(); return; }
     if (act === 'acc-refresh-all') { toast('正在刷新全部余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); reloadCurrent(); return; }
     if (act === 'reauth-options') { openReauthModal(uid, '需要二次验证'); return; }
     if (act === 'reauth-verify') { await reauthVerify(uid); return; }
