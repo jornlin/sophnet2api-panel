@@ -1460,16 +1460,20 @@ async function viewModels(root) {
     { key: 'max_output_tokens', label: '最大输出', sortable: true, right: true, mono: true, sortVal: m => m.max_output_tokens || 0, render: m => m.max_output_tokens > 0 ? fmtNum(m.max_output_tokens) : '—' },
     { key: 'input_price', label: '价格 入/出（元/M）', sortable: true, right: true, mono: true, sortVal: m => m.input_price || m.output_price || 0, render: modPrice },
   ];
+  const fnOpts = [['', '全部能力']].concat(cats.map(f => [f, modCatLabel(f)]));
+  const availOpts = [['all', '全部状态'], ['available', '可用'], ['unavailable', '不可用']];
   root.innerHTML = `
     <div class="box">
       <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游模型目录 + 公开能力信息，10 分钟自动刷新</span></header>
       <div class="toolbar">
-        <div class="search w-lg">${S().search}<input type="text" data-mod-q placeholder="搜索 ID / 名称 / 厂商 / 描述" value="${esc(st.q || '')}"></div>
-        <select class="w-md" data-mod-fn><option value="">全部能力</option>${cats.map(f => `<option value="${esc(f)}" ${st.fn === f ? 'selected' : ''}>${esc(modCatLabel(f))}</option>`).join('')}</select>
-        <select class="w-md" data-mod-ctx>${CTX_OPTS.map(o => `<option value="${esc(o[0])}" ${st.ctx === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
-        <select class="w-md" data-mod-mm>${MM_OPTS.map(o => `<option value="${esc(o[0])}" ${st.mm === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
-        <select class="w-md" data-mod-avail><option value="all" ${st.avail === 'all' ? 'selected' : ''}>全部状态</option><option value="available" ${st.avail === 'available' ? 'selected' : ''}>可用</option><option value="unavailable" ${st.avail === 'unavailable' ? 'selected' : ''}>不可用</option></select>
-        <span class="grow"></span><span class="hint">共 ${list.length} 个模型</span>
+        <div class="search w-md">${S().search}<input type="text" data-mod-q placeholder="搜索 ID / 名称 / 厂商 / 描述" value="${esc(st.q || '')}"></div>
+        ${sel('data-mod-fn', fnOpts, st.fn || '', 'w-sm')}
+        ${sel('data-mod-ctx', CTX_OPTS, st.ctx || 'all', 'w-sm')}
+        ${sel('data-mod-mm', MM_OPTS, st.mm || 'all', 'w-sm')}
+        ${sel('data-mod-avail', availOpts, st.avail || 'all', 'w-sm')}
+        <span class="grow"></span>
+        <span class="hint">共 ${list.length} 个模型</span>
+        <button class="btn ghost sm" data-act="mod-clear-filters">清空筛选</button>
       </div>
       <div id="modTable">${clientTable(list, cols, st, kw, { empty: '没有匹配的模型' })}</div>
     </div>`;
@@ -1525,9 +1529,10 @@ async function viewUsage(root) {
   // top 模型横向条
   const byModel = (d.by_model || []).slice(0, 8);
   const maxTok = Math.max(1, ...byModel.map(x => x.total_tokens || 0));
+  const hoursOpts = [['24', '近 24 小时'], ['72', '近 3 天'], ['168', '近 7 天'], ['720', '近 30 天'], ['0', '全部历史']];
   root.innerHTML = `
     <div class="toolbar" style="border:none;padding:0 0 12px">
-      <select class="w-sm" data-usg-hours>${[[24, '近 24 小时'], [72, '近 3 天'], [168, '近 7 天'], [720, '近 30 天'], [0, '全部历史']].map(o => `<option value="${o[0]}" ${String(st.hours) === String(o[0]) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
+      ${sel('data-usg-hours', hoursOpts, String(st.hours), 'w-sm')}
       <span class="hint">本地台账${d.since ? '（自 ' + esc(d.since) + '）' : ''} · 文件 ${fmtNum(d.file_bytes || 0)} B</span>
     </div>
     <div class="stats">
@@ -1546,7 +1551,11 @@ async function viewUsage(root) {
       <header><h3>${S().list}按维度明细</h3><span class="grow"></span>
         <div class="row" style="gap:4px"><button class="btn ${tab === 'account' ? '' : 'sec'} sm" data-usg-tab="account">按账号</button><button class="btn ${tab === 'model' ? '' : 'sec'} sm" data-usg-tab="model">按模型</button></div>
       </header>
-      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-usg-q placeholder="搜索${tab === 'account' ? '账号 / 昵称' : '模型'}名称" value="${esc(st.q || '')}"></div></div>
+      <div class="toolbar">
+        <div class="search w-lg">${S().search}<input type="text" data-usg-q placeholder="搜索${tab === 'account' ? '账号 / 昵称' : '模型'}名称" value="${esc(st.q || '')}"></div>
+        <span class="grow"></span>
+        <button class="btn ghost sm" data-act="usg-clear-filters">清空筛选</button>
+      </div>
       <div id="usgTable"></div>
     </div>`;
   const draw = () => {
@@ -1713,11 +1722,14 @@ async function viewBilling(root) {
     </div>
     <div class="box">
       <header><h3>${S().bill}账号账单</h3><span class="grow"></span>
-        <div class="row"><input type="date" id="billBegin" value="${esc(st.begin)}"><span class="hint">至</span><input type="date" id="billEnd" value="${esc(st.end)}">
-        <button class="btn sec sm" data-act="bill-reload">${S().refresh}刷新</button></div>
+        <button class="btn sec sm" data-act="bill-reload">${S().refresh}刷新</button>
       </header>
-      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-bill-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
-        <span class="grow"></span><span class="hint">点击行查看该账号的每日趋势、近 12 月趋势、按项目/按日明细</span></div>
+      <div class="toolbar">
+        <div class="search w-lg">${S().search}<input type="text" data-bill-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
+        <span class="req-range"><input type="date" id="billBegin" value="${esc(st.begin)}"><span class="hint">至</span><input type="date" id="billEnd" value="${esc(st.end)}"></span>
+        <span class="grow"></span>
+        <button class="btn ghost sm" data-act="bill-clear-filters">清空筛选</button>
+      </div>
       <div id="billTable">${clientTable(list, cols, st, kw, { empty: '该区间无账单数据', rowClick: true, rowKey: 'uid' })}</div>
     </div>`;
   const bq = root.querySelector('[data-bill-q]');
@@ -1816,7 +1828,11 @@ async function viewBalance(root) {
       <header><h3>${S().money}账号余额</h3><span class="grow"></span>
         <button class="btn sec sm" data-act="bal-reload">${S().refresh}刷新</button>
         <button class="btn sm" data-act="bal-refresh">${S().refresh}同步全部账号余额</button></header>
-      <div class="toolbar"><div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div></div>
+      <div class="toolbar">
+        <div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
+        <span class="grow"></span>
+        <button class="btn ghost sm" data-act="bal-clear-filters">清空筛选</button>
+      </div>
       <div id="balTable">${clientTable(list, cols, st, kw, { empty: '暂无余额数据，点击「立即刷新全部」', rowClick: true, rowKey: 'uid' })}</div>
     </div>`;
   const drawBal = () => { const k2 = (st.q || '').trim().toLowerCase(); $('balTable').innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, rowName(r.uid)].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' }); };
@@ -1893,7 +1909,8 @@ async function viewInvite(root) {
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-inv-q placeholder="搜索账号 UID / 昵称 / 邀请码" value="${esc(st.q || '')}"></div>
         <span class="grow"></span>
-        <span class="hint">签到领 Token · 邀请充值返 5% · 奖励金可兑换到余额或充值卡 · 点击行查看详情</span>
+        <span class="hint">签到领 Token · 邀请充值返 5% · 点击行查看详情</span>
+        <button class="btn ghost sm" data-act="inv-clear-filters">清空筛选</button>
       </div>
       <div id="invTable"><div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div></div>
     </div>`;
@@ -2177,13 +2194,19 @@ function cardStatusTag(s) {
 async function viewLogs(root) {
   const st = qs('logs', { page: 1, size: 50, sort: 'time', dir: 'desc', q: '', ch: '' });
   const d = await api('/panel/api/logs');
-  root.innerHTML = `<div class="box"><header><h3>${S().terminal}运行日志</h3><span class="grow"></span><div class="search w-md">${S().search}<input type="text" data-log-q placeholder="搜索日志内容" value="${esc(st.q || '')}"></div>
-      <select class="w-sm" data-log-ch><option value="">全部频道</option><option value="sys">sys</option><option value="chat">chat</option><option value="task">task</option></select>
-      <button class="btn sec sm" data-act="log-reload">${S().refresh}刷新</button></header><div id="logBody"></div></div>`;
+  const chOpts = [['', '全部频道'], ['sys', 'sys'], ['chat', 'chat'], ['task', 'task']];
+  root.innerHTML = `<div class="box"><header><h3>${S().terminal}运行日志</h3><span class="grow"></span>
+      <button class="btn sec sm" data-act="log-reload">${S().refresh}刷新</button></header>
+    <div class="toolbar">
+      <div class="search w-md">${S().search}<input type="text" data-log-q placeholder="搜索日志内容" value="${esc(st.q || '')}"></div>
+      ${sel('data-log-ch', chOpts, st.ch || '', 'w-sm')}
+      <span class="grow"></span>
+      <button class="btn ghost sm" data-act="log-clear-filters">清空筛选</button>
+    </div>
+    <div id="logBody"></div></div>`;
   {
     const lq = root.querySelector('[data-log-q]');
     const lc = root.querySelector('[data-log-ch]');
-    if (lc) lc.value = st.ch || '';
     if (lq) lq.addEventListener('input', () => { st.q = lq.value; st.page = 1; debounce(() => reloadCurrent(), 250); });
     if (lc) lc.addEventListener('change', () => { st.ch = lc.value; st.page = 1; reloadCurrent(); });
   }
@@ -2618,6 +2641,12 @@ async function dispatchAct(act, btn, uid) {
     await accountAction(act, uid, btn); return;
   }
   if (act.startsWith('add-')) { await addAccountAction(act); return; }
+  if (act === 'mod-clear-filters') { QS.models = { page: 1, size: QS.models ? QS.models.size || 20 : 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all', avail: 'all' }; reloadCurrent(); return; }
+  if (act === 'inv-clear-filters') { const st = qs('invite', {}); st.q = ''; st.page = 1; const q = document.querySelector('#viewRoot [data-inv-q]'); if (q) q.value = ''; filterInviteTable(); return; }
+  if (act === 'bill-clear-filters') { QS.billing.q = ''; QS.billing.page = 1; reloadCurrent(); return; }
+  if (act === 'bal-clear-filters') { QS.balance.q = ''; QS.balance.page = 1; reloadCurrent(); return; }
+  if (act === 'usg-clear-filters') { QS.usage.q = ''; QS.usage.page = 1; reloadCurrent(); return; }
+  if (act === 'log-clear-filters') { QS.logs.ch = ''; QS.logs.q = ''; QS.logs.page = 1; reloadCurrent(); return; }
   if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
