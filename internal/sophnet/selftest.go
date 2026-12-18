@@ -8,8 +8,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,7 +67,7 @@ func (c *Client) SelfTest(ctx context.Context, a *auth.Auth, req SelfTestRequest
 
 	switch req.Kind {
 	case SelfTestImage:
-		return c.selfTestImage(ctx, key, req, res)
+		return c.selfTestImage(ctx, a, req, res)
 	case SelfTestVision:
 		return c.selfTestChat(ctx, key, req, res, true)
 	case SelfTestReasoning:
@@ -145,57 +145,35 @@ func (c *Client) selfTestChat(ctx context.Context, key string, req SelfTestReque
 	return res
 }
 
-func (c *Client) selfTestImage(ctx context.Context, key string, req SelfTestRequest, res SelfTestResult) SelfTestResult {
+func (c *Client) selfTestImage(ctx context.Context, a *auth.Auth, req SelfTestRequest, res SelfTestResult) SelfTestResult {
 	prompt := req.Prompt
 	if prompt == "" {
 		prompt = "一只在草地上奔跑的橘猫，卡通风格"
 	}
-	payload := map[string]any{
-		"model":  req.Model,
-		"prompt": prompt,
-		"size":   "1024x1024",
+	model := req.Model
+	if i := strings.Index(model, ":"); i >= 0 {
+		model = model[i+1:]
 	}
-	body, _ := json.Marshal(payload)
-	base := strings.TrimRight(c.llmBase, "/")
-	path := "/v1/images/generations"
-	if strings.HasSuffix(base, "/v1") {
-		path = "/images/generations"
+	if !IsImageModel(model) {
+		res.Message = "不支持的生图模型：" + model + "（可用：" + strings.Join(ImageModels, ", ") + "）"
+		return res
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
+	r, err := c.ImageGenerate(ctx, a, ImageGenRequest{Model: model, Prompt: prompt, Size: "1024x1024"})
 	if err != nil {
-		res.Message = "构造生图请求失败：" + err.Error()
+		var ue *Error
+		if errors.As(err, &ue) && ue.Status > 0 {
+			res.Status = ue.Status
+		}
+		res.Message = err.Error()
 		return res
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+key)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", c.currentUA())
-	resp, err := c.httpClient().Do(httpReq)
-	if err != nil {
-		res.Status = 502
-		res.Message = "连接上游失败：" + err.Error()
+	if len(r.URLs) == 0 {
+		res.Message = "生图完成但没有返回图片 URL"
 		return res
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	res.Status = resp.StatusCode
-	if resp.StatusCode >= 400 {
-		res.Message = upstreamErrText(resp.StatusCode, raw)
-		return res
-	}
-	// OpenAI 形状：{data:[{b64_json}]} 或 {data:[{url}]}。
-	var out struct {
-		Data []struct {
-			B64 string `json:"b64_json"`
-			URL string `json:"url"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Data) == 0 {
-		res.Message = "上游返回了无法解析的生图结果：" + truncate(string(raw), 200)
-		return res
-	}
-	n := len(out.Data[0].B64)
-	if d, err := base64.StdEncoding.DecodeString(out.Data[0].B64); err == nil {
-		n = len(d)
+	n := 0
+	if raw, err := FetchImageBytes(ctx, r.URLs[0]); err == nil {
+		n = len(raw)
 	}
 	res.Bytes = n
 	res.OK = true

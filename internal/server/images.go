@@ -1,21 +1,23 @@
 // images.go OpenAI 兼容的生图端点：POST /v1/images/generations 与 /v1/images/edits。
 //
-// 与 chatCompletions 共用同一套账号池（选号 / 在途名额 / 冷却 / 轮转），只是出站换成
-// sophnet.ImageGen。与对话不同的地方：
-//   - 超时：生图走 idle 超时（默认 300s）；
-//   - 失败语义：上游繁忙回 502，这是可重试错误 → 换号退避，而不是罚号；
-//   - 台账：生图也计入 usage（上游 usage 里有 image_tokens），否则面板漏账。
+// 与 chatCompletions 共用同一套账号池（选号 / 在途名额 / 冷却 / 轮转），出站走
+// sophnet.ImageGenerate：
+//   - Seedream 同步：{manageBase}/projects/{pid}/easyllms/imagegenerator
+//   - Qwen-Image / Qwen-Image-Edit-2509 异步任务：.../imagegenerator/task + 轮询
+//
+// 入站按 OpenAI 形状：{model, prompt, size, quality, response_format, n}；
+// 响应恒为 OpenAI 形状：{created, data:[{url | b64_json}], model}。
+// 上游返回的是临时 URL：response_format=url 时原样回 URL，b64_json 时网关下载转 base64。
 package server
 
 import (
-	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,23 +25,20 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
 
-// imageRequest 入站体。只声明网关真正会读的字段：model / n / response_format
-// 上游都不认（n 恒为 1 —— 上游多张无效；response_format 恒为 b64_json —— 上游
-// url 字段实测恒为 null），json.Unmarshal 默认忽略未知字段，不声明也能收。
+// imageRequest 入站体（OpenAI /images/generations 形状）。
 type imageRequest struct {
-	Prompt  string `json:"prompt"`
-	Size    string `json:"size"`
-	Quality string `json:"quality"`
+	Model          string   `json:"model"`
+	Prompt         string   `json:"prompt"`
+	Size           string   `json:"size"`
+	ResponseFormat string   `json:"response_format"`
+	N              int      `json:"n"`
+	Image          string   `json:"image"`
+	Images         []string `json:"images"`
 }
 
-// maxImageEditsBytes 图生图请求体上限：一张 1024² PNG 约 1–2MB，多图参考按 24MB 兜底。
 const maxImageEditsBytes = 24 << 20
 
-// defaultImageSize 上游最小像素预算约等于 1024²：512x512 会被上游 400 拒绝，
-// 所以缺省与非法值都回落 1024x1024，而不是把 400 甩给调用方。
-const defaultImageSize = "1024x1024"
-
-// imagesGenerations 文生图。
+// imagesGenerations 文生图（OpenAI /v1/images/generations）。
 func (h *Handler) imagesGenerations(w http.ResponseWriter, r *http.Request) {
 	body, err := readCappedBody(r)
 	if errors.Is(err, errBodyTooLarge) {
@@ -59,16 +58,29 @@ func (h *Handler) imagesGenerations(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "prompt is required")
 		return
 	}
-	payload, err := json.Marshal(imageUpstreamPayload(req))
-	if err != nil {
-		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	model := normalizeImageModel(req.Model)
+	if model == "" {
+		writeOpenAIError(w, http.StatusBadRequest, "model_not_found",
+			"unsupported image model: "+req.Model+"（可用："+strings.Join(sophnet.ImageModels, ", ")+"）")
 		return
 	}
-	h.runImage(w, r, payload, sophnet.ImageModel, "")
+	imgs := req.Images
+	if strings.TrimSpace(req.Image) != "" {
+		imgs = append([]string{req.Image}, imgs...)
+	}
+	// 生图模型若带了参考图 → 转图生图（要求编辑/参考图模型）。
+	if len(imgs) > 0 && model == sophnet.ImageModelSeedream {
+		writeOpenAIError(w, http.StatusBadRequest, "model_not_found",
+			"Doubao-Seedream-5.5 是文生图模型，不支持参考图；图生图请改用 Qwen-Image-Edit-2509")
+		return
+	}
+	h.runImage(w, r, sophnet.ImageGenRequest{
+		Model: model, Prompt: req.Prompt, Size: req.Size, Images: imgs,
+	}, req.ResponseFormat)
 }
 
-// imagesEdits 图生图：入站 multipart 原样透传给上游（字段名 image/prompt/size 两边一致），
-// 只把 size 补成合法值，避免上游因尺寸过小 400。
+// imagesEdits 图生图（OpenAI /v1/images/edits，multipart）：从表单取 prompt/size/model/image，
+// 图片文件转 data URI 交给 Qwen-Image-Edit-2509（异步任务）。
 func (h *Handler) imagesEdits(w http.ResponseWriter, r *http.Request) {
 	body, err := readImageEditsBody(r)
 	if err != nil {
@@ -80,26 +92,35 @@ func (h *Handler) imagesEdits(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "content-type must be multipart/form-data")
 		return
 	}
-	prompt, size, err := peekImageEditForm(body, params["boundary"])
+	form, err := parseImageEditForm(body, params["boundary"])
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if strings.TrimSpace(prompt) == "" {
+	if strings.TrimSpace(form.Prompt) == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "prompt is required")
 		return
 	}
-	if size == "" || !imageSizeUsable(size) {
-		// 尺寸由网关补：上游对 <1024² 的请求直接 400，而客户端常常沿用 chat 的 512。
-		body = replaceImageEditField(body, params["boundary"], "size", defaultImageSize)
+	model := normalizeImageModel(form.Model)
+	if model == "" && strings.TrimSpace(form.Model) != "" {
+		writeOpenAIError(w, http.StatusBadRequest, "model_not_found",
+			"unsupported image edit model: "+form.Model+"（可用：Qwen-Image-Edit-2509 / Qwen-Image）")
+		return
 	}
-	// 上游 edits 只认 multipart：把原始 Content-Type（含 boundary）一路带到出站。
-	h.runImage(w, r, body, sophnet.ImageModel, r.Header.Get("Content-Type"))
+	if model == sophnet.ImageModelSeedream {
+		model = sophnet.ImageModelQwenEdit // Seedream 是文生图同步端点，不接受参考图
+	}
+	if len(form.Images) == 0 {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "image is required")
+		return
+	}
+	h.runImage(w, r, sophnet.ImageGenRequest{
+		Model: model, Prompt: form.Prompt, Size: form.Size, Images: form.Images,
+	}, form.ResponseFormat)
 }
 
-// runImage 是两条入口共用的轮转主体：选号 → 出站 → 分类记账 → 写响应。
-func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byte, model, contentType string) {
-	// SophNet 推理/生图只认 API Key（scak-）；没有带 Key 的账号直接 503 说明。
+// runImage 是两条入口共用的轮转主体：选号 → 出站 → 记账 → 写 OpenAI 响应。
+func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.ImageGenRequest, responseFormat string) {
 	if !h.cfg.Pool.HasAPIKey() {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_api_key",
 			"no account with API Key: 请打开面板「账号与Key」页，在账号详情里创建 Key 或粘贴绑定已有的完整 Key（也会写入 accounts/<uid>.json 的 api_key）")
@@ -107,10 +128,8 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 	}
 	tried := map[string]bool{}
 	var lastErr error
-	// 请求记录（面板运行日志 / 请求表）与 chat 同一套 reqTrace：模型名写进 trace，
-	// 否则那两页里生图请求的模型列是空的。
 	if tr := traceFrom(r); tr != nil {
-		tr.Model = model
+		tr.Model = req.Model
 	}
 	for i := 0; i < h.cfg.MaxRotate; i++ {
 		if r.Context().Err() != nil {
@@ -126,52 +145,40 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 			continue
 		}
 		started := time.Now()
-
-		// 出站、记账、释放都在这个闭包里完成：release 用 defer，panic 也不会漏在途名额
-		// （与 chat 的 attempt 同一写法——顺序 release 遇到 panic 会把名额永久占住）。
-		var out []byte
+		var res *sophnet.ImageGenResult
 		var err error
 		func() {
 			defer release()
-			// 生图与对话一样要保证 token 有效：过期号会让上游直接 401。
 			if _, rerr := h.cfg.Upstream.RefreshTokenIfNeeded(acct, h.cfg.RefreshSkew); rerr != nil {
 				err = rerr
 				return
 			}
-			if contentType == "" {
-				out, err = h.cfg.Upstream.ImageGen(r.Context(), acct, payload)
-			} else {
-				out, err = h.cfg.Upstream.ImageEdit(r.Context(), acct, contentType, payload)
-			}
+			res, err = h.cfg.Upstream.ImageGenerate(r.Context(), acct, req)
 		}()
 		if err != nil {
 			var ue *sophnet.Error
 			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
-				// 刷新 token 失败（ErrSessionDead）才记账号失效；出站 401 也走这里。
 				h.cfg.Pool.NoteSessionDead(acct.UID)
 			} else if errors.As(err, &ue) && ue.Kind != sophnet.ErrClient && ue.Kind != sophnet.ErrNone {
-				// 非业务错误：按分类表罚号（5xx/繁忙/超时都不罚，见 noteFailure）。
 				h.noteFailure(acct.UID, ue.Kind, ue.RetryAfterSecs)
 			} else if !errors.As(err, &ue) {
 				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
-			h.noteImageUsage(acct.UID, model, started, false, nil)
+			h.noteImageUsage(acct.UID, req.Model, started, false, nil)
 			if tr := traceFrom(r); tr != nil && tr.Account == "" {
 				tr.Account = accountLabel(acct.UID, acct.Nickname)
 			}
 			lastErr = err
 			if errors.As(err, &ue) {
-				// 参数/size/提示词被拒：换号也没用，如实回给调用方。
+				// 参数/模型/提示词被拒：换号也没用，如实回给调用方。
 				if ue.Kind == sophnet.ErrClient || ue.Kind == sophnet.ErrNone {
-					writeOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)
+					writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
 					return
 				}
 			}
-			// 鉴权失效 / 上游繁忙 / 超时：换号有意义，继续轮转。
 			continue
 		}
 		h.cfg.Pool.NoteSuccess(acct.UID)
-		h.noteImageUsage(acct.UID, model, started, true, out)
 		if tr := traceFrom(r); tr != nil {
 			tr.Account = accountLabel(acct.UID, acct.Nickname)
 			if tr.TTFBMs == 0 {
@@ -181,6 +188,13 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 				tr.UpTTFBMs = time.Since(started).Milliseconds()
 			}
 		}
+		out, derr := buildImageResponse(r, res, responseFormat)
+		if derr != nil {
+			writeOpenAIError(w, http.StatusBadGateway, "image_fetch_failed", derr.Error())
+			h.noteImageUsage(acct.UID, req.Model, started, false, nil)
+			return
+		}
+		h.noteImageUsage(acct.UID, req.Model, started, true, out)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
@@ -193,44 +207,58 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
 }
 
-// imageUpstreamPayload 把入站体归一成上游认识的形状。
-//
-// 上游只认 prompt/size/quality/n/response_format，且 size 有最小像素预算；
-// n 恒为 1（上游多张无效，调用方要几张就发几次），response_format 缺省 b64_json
-// —— 上游 url 字段实测恒为 null，只有 b64 可用。
-func imageUpstreamPayload(req imageRequest) map[string]any {
-	size := req.Size
-	if !imageSizeUsable(size) {
-		size = defaultImageSize
+// statusOfClientErr 业务错误对应的 HTTP 状态：上游 4xx 原样（400/404/422），其余 400。
+func statusOfClientErr(ue *sophnet.Error) int {
+	if ue.Status >= 400 && ue.Status < 500 {
+		return ue.Status
 	}
-	out := map[string]any{
-		"prompt":          req.Prompt,
-		"size":            size,
-		"n":               1,
-		"response_format": "b64_json",
-	}
-	if req.Quality != "" {
-		out["quality"] = req.Quality
-	}
-	return out
+	return http.StatusBadRequest
 }
 
-// imageSizeUsable 判断 size 是否可能通过上游的最小像素预算。
-//
-// 实测 512x512 被拒（"below the current minimum pixel budget"），1024x1024 与
-// 1536x1024 通过。上游按面积算预算，这里用 1024x1024 的面积做下限；解析失败也算不可用。
-func imageSizeUsable(size string) bool {
-	size = strings.TrimSpace(size)
-	parts := strings.Split(strings.ToLower(size), "x")
-	if len(parts) != 2 {
-		return false
+// buildImageResponse 把上游结果转成 OpenAI 响应体：
+// response_format=b64_json → data:[{b64_json}]；其余（含缺省）→ data:[{url}]。
+func buildImageResponse(r *http.Request, res *sophnet.ImageGenResult, responseFormat string) ([]byte, error) {
+	wantB64 := strings.EqualFold(strings.TrimSpace(responseFormat), "b64_json")
+	items := make([]map[string]any, 0, len(res.URLs))
+	for _, u := range res.URLs {
+		if wantB64 {
+			b64, err := sophnet.B64Of(r.Context(), u)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, map[string]any{"b64_json": b64})
+		} else {
+			items = append(items, map[string]any{"url": u})
+		}
 	}
-	w, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
-	h, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
-		return false
+	out := map[string]any{
+		"created": time.Now().Unix(),
+		"data":    items,
+		"model":   res.Model,
 	}
-	return w*h >= 1024*1024
+	if res.RequestID != "" {
+		out["request_id"] = res.RequestID
+	}
+	return json.Marshal(out)
+}
+
+// normalizeImageModel 归一入站 model：去掉 realm 前缀（cn:），返回上游模型名；
+// 空 = 缺省 Seedream；不受支持返回空串（由调用方回 400）。
+func normalizeImageModel(model string) string {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		return sophnet.ImageModelSeedream
+	}
+	if i := strings.Index(m, ":"); i >= 0 {
+		m = m[i+1:]
+	}
+	m = strings.TrimSpace(m)
+	for _, known := range sophnet.ImageModels {
+		if strings.EqualFold(known, m) {
+			return known
+		}
+	}
+	return ""
 }
 
 // readImageEditsBody 读图生图请求体（独立上限，比 chat 的 8MB 宽）。
@@ -245,68 +273,57 @@ func readImageEditsBody(r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-// peekImageEditForm 从 multipart 体里取 prompt 与 size（不落盘，只读文本字段）。
-func peekImageEditForm(body []byte, boundary string) (prompt, size string, err error) {
+// imageEditForm 解析 /images/edits 的 multipart 表单：文本字段 + 图片（转 data URI）。
+type imageEditForm struct {
+	Prompt         string
+	Size           string
+	Model          string
+	ResponseFormat string
+	Images         []string
+}
+
+func parseImageEditForm(body []byte, boundary string) (*imageEditForm, error) {
 	if boundary == "" {
-		return "", "", errors.New("missing multipart boundary")
+		return nil, errors.New("missing multipart boundary")
 	}
-	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	reader := multipart.NewReader(strings.NewReader(string(body)), boundary)
+	out := &imageEditForm{}
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
 		if part.FileName() != "" {
-			// 图片二进制不解析：只消费掉，避免阻塞后续文本字段。
-			_, _ = io.Copy(io.Discard, part)
+			raw, _ := io.ReadAll(io.LimitReader(part, 24<<20))
+			ct := part.Header.Get("Content-Type")
+			if ct == "" {
+				ct = "image/png"
+			}
+			out.Images = append(out.Images, "data:"+ct+";base64,"+base64.StdEncoding.EncodeToString(raw))
 			continue
 		}
-		switch part.FormName() {
+		name := part.FormName()
+		raw, _ := io.ReadAll(io.LimitReader(part, 256<<10))
+		val := strings.TrimSpace(string(raw))
+		switch name {
 		case "prompt":
-			raw, _ := io.ReadAll(io.LimitReader(part, 64<<10))
-			prompt = string(raw)
+			out.Prompt = val
 		case "size":
-			raw, _ := io.ReadAll(io.LimitReader(part, 64))
-			size = strings.TrimSpace(string(raw))
-		default:
-			_, _ = io.Copy(io.Discard, part)
+			out.Size = val
+		case "model":
+			out.Model = val
+		case "response_format":
+			out.ResponseFormat = val
+		case "image":
+			if val != "" {
+				out.Images = append(out.Images, val)
+			}
 		}
 	}
-	return prompt, size, nil
-}
-
-// replaceImageEditField 在 multipart 体里替换一个文本字段（size）。
-//
-// 只在字段存在时替换；不存在时不动原体——上游对缺省 size 有自己的默认值，
-// 网关不该凭猜测改写调用方的请求。
-func replaceImageEditField(body []byte, boundary, field, value string) []byte {
-	if boundary == "" {
-		return body
-	}
-	marker := []byte("name=\"" + field + "\"")
-	idx := bytes.Index(body, marker)
-	if idx < 0 {
-		return body
-	}
-	// 字段头以 \r\n\r\n 结束，值到下一个 \r\n--boundary 为止。
-	headEnd := bytes.Index(body[idx:], []byte("\r\n\r\n"))
-	if headEnd < 0 {
-		return body
-	}
-	valueStart := idx + headEnd + 4
-	next := bytes.Index(body[valueStart:], []byte("\r\n--"+boundary))
-	if next < 0 {
-		return body
-	}
-	valueEnd := valueStart + next
-	out := make([]byte, 0, len(body)+len(value))
-	out = append(out, body[:valueStart]...)
-	out = append(out, value...)
-	out = append(out, body[valueEnd:]...)
-	return out
+	return out, nil
 }
 
 // noteImageUsage 把一次生图尝试记进用量台账。
