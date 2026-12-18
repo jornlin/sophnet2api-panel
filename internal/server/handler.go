@@ -729,7 +729,7 @@ func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, ses
 	// 池子真空了（全部冷却/禁用）或本轮已试过账号，则立即返回。
 	deadline := time.Now().Add(poolCapacityWait)
 	for {
-		if a := h.cfg.Pool.PickRealmExcluding(realm, tried); a != nil {
+		if a := h.cfg.Pool.PickExcluding(tried); a != nil {
 			uid := a.UID
 			return a, func() { h.cfg.Pool.Release(uid) }
 		}

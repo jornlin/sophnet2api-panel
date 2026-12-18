@@ -99,8 +99,8 @@ func (c *Client) SetTimeouts(short, header, idle time.Duration) {
 	}
 }
 
-// SetIdentity 设置 UA（兼容旧签名）。
-func (c *Client) SetIdentity(userAgent, _ string) {
+// SetIdentity 设置 UA。
+func (c *Client) SetIdentity(userAgent string) {
 	c.uaMu.Lock()
 	defer c.uaMu.Unlock()
 	if strings.TrimSpace(userAgent) != "" {
