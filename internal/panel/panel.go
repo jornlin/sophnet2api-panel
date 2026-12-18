@@ -239,7 +239,7 @@ type accountRow struct {
 	BalancedAt string           `json:"balanced_at,omitempty"`
 	// APIKeyHint 网关在用 Key 的打码形态（前 4 尾 4），永远不回显完整 Key。
 	APIKeyHint string `json:"api_key_hint,omitempty"`
-	// TokenState 会话态：ok / expiring（30 分钟内到期）/ expired（已过期）/ unknown。
+	// TokenState 会话态：ok / expiring（5 分钟内到期）/ expired（已过期）/ unknown。
 	TokenState     string `json:"token_state,omitempty"`
 	Expires        string `json:"expires,omitempty"`
 	RefreshExpires string `json:"refresh_expires,omitempty"`
@@ -266,8 +266,8 @@ func maskKey(k string) string {
 }
 
 // tokenStateOf 按 expires 给出会话状态。
-// SophNet 会话 token 有效期约 2 小时，续期由调度器/账户侧请求触发（提前 10 分钟），
-// 所以「即将到期」按 30 分钟窗口判，24h 会把所有正常会话都标成即将到期。
+// SophNet 会话 token 有效期约 2 小时，自动续期在到期前 10 分钟触发（sessionRefreshSkew），
+// 所以正常情况下不会进入 expiring；只有临近到期（<5 分钟）仍未被续期时才提示「即将到期」。
 func tokenStateOf(expires string) string {
 	if expires == "" {
 		return "unknown"
@@ -281,7 +281,7 @@ func tokenStateOf(expires string) string {
 		switch {
 		case t.Before(now):
 			return "expired"
-		case t.Before(now.Add(30 * time.Minute)):
+		case t.Before(now.Add(5 * time.Minute)):
 			return "expiring"
 		default:
 			return "ok"

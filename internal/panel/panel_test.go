@@ -366,3 +366,25 @@ func TestNewEndpointsRegistered(t *testing.T) {
 		}
 	}
 }
+
+// 会话状态窗口：<5 分钟才判「即将到期」（自动续期在到期前 10 分钟触发）。
+func TestTokenStateWindow(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		in   time.Time
+		want string
+	}{
+		{now.Add(-1 * time.Minute), "expired"},
+		{now.Add(3 * time.Minute), "expiring"},
+		{now.Add(7 * time.Minute), "ok"},
+		{now.Add(2 * time.Hour), "ok"},
+	}
+	for _, c := range cases {
+		if got := tokenStateOf(c.in.UTC().Format(time.RFC3339)); got != c.want {
+			t.Errorf("tokenStateOf(%s) = %s, want %s", c.in.Format(time.RFC3339), got, c.want)
+		}
+	}
+	if got := tokenStateOf(""); got != "unknown" {
+		t.Errorf("empty = %s", got)
+	}
+}
