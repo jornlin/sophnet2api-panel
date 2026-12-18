@@ -256,13 +256,21 @@ func (h *Handler) modelList() []map[string]any {
 			"reasoning":         mi.Reasoning,
 			"efforts":           mi.Efforts,
 			"vision":            mi.VL,
+			"category":          mi.Category,
+			"input_modalities":  mi.InputModalities,
+			"output_modalities": mi.OutputModalities,
 			"credits":           mi.Credits,
 			"input_price":       mi.InputPrice,
 			"output_price":      mi.OutputPrice,
 		})
 	}
-	// 生图模型：上游目录里没有（它不在 chat 目录里），但客户端要能在 /v1/models 里
-	// 发现它才能选。capability 标 image_generation，与 chat 模型区分开。
+	// 生图模型：客户端要能在 /v1/models 里发现它才能选。目录已含同名 AIGC 条目时不再
+	// 重复追加；capability 标 image_generation，与 chat 模型区分开。
+	for _, mi := range h.cfg.Upstream.Catalog() {
+		if strings.EqualFold(mi.ID, sophnet.ImageModel) {
+			return out
+		}
+	}
 	out = append(out, map[string]any{
 		"id":         sophnet.ImageModel,
 		"object":     "model",
@@ -286,8 +294,14 @@ func (h *Handler) Models() []map[string]any {
 			"name":                    mi.Name,
 			"object":                  "model",
 			"context_length":          mi.ContextWindow,
+			"context_hint":            mi.ContextHint,
 			"max_output_tokens":       mi.MaxOutput,
 			"function":                mi.Source,
+			"category":                mi.Category,
+			"input_modalities":        mi.InputModalities,
+			"output_modalities":       mi.OutputModalities,
+			"provider":                mi.Provider,
+			"description":             mi.Description,
 			"supports_image":          mi.VL,
 			"reasoning_effort_config": strings.Join(mi.Efforts, "/"),
 			"upstream_key":            mi.UpstreamKey,
@@ -312,16 +326,26 @@ func (h *Handler) Models() []map[string]any {
 		}
 		out = append(out, entry)
 	}
-	// 生图模型同样要出现在面板「模型」页：它不是 chat 目录的一部分，单独补一条。
-	out = append(out, map[string]any{
-		"id":             sophnet.ImageModel,
-		"name":           "生图（SophNet Image）",
-		"object":         "model",
-		"function":       "sophnet",
-		"capability":     "image_generation",
-		"supports_image": false,
-		"credits":        "x1.0",
-	})
+	// 生图模型同样要出现在面板「模型」页：目录没有同名 AIGC 条目时才补一条。
+	hasImage := false
+	for _, mi := range catalog {
+		if strings.EqualFold(mi.ID, sophnet.ImageModel) {
+			hasImage = true
+			break
+		}
+	}
+	if !hasImage {
+		out = append(out, map[string]any{
+			"id":             sophnet.ImageModel,
+			"name":           "生图（SophNet Image）",
+			"object":         "model",
+			"function":       "sophnet",
+			"category":       "image",
+			"capability":     "image_generation",
+			"supports_image": false,
+			"credits":        "x1.0",
+		})
+	}
 	return out
 }
 
