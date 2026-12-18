@@ -133,7 +133,7 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 		if tr := traceFrom(r); tr != nil {
 			tr.Account = accountLabel(acct.UID, acct.Nickname)
 		}
-		writeJSON(w, http.StatusOK, videoTaskObject(res, ""))
+		writeJSON(w, http.StatusOK, videoTaskObject(res, "/v1/videos/"))
 		return
 	}
 	msg := "all accounts unavailable (cooling/disabled)"
@@ -181,7 +181,7 @@ func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
 			lastErr = err
 			continue
 		}
-		writeJSON(w, http.StatusOK, videoTaskObject(res, ""))
+		writeJSON(w, http.StatusOK, videoTaskObject(res, "/v1/videos/"))
 		return
 	}
 	msg := "all accounts unavailable (cooling/disabled)"
