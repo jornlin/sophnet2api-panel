@@ -505,42 +505,6 @@ func (c *Client) RestoreAccount(token string) error {
 	return nil
 }
 
-// ProjectsServices 拉项目下已启用的服务（GET /api/orgs/{org}/projects/{pid}/services）。
-// 响应是 [{logicResourceUUID, ...}] 列表（实测 71 条）。
-func (c *Client) ProjectsServices(token, orgID, projectID string) ([]map[string]any, error) {
-	if token == "" || orgID == "" || projectID == "" {
-		return nil, &Error{Kind: ErrClient, Status: 400, Msg: "缺少参数"}
-	}
-	u := "/api/orgs/" + url.PathEscape(orgID) + "/projects/" + url.PathEscape(projectID) + "/services"
-	obj, status, raw, err := c.accountJSON(http.MethodGet, u, nil, token)
-	if err != nil {
-		return nil, err
-	}
-	if status >= 400 {
-		return nil, &Error{Kind: Classify(status, string(raw)), Status: status, Msg: "拉取服务列表失败"}
-	}
-	// result 是数组（未包装成 map）：accountJSON 此时返回的是整个信封。
-	if res, ok := obj["result"].([]any); ok {
-		out := make([]map[string]any, 0, len(res))
-		for _, v := range res {
-			if m, ok := v.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
-		return out, nil
-	}
-	// 兼容 result 已被解成 map 的情况（如 {list:[...]}）。
-	if list := listOf(obj); len(list) > 0 {
-		return list, nil
-	}
-	if res, ok := obj["result"].(map[string]any); ok {
-		if list := listOf(res); len(list) > 0 {
-			return list, nil
-		}
-	}
-	return nil, nil
-}
-
 // TestAPIKey 用 API Key 调推理域的 /v1/models 测连通性（200 = 有效）。
 func (c *Client) TestAPIKey(apiKey string) (int, string) {
 	if apiKey == "" {

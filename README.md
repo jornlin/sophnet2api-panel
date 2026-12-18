@@ -151,7 +151,6 @@ docker compose up -d --build
 - **请求记录**：服务端筛选（关键词/账号/模型/结果/时间区间）+ 排序 + 分页，指标卡，单条详情
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
 - **余额看板**：顶部 6 张全局汇总卡（总余额/充值/赠送/本月费用/欠费/预警）、账号余额表（排序/搜索/分页，点击行打开单账号详情弹窗：数据看板 KPI、阈值设置、余额流水）、一键刷新全部余额
-- **项目服务**：各账号项目已启用服务（搜索、排序、分页；上游未返回名称时以资源 UUID 展示）
 - **系统设置**：分组可视化表单（服务器/上游/池与熔断/冷却/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
 - **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
@@ -185,7 +184,6 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 日序列 + 顶层合计） |
-| GET | `/panel/api/services` | 项目已启用服务列表 |
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
 | POST | `/panel/api/accounts/{uid}/disable` / `enable` / `remove` / `clear-cooldown` | 账号操作 |
 | GET/POST | `/panel/api/accounts/{uid}/balance` | 刷新余额 |

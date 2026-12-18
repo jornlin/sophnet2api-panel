@@ -377,7 +377,6 @@ const NAV = [
   ] },
   { grp: '资源', items: [
     { v: 'balance', t: '余额看板', icon: 'money' },
-    { v: 'services', t: '项目服务', icon: 'layers' },
     { v: 'invite', t: '邀请奖励', icon: 'gift' },
   ] },
   { grp: '系统', items: [
@@ -2041,45 +2040,6 @@ function cardStatusTag(s) {
   return /已使用|已消费|USED/i.test(s) ? `<span class="tag warn">${esc(s)}</span>` : `<span class="tag ok">${esc(s)}</span>`;
 }
 
-/* ── 视图：项目服务 ───────────────────────────────────── */
-async function viewServices(root) {
-  const st = qs('services', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '' });
-  root.innerHTML = `<div class="box"><header><h3>${S().layers}项目服务</h3><span class="grow"></span>
-    <div class="search w-lg">${S().search}<input type="text" data-svc-q placeholder="搜索 账号 / 资源 UUID / 服务名" value="${esc(st.q || '')}"></div>
-    <button class="btn sec sm" data-act="svc-reload">${S().refresh}刷新</button></header>
-    <div id="svcBox"><div class="empty"><span class="spin"></span><span>正在拉取各账号项目服务…</span></div></div></div>`;
-  const sq = root.querySelector('[data-svc-q]');
-  if (sq) sq.addEventListener('input', () => { st.q = sq.value; st.page = 1; debounce(() => loadServicesData(st), 300); });
-  await loadServicesData(st);
-}
-async function loadServicesData(st) {
-  const box = $('svcBox');
-  if (!box) return;
-  try {
-    const d = await api('/panel/api/services' + (st.q ? '?q=' + encodeURIComponent(st.q) : ''));
-    const accs = d.accounts || [];
-    const items = [];
-    accs.forEach(a => {
-      if (a.error) { items.push({ uid: a.uid, uuid: '', name: '', err: a.error }); return; }
-      (a.services || []).forEach(s => {
-        const nm = s.displayServiceName || s.logicResourceName || '';
-        items.push({ uid: a.uid, project: a.project_id || '', uuid: s.logicResourceUUID || s.id || '', name: nm || '（未命名服务）', named: !!nm, err: '' });
-      });
-    });
-    const kw = (st.q || '').trim().toLowerCase();
-    const total = items.reduce((s, x) => s + (x.err ? 0 : 1), 0);
-    const cols = [
-      { key: 'uid', label: '账号', sortable: true, mono: true, render: x => `<b>${hl(x.uid, kw)}</b>` },
-      { key: 'project', label: '项目', sortable: true, mono: true, render: x => x.err ? '<span class="hint">—</span>' : hl(x.project, kw) },
-      { key: 'name', label: '服务名', sortable: true, render: x => x.err ? `<span class="tag bad">${esc(x.err)}</span>` : (x.named ? hl(x.name, kw) : '<span class="hint">（未命名服务）</span>') },
-      { key: 'uuid', label: '资源 UUID', sortable: true, mono: true, render: x => x.err ? '' : hl(x.uuid, kw) },
-    ];
-    box.innerHTML = `<div class="hint" style="padding:10px 16px">共 ${total} 项服务（${accs.length} 个账号）。上游对部分服务未返回名称，仅显示资源 UUID。</div>` + clientTable(items, cols, st, kw, { empty: '暂无服务数据' });
-  } catch (e) {
-    box.innerHTML = `<div class="notice warn" style="margin:12px 16px">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
-  }
-}
-
 /* ── 视图：运行日志 ───────────────────────────────────── */
 async function viewLogs(root) {
   const st = qs('logs', { page: 1, size: 50, sort: 'time', dir: 'desc', q: '', ch: '' });
@@ -2367,7 +2327,6 @@ const VIEWS = {
   requests: viewRequests,
   billing: viewBilling,
   balance: viewBalance,
-  services: viewServices,
   invite: viewInvite,
   config: viewConfig,
   logs: viewLogs,
@@ -2535,7 +2494,6 @@ async function dispatchAct(act, btn, uid) {
     await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/threshold', { method: 'POST', body: JSON.stringify({ threshold: n }) });
     toast('阈值已更新', 'ok'); reloadCurrent(); return;
   }
-  if (act === 'svc-reload') { const st = qs('services', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '' }); const q = document.querySelector('[data-svc-q]'); if (q) st.q = q.value; await loadServicesData(st); return; }
   if (act === 'log-reload') { reloadCurrent(); return; }
   if (act === 'cfg-save') { await saveConfigUI(); return; }
   if (act === 'cfg-reload') { await viewConfig(document.querySelector('#viewRoot')); toast('已重新加载', ''); return; }
