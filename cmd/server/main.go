@@ -55,7 +55,7 @@ func applyUpstream(up *sophnet.Client, c *Config) {
 		time.Duration(c.Upstream.HeaderTimeoutSeconds)*time.Second,
 		time.Duration(c.Upstream.IdleTimeoutSeconds)*time.Second,
 	)
-	up.SetIdentity(c.Upstream.UserAgent, "")
+	up.SetIdentity(c.Upstream.UserAgent)
 	up.SetHosts(c.Upstream.LLMBase, c.Upstream.ManageBase, c.Upstream.AccountBase)
 }
 

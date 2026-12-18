@@ -298,11 +298,6 @@ func (p *Pool) Pick() *auth.Auth { return p.PickExcluding(nil) }
 // Peek 只读探询（不占用名额）。
 func (p *Pool) Peek() *auth.Auth { return p.PeekExcluding(nil) }
 
-// PickRealmExcluding 兼容旧签名：SophNet 无地区分池，忽略 realm。
-func (p *Pool) PickRealmExcluding(_ string, tried map[string]bool) *auth.Auth {
-	return p.PickExcluding(tried)
-}
-
 // PeekExcluding 只读探询。
 func (p *Pool) PeekExcluding(tried map[string]bool) *auth.Auth {
 	return p.PickExcluding(tried)
