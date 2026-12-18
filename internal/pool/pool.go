@@ -594,7 +594,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		OrgID:       e.a.OrgID,
 		ProjectID:   e.a.ProjectID,
 		HasAPIKey:   e.a.APIKeyValue() != "",
-		Realm:       RegionCN,
+		Realm:       regionCN,
 		Cooling:     !e.until.IsZero() && time.Now().Before(e.until),
 		Disabled:    e.disabled,
 		ErrCount:    e.errCount,
@@ -617,8 +617,8 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 	return st
 }
 
-// RegionCN 兼容符号。
-const RegionCN = "cn"
+// regionCN SophNet 单地区标识。
+const regionCN = "cn"
 
 // load 读 state.json 并套到已加载的账号上。
 func (p *Pool) load() {

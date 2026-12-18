@@ -102,9 +102,9 @@ func TestAccountKeysMarksLocal(t *testing.T) {
 }
 
 // 删除上游 API Key：DELETE /panel/api/accounts/{uid}/keys/{id}
-//  - 非网关在用行：调上游 DELETE /api/projects/apikey/{id}，并清掉本地匹配明文记录
-//  - 网关在用行：拒绝（400），不调上游
-//  - 上游列表里不存在的 id：404
+//   - 非网关在用行：调上游 DELETE /api/projects/apikey/{id}，并清掉本地匹配明文记录
+//   - 网关在用行：拒绝（400），不调上游
+//   - 上游列表里不存在的 id：404
 func TestAccountKeyDelete(t *testing.T) {
 	const k1 = "scak-first-key-1111111111"
 	const k2 = "scak-second-key-2222222222"

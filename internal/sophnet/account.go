@@ -13,12 +13,9 @@ import (
 
 // Org 组织条目。
 type Org struct {
-	ID               string  `json:"id"`
-	UUID             string  `json:"uuid"`
-	Name             string  `json:"name"`
-	CurrentBalance   float64 `json:"currentBalance,omitempty"`
-	CreditLimit      float64 `json:"creditLimit,omitempty"`
-	BalanceThreshold float64 `json:"balanceThreshold,omitempty"`
+	ID   string `json:"id"`
+	UUID string `json:"uuid"`
+	Name string `json:"name"`
 }
 
 // Project 项目条目。
@@ -76,12 +73,9 @@ func (c *Client) OrgList(token string) ([]Org, error) {
 	out := make([]Org, 0, len(list))
 	for _, m := range list {
 		o := Org{
-			ID:               text(m, "id", "orgId"),
-			UUID:             text(m, "uuid", "orgUuid"),
-			Name:             text(m, "name"),
-			CurrentBalance:   ftext(m, "currentBalance"),
-			CreditLimit:      ftext(m, "creditLimit"),
-			BalanceThreshold: ftext(m, "balanceThreshold"),
+			ID:   text(m, "id", "orgId"),
+			UUID: text(m, "uuid", "orgUuid"),
+			Name: text(m, "name"),
 		}
 		if o.ID != "" {
 			out = append(out, o)
