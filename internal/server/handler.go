@@ -95,6 +95,8 @@ func NewHandler(cfg Config) *Handler {
 	// 生图：与 chat 共用账号池，但出站走 sophnet.ImageGen（独立 300s 超时）。
 	h.mux.HandleFunc("POST /v1/images/generations", h.withAuth(h.imagesGenerations))
 	h.mux.HandleFunc("POST /v1/images/edits", h.withAuth(h.imagesEdits))
+	h.mux.HandleFunc("POST /v1/audio/speech", h.withAuth(h.audioSpeeches))
+	h.mux.HandleFunc("POST /v1/audio/transcriptions", h.withAuth(h.audioTranscriptions))
 	h.mux.HandleFunc("POST /v1/videos", h.withAuth(h.videosCreate))
 	h.mux.HandleFunc("GET /v1/videos/{id}", h.withAuth(h.videosGet))
 	h.mux.HandleFunc("GET /v1/videos/{id}/content", h.withAuth(h.videosContent))
