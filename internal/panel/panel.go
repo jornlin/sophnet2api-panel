@@ -2,6 +2,7 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +94,9 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/login/device/poll", p.withAuth(p.devicePoll))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/json", p.withAuth(p.accountCredential))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/key", p.withAuth(p.accountKeyGet))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordGet))
+	p.mux.HandleFunc("PUT /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordSet))
+	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordClear))
 	p.mux.HandleFunc("POST /panel/api/accounts/import", p.withAuth(p.accountImport))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/refresh", p.withAuth(p.accountRefresh))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/disable", p.withAuth(p.accountDisable))
@@ -102,8 +106,11 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance", p.withAuth(p.accountBalance))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/balance", p.withAuth(p.accountBalance))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key", p.withAuth(p.accountCreateKey))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/with-reauth", p.withAuth(p.accountCreateKeyWithReauth))
 	p.mux.HandleFunc("PUT /panel/api/accounts/{uid}/key", p.withAuth(p.accountSetKey))
 	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/key", p.withAuth(p.accountClearKey))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/use", p.withAuth(p.accountKeyUse))
+	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/key/record", p.withAuth(p.accountKeyRecordDelete))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/reauth/options", p.withAuth(p.accountReauthOptions))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reauth/verify", p.withAuth(p.accountReauthVerify))
 
@@ -119,6 +126,14 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance/details", p.withAuth(p.accountBalanceDetails))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing_month", p.withAuth(p.accountBillingMonth))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/test", p.withAuth(p.accountKeyTest))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/selftest", p.withAuth(p.accountSelfTest))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/invite", p.withAuth(p.accountInvite))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/checkin", p.withAuth(p.accountCheckin))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/do", p.withAuth(p.accountCheckinDo))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/task/claim", p.withAuth(p.accountCheckinClaim))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/withdraw", p.withAuth(p.accountCheckinWithdraw))
+	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/checkin/transactions", p.withAuth(p.accountCheckinTxns))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reward/exchange", p.withAuth(p.accountRewardExchange))
 	p.mux.HandleFunc("GET /panel/api/services", p.withAuth(p.servicesView))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
@@ -212,15 +227,18 @@ type accountRow struct {
 	BalancedAt string           `json:"balanced_at,omitempty"`
 	// APIKeyHint 网关在用 Key 的打码形态（前 4 尾 4），永远不回显完整 Key。
 	APIKeyHint string `json:"api_key_hint,omitempty"`
-	// TokenState 会话态：ok / expiring（24h 内到期）/ expired（已过期）/ unknown。
-	TokenState string `json:"token_state,omitempty"`
-	Expires    string `json:"expires,omitempty"`
-	CreatedAt  string `json:"created_at,omitempty"`
-	Note       string `json:"note,omitempty"`
+	// TokenState 会话态：ok / expiring（30 分钟内到期）/ expired（已过期）/ unknown。
+	TokenState     string `json:"token_state,omitempty"`
+	Expires        string `json:"expires,omitempty"`
+	RefreshExpires string `json:"refresh_expires,omitempty"`
+	CreatedAt      string `json:"created_at,omitempty"`
+	Note           string `json:"note,omitempty"`
 	// KeyState 闭环状态：ready（网关有可用 Key）/ missing（清楚了但没有 Key）。
 	KeyState string `json:"key_state,omitempty"`
 	// BalanceAlert 最近一次刷新时可用余额（扣信控后）≤ 阈值。
 	BalanceAlert bool `json:"balance_alert,omitempty"`
+	// HasPassword 是否在本地保存了账号登录密码（不返回明文）。
+	HasPassword bool `json:"has_password,omitempty"`
 }
 
 // maskKey 把 Key 打码成「前 4 + **** + 后 4」；太短整串打码，绝不回显完整值。
@@ -236,6 +254,8 @@ func maskKey(k string) string {
 }
 
 // tokenStateOf 按 expires 给出会话状态。
+// SophNet 会话 token 有效期约 2 小时，续期由调度器/账户侧请求触发（提前 10 分钟），
+// 所以「即将到期」按 30 分钟窗口判，24h 会把所有正常会话都标成即将到期。
 func tokenStateOf(expires string) string {
 	if expires == "" {
 		return "unknown"
@@ -249,7 +269,7 @@ func tokenStateOf(expires string) string {
 		switch {
 		case t.Before(now):
 			return "expired"
-		case t.Before(now.Add(24 * time.Hour)):
+		case t.Before(now.Add(30 * time.Minute)):
 			return "expiring"
 		default:
 			return "ok"
@@ -288,8 +308,10 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 			row.APIKeyHint = maskKey(d.APIKey)
 			row.TokenState = tokenStateOf(d.Expires)
 			row.Expires = d.Expires
+			row.RefreshExpires = d.RefreshExpires
 			row.CreatedAt = d.CreatedAt
 			row.Note = d.Note
+			row.HasPassword = strings.TrimSpace(d.Password) != ""
 			if d.APIKey != "" {
 				row.KeyState = "ready"
 			}
@@ -734,6 +756,13 @@ func (p *Panel) accountImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "解析账号 JSON 失败: "+err.Error())
 		return
 	}
+	// 只带 refreshToken 的格式（如浏览器存储的裸对象）：用 refreshToken 换一次 access token。
+	if acct.TokenValue() == "" && acct.CanRefresh() {
+		if err := p.cfg.Upstream.RefreshToken(acct); err != nil {
+			writeErr(w, http.StatusBadGateway, "用 refreshToken 换取会话失败: "+publicErr(err))
+			return
+		}
+	}
 	// 合并：导入没带的 api_key/上下文，保留已有账号里的值（避免「只导入 token」把 Key 冲掉）。
 	if ex := p.existingAccount(acct.UID); ex != nil {
 		if acct.APIKeyValue() == "" {
@@ -780,7 +809,7 @@ func (p *Panel) accountRefresh(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expires": a.Expires, "refresh_expires": a.RefreshExpires})
 }
 
 func (p *Panel) accountClear(w http.ResponseWriter, r *http.Request) {
@@ -902,6 +931,70 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reused": false, "api_key": key, "message": "Key 已创建并写入账号文件"})
+}
+
+// accountCreateKeyWithReauth 二次验证 + 创建/绑定 API Key 一步完成。
+// 创建 Key 遇 SUDO_REQUIRED 时用：先提交 ReAuthVerify，成功后立刻调用建 Key 接口并落盘。
+// body: {method:OTP|PASSWORD, channel, code, password}。
+func (p *Panel) accountCreateKeyWithReauth(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	var in struct {
+		Method   string `json:"method"`
+		Channel  string `json:"channel"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	if in.Method == "" {
+		in.Method = "OTP"
+	}
+	if err := p.cfg.Upstream.ReAuthVerify(a.TokenValue(), "API_KEY", in.Method, in.Channel, in.Code, in.Password); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	if a.ProjectID == "" {
+		writeErr(w, http.StatusBadRequest, "账号没有项目上下文")
+		return
+	}
+	key, err := p.cfg.Upstream.CreateAccountKey(a.TokenValue(), a.ProjectID)
+	if err != nil {
+		var be *sophnet.BusinessError
+		if errors.As(err, &be) && be.Code == 460 {
+			// 极少数情况：verify 已通过但建 Key 仍要重验证，提示用户重试。
+			writeJSON(w, http.StatusAccepted, map[string]any{
+				"sudu_required": true,
+				"message":       "验证已提交，但创建仍需重新验证，请再试一次或换一种验证方式",
+			})
+			return
+		}
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	a.SetAPIKey(key)
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Key 已创建但落盘失败（未保存，请重试）: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reused": false, "api_key": key, "message": "验证通过，Key 已创建并写入账号文件"})
 }
 
 // accountSetKey 粘贴录入已有的完整 Key（官方控制台创建的 Key 明文只在创建时展示一次）。
@@ -1065,8 +1158,88 @@ func (p *Panel) accountRestore(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// accountKeyGet 按需返回网关当前绑定的完整 API Key（面板已鉴权），供「查看 / 复制」。
-// 列表类接口（overview）仍只回打码值；完整值只通过本接口按需返回。
+// localKeyByHint 按打码值（hint）在本地保存的 Key 里找明文；hint 为空 = 当前在用 Key。
+func localKeyByHint(a *auth.Auth, hint string) string {
+	keys := a.APIKeysSnapshot()
+	if hint == "" {
+		if len(keys) > 0 {
+			return a.APIKeyValue()
+		}
+		return ""
+	}
+	for _, k := range keys {
+		if maskKey(k) == hint {
+			return k
+		}
+	}
+	return ""
+}
+
+// accountPasswordGet 返回本地保存的账号登录密码（面板已鉴权，按需查看/复制）。
+func (p *Panel) accountPasswordGet(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "password": a.PasswordValue()})
+}
+
+// accountPasswordSet 保存/更新账号登录密码（body: {password}）。
+func (p *Panel) accountPasswordSet(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Password) == "" {
+		writeErr(w, http.StatusBadRequest, "password 不能为空（清空请用 DELETE）")
+		return
+	}
+	a.SetPassword(in.Password)
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// accountPasswordClear 清除本地保存的账号登录密码。
+func (p *Panel) accountPasswordClear(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	a.SetPassword("")
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// accountKeyGet 按需返回本地保存的完整 API Key（面板已鉴权），供「查看 / 复制」。
+// ?hint=打码值 指定某把本地 Key；缺省返回网关当前在用的那把。
 func (p *Panel) accountKeyGet(w http.ResponseWriter, r *http.Request) {
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
@@ -1077,10 +1250,64 @@ func (p *Panel) accountKeyGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账号不存在")
 		return
 	}
-	key := a.APIKeyValue()
+	key := localKeyByHint(a, r.URL.Query().Get("hint"))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uid": uid, "api_key": key, "api_key_hint": maskKey(key),
 	})
+}
+
+// accountKeyUse 切换网关使用的本地保存 Key（?hint=打码值）。
+func (p *Panel) accountKeyUse(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	key := localKeyByHint(a, r.URL.Query().Get("hint"))
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "该打码值没有对应的本地明文")
+		return
+	}
+	if !a.UseAPIKey(key) {
+		writeErr(w, http.StatusBadRequest, "该 Key 不在本地保存列表里")
+		return
+	}
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "api_key_hint": maskKey(key)})
+}
+
+// accountKeyRecordDelete 删除本地保存的一把 Key（不删上游 Key）。?hint=。
+func (p *Panel) accountKeyRecordDelete(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	key := localKeyByHint(a, r.URL.Query().Get("hint"))
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "该打码值没有对应的本地明文")
+		return
+	}
+	if !a.RemoveAPIKey(key) {
+		writeErr(w, http.StatusBadRequest, "该 Key 不在本地保存列表里")
+		return
+	}
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // accountKeys 列账号项目下的 API Key（含最后使用时间/状态）。
@@ -1110,17 +1337,34 @@ func (p *Panel) accountKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	localKey := a.APIKeyValue()
+	localKeys := a.APIKeysSnapshot()
 	if list == nil {
 		list = []sophnet.APIKey{}
 	}
+	// 每行上游条目对照本地明文（按打码值匹配）：标出网关在用 & 本地有明文的行。
+	// 用打码值 hint 标识本地 Key（index 会随切换漂移，不可用）。
+	type keyRow struct {
+		sophnet.APIKey
+		HasLocal bool `json:"has_local,omitempty"`
+	}
+	rows := make([]keyRow, 0, len(list))
 	for i := range list {
-		if localKey != "" && list[i].Key == maskKey(localKey) {
-			list[i].InGateway = true
+		row := keyRow{APIKey: list[i]}
+		if localKey != "" && row.Key == maskKey(localKey) {
+			row.InGateway = true
 		}
+		for _, lk := range localKeys {
+			if lk != "" && row.Key == maskKey(lk) {
+				row.HasLocal = true
+				break
+			}
+		}
+		rows = append(rows, row)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"keys": list, "project_id": a.ProjectID,
+		"keys": rows, "project_id": a.ProjectID,
 		"gateway_key_hint": maskKey(localKey), "gateway_key_set": localKey != "",
+		"local_keys": len(localKeys),
 	})
 }
 
@@ -1135,13 +1379,200 @@ func (p *Panel) accountKeyTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账号不存在")
 		return
 	}
-	key := a.APIKeyValue()
+	key := localKeyByHint(a, r.URL.Query().Get("hint"))
 	if key == "" {
 		writeErr(w, http.StatusBadRequest, "该账号没有 API Key")
 		return
 	}
 	status, errMsg := p.cfg.Upstream.TestAPIKey(key)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": status == http.StatusOK, "status": status, "message": errMsg})
+}
+
+// accountSelfTest 账号自检：用该账号的 Key 按类型（text/vision/reasoning/image）打上游一次。
+// body: {kind, model, prompt?}。返回耗时、状态码、回复摘要与错误。
+func (p *Panel) accountSelfTest(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	var in sophnet.SelfTestRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	in.Kind = strings.ToLower(strings.TrimSpace(in.Kind))
+	if in.Kind == "" {
+		in.Kind = sophnet.SelfTestText
+	}
+	in.Model = strings.TrimSpace(in.Model)
+	if in.Model == "" {
+		writeErr(w, http.StatusBadRequest, "缺少测试模型")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	res := p.cfg.Upstream.SelfTest(ctx, a, in)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// accountInvite 拉账号的邀请与福利（邀请码 / 统计 / 邀请记录 / 充值卡）。
+// ?page=&size= 分页（默认 20）。
+func (p *Panel) accountInvite(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	info, err := p.cfg.Upstream.InviteInfoOf(a.TokenValue(), page, size)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// accountCheckin 拉签到福利数据（签到状态/日历/任务/Token 汇总）。
+func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	d, err := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (p *Panel) accountForCheckin(w http.ResponseWriter, r *http.Request) *auth.Auth {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return nil
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return nil
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return nil
+	}
+	return a
+}
+
+// accountCheckinDo 今日签到。
+func (p *Panel) accountCheckinDo(w http.ResponseWriter, r *http.Request) {
+	a := p.accountForCheckin(w, r)
+	if a == nil {
+		return
+	}
+	res, err := p.cfg.Upstream.CheckinDo(a.TokenValue())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
+}
+
+// accountCheckinClaim 领取任务奖励（?taskKey=）。
+func (p *Panel) accountCheckinClaim(w http.ResponseWriter, r *http.Request) {
+	a := p.accountForCheckin(w, r)
+	if a == nil {
+		return
+	}
+	taskKey := strings.TrimSpace(r.URL.Query().Get("taskKey"))
+	res, err := p.cfg.Upstream.CheckinTaskClaim(a.TokenValue(), taskKey)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
+}
+
+// accountCheckinWithdraw Token 提现到余额。
+func (p *Panel) accountCheckinWithdraw(w http.ResponseWriter, r *http.Request) {
+	a := p.accountForCheckin(w, r)
+	if a == nil {
+		return
+	}
+	res, err := p.cfg.Upstream.CheckinWithdraw(a.TokenValue())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
+}
+
+// accountCheckinTxns Token 流水（?page=&size=，page 从 0 开始）。
+func (p *Panel) accountCheckinTxns(w http.ResponseWriter, r *http.Request) {
+	a := p.accountForCheckin(w, r)
+	if a == nil {
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	pg, err := p.cfg.Upstream.CheckinTransactionsOf(a.TokenValue(), page, size)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, pg)
+}
+
+// accountRewardExchange 奖励金兑换（body: {amount, type}；type=balance|prepaid-card）。
+func (p *Panel) accountRewardExchange(w http.ResponseWriter, r *http.Request) {
+	a := p.accountForCheckin(w, r)
+	if a == nil {
+		return
+	}
+	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	var in struct {
+		Amount float64 `json:"amount"`
+		Type   string  `json:"type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	typ := "exchange-to-balance"
+	if in.Type == "prepaid-card" {
+		typ = "exchange-to-prepaid-card"
+	}
+	res, err := p.cfg.Upstream.RewardExchange(a.TokenValue(), a.OrgID, in.Amount, typ)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
 // accountBilling 拉账号的月度账单（日费用/日 token 趋势）。?begin=&end= 必填（yyyy-MM-dd）。
