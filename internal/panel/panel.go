@@ -61,7 +61,7 @@ type Panel struct {
 	balanceMu   sync.Mutex
 	lastBalance map[string]*sophnet.Balance
 	balanceAt   map[string]time.Time
-	// balanceAlert 记录哪些账号最近一次刷新触发了「可用余额 ≤ 阈值」预警。
+	// balanceAlert 记录哪些账号最近一次刷新触发了「可用余额 < 阈值」预警。
 	balanceAlert map[string]bool
 
 	// profileMu/profileAt 限流后台的「用户中心资料」回填（每账号最多 N 分钟一次）。
@@ -247,7 +247,7 @@ type accountRow struct {
 	Note           string `json:"note,omitempty"`
 	// KeyState 闭环状态：ready（网关有可用 Key）/ missing（清楚了但没有 Key）。
 	KeyState string `json:"key_state,omitempty"`
-	// BalanceAlert 最近一次刷新时可用余额（扣信控后）≤ 阈值。
+	// BalanceAlert 最近一次刷新时可用余额（上游 currentBalance，已含信控）低于阈值。
 	BalanceAlert bool `json:"balance_alert,omitempty"`
 	// HasPassword 是否在本地保存了账号登录密码（不返回明文）。
 	HasPassword bool `json:"has_password,omitempty"`
@@ -2459,9 +2459,9 @@ func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	p.balanceMu.Lock()
 	p.lastBalance[uid] = b
 	p.balanceAt[uid] = time.Now()
-	// 预警口径与 scheduler 一致：可用余额 = 总余额 − 信控，≤ 阈值即告警。
-	usable := b.CurrentBalance - b.CreditLimit
-	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable <= b.BalanceThreshold
+	// 预警口径与 scheduler 一致：可用余额 = 上游 currentBalance（已含信控额度、已扣欠费），低于阈值即告警。
+	usable := b.CurrentBalance
+	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 	p.balanceMu.Unlock()
 }
 
