@@ -11,6 +11,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -286,7 +287,7 @@ func parseImageEditForm(body []byte, boundary string) (*imageEditForm, error) {
 	if boundary == "" {
 		return nil, errors.New("missing multipart boundary")
 	}
-	reader := multipart.NewReader(strings.NewReader(string(body)), boundary)
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
 	out := &imageEditForm{}
 	for {
 		part, err := reader.NextPart()
