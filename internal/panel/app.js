@@ -546,7 +546,13 @@ async function viewAccounts(root) {
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? +a.balance.currentBalance || 0 : -1, render: a => a.balance ? fmtMoney(a.balance.currentBalance) : '—' },
     { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
-    { key: 'ops', label: '操作', right: true, render: a => `<button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>` },
+    { key: 'ops', label: '操作', right: true, render: a => `<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap">
+      <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
+      <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
+      ${a.cooling ? `<button class="btn ghost sm" data-act="acc-clear" data-uid="${esc(a.uid)}" title="清除冷却">清冷却</button>` : ''}
+      <button class="btn ghost sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}">${a.disabled ? '启用' : '禁用'}</button>
+      <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
+    </div>` },
   ];
   const sel = (attr, opts, cur) => `<select class="w-sm" ${attr}>${opts.map(o => `<option value="${esc(o[0])}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
   root.innerHTML = `
@@ -978,7 +984,7 @@ async function accountAction(act, uid, btn) {
     case 'acc-bal': {
       const r = await api(base + '/balance', { method: 'POST' });
       toast('余额：' + fmtMoney(r.balance && r.balance.currentBalance), 'ok');
-      await refreshDrawer(uid);
+      if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent();
       return;
     }
     case 'acc-refresh': await api(base + '/refresh', { method: 'POST' }); toast('会话已续期', 'ok'); break;
