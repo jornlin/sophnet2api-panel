@@ -63,6 +63,10 @@ type Panel struct {
 	balanceAt   map[string]time.Time
 	// balanceAlert 记录哪些账号最近一次刷新触发了「可用余额 ≤ 阈值」预警。
 	balanceAlert map[string]bool
+
+	// profileMu/profileAt 限流后台的「用户中心资料」回填（每账号最多 N 分钟一次）。
+	profileMu sync.Mutex
+	profileAt map[string]time.Time
 }
 
 // New 构建面板。
@@ -75,6 +79,7 @@ func New(cfg Config) *Panel {
 		apiKey: cfg.APIKey, smsAttempts: map[string][]time.Time{},
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
 		balanceAlert: map[string]bool{},
+		profileAt:    map[string]time.Time{},
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -315,6 +320,7 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 			if d.APIKey != "" {
 				row.KeyState = "ready"
 			}
+			p.syncProfile(a)
 		}
 		p.balanceMu.Lock()
 		row.Balance = p.lastBalance[st.UID]
@@ -1658,7 +1664,43 @@ func (p *Panel) accountMe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	// 用户中心资料是账号昵称/手机/邮箱的权威来源：拉到就回填到账号文件，
+	// 列表与概览与「用户中心资料」保持同一份数据。
+	if me != nil && a.SetProfile(me.Name, me.PhoneNumber, me.Email) {
+		_ = a.SaveAtomic()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "me": me})
+}
+
+// syncProfile 异步用 /me 回填账号的昵称/手机/邮箱（列表页数据统一来源）。
+// 每账号 10 分钟内最多一次；只在账号缺失昵称（等于 uid）或手机号时触发。
+func (p *Panel) syncProfile(a *auth.Auth) {
+	if a == nil {
+		return
+	}
+	d := a.Snapshot()
+	if d.Nickname != "" && d.Nickname != d.UID && d.Phone != "" {
+		return
+	}
+	p.profileMu.Lock()
+	if t, ok := p.profileAt[d.UID]; ok && time.Since(t) < 10*time.Minute {
+		p.profileMu.Unlock()
+		return
+	}
+	p.profileAt[d.UID] = time.Now()
+	p.profileMu.Unlock()
+	go func() {
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return
+		}
+		me, err := p.cfg.Upstream.UserMeOf(a.TokenValue())
+		if err != nil || me == nil {
+			return
+		}
+		if a.SetProfile(me.Name, me.PhoneNumber, me.Email) {
+			_ = a.SaveAtomic()
+		}
+	}()
 }
 
 // accountBalanceDetails 查账号组织余额流水（分页）。

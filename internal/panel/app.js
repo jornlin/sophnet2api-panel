@@ -445,7 +445,7 @@ async function viewOverview(root) {
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
     </div>
     ${ready === 0 && accs.length > 0 ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>当前没有账号绑定网关用 API Key，推理请求会返回 <code>503 no_api_key</code>。到「账号与Key」页点击某个账号，创建 Key 或粘贴已有的完整 Key（<code>scak-…</code>）。</div></div>` : ''}
-    ${alerts.length ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>余额预警：${alerts.map(a => `<b>${esc(a.nickname || a.uid)}</b>（可用 ${fmtMoney((a.balance ? a.balance.currentBalance - a.balance.creditLimit : 0))} ≤ 阈值 ${fmtMoney(a.balance ? a.balance.balanceThreshold : 0)}）`).join('、')}。到「余额看板」充值或调整阈值。</div></div>` : ''}
+    ${alerts.length ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>余额预警：${alerts.map(a => `<b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b>（可用 ${fmtMoney((a.balance ? a.balance.currentBalance - a.balance.creditLimit : 0))} ≤ 阈值 ${fmtMoney(a.balance ? a.balance.balanceThreshold : 0)}）`).join('、')}。到「余额看板」充值或调整阈值。</div></div>` : ''}
     ${sch.balance_interval_sec ? `<div class="row" style="margin-bottom:14px;gap:14px;font-size:12px;color:var(--ink-3)"><span>${S().clock} 调度器：</span>余额每 ${Math.round(sch.balance_interval_sec / 60)} 分钟刷新（上次 ${esc(fmtTime(sch.last_balance_at))}，下次 ${esc(fmtTime(sch.balance_next))}）</div>` : ''}
     <div class="grid-2">
       <div class="box">
@@ -460,7 +460,7 @@ async function viewOverview(root) {
     <div class="box">
       <header><h3>${S().user}账号状态</h3><span class="grow"></span><button class="btn sec sm" data-go="accounts">管理账号</button></header>
       <div class="tbl-wrap">${accs.length ? `<table><thead><tr><th>账号</th><th>网关 Key</th><th>状态</th><th class="right">余额</th><th class="right">累计 Token</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
-        <td><b>${esc(a.nickname || a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></td>
+        <td><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></td>
         <td>${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>就绪</span> <span class="mono hint">${esc(a.api_key_hint || '')}</span>` : `<span class="tag bad"><span class="p"></span>未绑定</span>`}</td>
         <td>${a.disabled ? '<span class="tag bad">禁用</span>' : a.cooling ? `<span class="tag warn">冷却 ${esc(a.reason || '')}</span>` : '<span class="tag ok">可用</span>'}</td>
         <td class="right mono">${a.balance ? fmtMoney(a.balance.currentBalance) : '—'}</td>
@@ -540,7 +540,11 @@ async function viewAccounts(root) {
   const kw = (st.q || '').trim().toLowerCase();
   const rows = accFilter(all, st);
   const cols = [
-    { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => `<div><b>${hl(a.nickname || a.uid, kw)}</b></div><div class="hint mono">${hl(a.uid, kw)}${a.phone ? ' · ' + hl(a.phone, kw) : ''}</div>` },
+    { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => {
+      const nm = a.nickname && a.nickname !== a.uid ? a.nickname : '';
+      const extra = [a.phone, a.email].filter(Boolean).map(x => hl(x, kw)).join(' · ');
+      return `<div><b>${hl(nm || a.uid, kw)}</b></div><div class="hint mono">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div>`;
+    } },
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
     { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
@@ -572,7 +576,7 @@ async function viewAccounts(root) {
         <button class="btn sec sm" data-act="acc-refresh-all">${S().refresh}刷新全部余额</button>
       </header>
       <div class="toolbar">
-        <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
+        <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 邮箱 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
         ${sel('data-acc-state', ACC_STATE_OPTS, st.state)}
         ${sel('data-acc-token', ACC_TOKEN_OPTS, st.token)}
         ${sel('data-acc-bal', ACC_BAL_OPTS, st.bal)}
@@ -585,6 +589,14 @@ async function viewAccounts(root) {
     </div>
     <div class="notice">${S().info}<div>说明：外层列表接口只返回<code>打码后的 Key</code>（如 <code>scak****zRfA</code>），拿不到完整明文；完整 Key 只在<strong>创建那一次</strong>返回。所以本面板在账号详情里提供两条闭环路径：①「创建新 Key」自动写入账号文件；②把官方控制台创建 Key 时保存的明文「粘贴绑定」进来，验证通过后立即写入。</div></div>`;
 
+  // 后台会用「用户中心资料」回填缺失的昵称/手机/邮箱；有缺失时稍后自动刷新列表一次。
+  const missingProfile = all.some(a => !a.phone || !a.nickname || a.nickname === a.uid);
+  if (missingProfile && !window.__accProfileRetry) {
+    window.__accProfileRetry = setTimeout(() => {
+      window.__accProfileRetry = null;
+      if (currentView === 'accounts' && !document.querySelector('.acc-modal')) reloadCurrent();
+    }, 4000);
+  }
   root._accFilter = () => {
     const ti = root.querySelector('#accTable');
     if (ti) ti.innerHTML = clientTable(accFilter(all, st), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' });
@@ -843,8 +855,8 @@ function accountDrawerHTML(a) {
     <div class="acc-hero">
       <div class="avatar">${esc((a.nickname || a.uid).slice(0, 1).toUpperCase())}</div>
       <div style="min-width:0">
-        <div class="nm">${esc(a.nickname || a.uid)}</div>
-        <div class="sub">UID ${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''} · 组织 ${esc(a.org_id || '—')} / 项目 ${esc(a.project_id || '—')}</div>
+        <div class="nm">${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</div>
+        <div class="sub">UID ${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}${a.email ? ' · ' + esc(a.email) : ''} · 组织 ${esc(a.org_id || '—')} / 项目 ${esc(a.project_id || '—')}</div>
       </div>
       <div class="hero-actions">${acctStatusTag(a)} <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().refresh}刷新余额</button></div>
     </div>
@@ -1603,7 +1615,7 @@ async function viewBilling(root) {
       </header><div id="billHead"></div></div>
       <div id="billBody"></div>`;
   const sel = $('billUid');
-  sel.innerHTML = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc(a.nickname || a.uid)}（${esc(a.uid)}）</option>`).join('');
+  sel.innerHTML = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}（${esc(a.uid)}）</option>`).join('');
   $('billBegin').value = st.begin; $('billEnd').value = st.end;
   sel.addEventListener('change', () => { st.uid = sel.value; st.page = 1; reloadCurrent(); });
   $('billBegin').addEventListener('change', () => { st.begin = $('billBegin').value; st.page = 1; reloadCurrent(); });
@@ -1708,7 +1720,7 @@ async function viewInvite(root) {
   const accs = ov.accounts || [];
   if (!accs.length) { root.innerHTML = `<div class="box"><div class="empty">${S().empty}<span>暂无账号</span></div></div>`; return; }
   if (!st.uid || !accs.some(a => a.uid === st.uid)) st.uid = accs[0].uid;
-  const selHtml = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc(a.nickname || a.uid)}（${esc(a.uid)}）</option>`).join('');
+  const selHtml = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}（${esc(a.uid)}）</option>`).join('');
   root.innerHTML = `
     <div class="row" style="margin-bottom:14px;gap:8px;align-items:center">
       <span class="hint">账号</span>

@@ -169,3 +169,19 @@ func TestPasswordSaveAndParse(t *testing.T) {
 		t.Fatalf("parse password = %q", p.PasswordValue())
 	}
 }
+
+func TestSetProfile(t *testing.T) {
+	a := &Auth{Data: Data{UID: "100", Nickname: "100"}}
+	if a.SetProfile("", "", "") {
+		t.Fatal("empty profile should not change")
+	}
+	if !a.SetProfile("用户A", "13800000000", "a@b.c") {
+		t.Fatal("should change")
+	}
+	if a.Nickname != "用户A" || a.Phone != "13800000000" || a.Email != "a@b.c" {
+		t.Fatalf("profile: %+v", a.Data)
+	}
+	if a.SetProfile("用户A", "", "") {
+		t.Fatal("same values should not change")
+	}
+}
