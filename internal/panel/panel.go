@@ -139,7 +139,6 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/withdraw", p.withAuth(p.accountCheckinWithdraw))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/checkin/transactions", p.withAuth(p.accountCheckinTxns))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reward/exchange", p.withAuth(p.accountRewardExchange))
-	p.mux.HandleFunc("GET /panel/api/services", p.withAuth(p.servicesView))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
 	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingAll))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
@@ -1848,42 +1847,6 @@ func (p *Panel) accountBillingMonth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "begin": begin, "end": end, "months": bm.Months, "total_cost": bm.TotalCost})
-}
-
-// servicesView 返回项目已启用服务（账户侧 /orgs/{org}/projects/{pid}/services）。
-// 支持 ?q= 关键词（命中账号 uid / 资源 UUID / 服务名）与服务级扁平分页。
-func (p *Panel) servicesView(w http.ResponseWriter, r *http.Request) {
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	var out []map[string]any
-	for _, st := range p.cfg.Pool.List() {
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
-			continue
-		}
-		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-			continue
-		}
-		list, err := p.cfg.Upstream.ProjectsServices(a.TokenValue(), a.OrgID, a.ProjectID)
-		row := map[string]any{"uid": st.UID, "org_id": a.OrgID, "project_id": a.ProjectID, "count": len(list)}
-		if err != nil {
-			row["error"] = publicErr(err)
-		} else {
-			if q != "" {
-				filtered := make([]map[string]any, 0, len(list))
-				for _, sv := range list {
-					raw, _ := json.Marshal(sv)
-					if strings.Contains(strings.ToLower(string(raw)), q) || strings.Contains(strings.ToLower(st.UID), q) {
-						filtered = append(filtered, sv)
-					}
-				}
-				list = filtered
-				row["count"] = len(list)
-			}
-			row["services"] = list
-		}
-		out = append(out, row)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
 }
 
 // ---------------------------------------------------------------------------
