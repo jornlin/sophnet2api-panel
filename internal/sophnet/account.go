@@ -35,7 +35,8 @@ type Balance struct {
 	CurrentGiftBalance        float64 `json:"currentGiftBalance"`
 	BalanceThreshold          float64 `json:"balanceThreshold"`
 	CreditLimit               float64 `json:"creditLimit"`
-	CreditLimitScope          string  `json:"creditLimitScope"`
+	CreditLimitScope          string  `json:"creditLimitScope"` // ALL / SOPHTEAM / SOPHTEAM_CODE
+	CreditLimitLocked         bool    `json:"creditLimitLocked,omitempty"`
 	CurrentDebt               float64 `json:"currentDebt"`
 	SecurityDeposit           float64 `json:"securityDeposit"`
 }
@@ -50,6 +51,14 @@ type APIKey struct {
 	Creator    string `json:"creator,omitempty"`
 	CreatedAt  string `json:"createdAt,omitempty"`
 	LastUsedAt string `json:"lastUsedAt,omitempty"`
+	// Key 配额（上游项目 API Key 列表返回；UNLIMITED 时限额字段为空）。
+	QuotaType          string  `json:"quotaType,omitempty"`          // UNLIMITED / MONTH / WEEK / DAY / ONCE
+	QuotaLimit         float64 `json:"quotaLimit,omitempty"`         // 限额（元/额度）
+	UsedAmount         float64 `json:"usedAmount,omitempty"`         // 已用
+	UsagePercent       float64 `json:"usagePercent,omitempty"`       // 已用百分比（0-100）
+	QuotaEffectiveFrom string  `json:"quotaEffectiveFrom,omitempty"` // 配额生效时间
+	PermissionMode     string  `json:"permissionMode,omitempty"`     // ALL / RESTRICTED ...
+	SourceUnrestricted bool    `json:"sourceUnrestricted,omitempty"`
 	// InGateway 由面板按本地 api_key 拨款后标注：这行是否就是网关正在用的 Key。
 	InGateway bool `json:"in_gateway,omitempty"`
 }
@@ -117,6 +126,7 @@ func (c *Client) BalanceOf(token, orgID string) (*Balance, error) {
 		BalanceThreshold:          ftext(obj, "balanceThreshold"),
 		CreditLimit:               ftext(obj, "creditLimit"),
 		CreditLimitScope:          text(obj, "creditLimitScope"),
+		CreditLimitLocked:         boolOf(obj, "creditLimitLocked"),
 		CurrentDebt:               ftext(obj, "currentDebt"),
 		SecurityDeposit:           ftext(obj, "securityDeposit"),
 	}, nil
@@ -135,13 +145,20 @@ func (c *Client) KeyList(token, projectID string) ([]APIKey, error) {
 	out := make([]APIKey, 0, len(list))
 	for _, m := range list {
 		k := APIKey{
-			ID:         text(m, "id"),
-			Name:       text(m, "name"),
-			Key:        text(m, "apikey", "apiKey"),
-			Status:     text(m, "status"),
-			Creator:    text(m, "creator", "creatorName", "createUser", "createBy"),
-			CreatedAt:  text(m, "createdAt", "createTime"),
-			LastUsedAt: text(m, "lastUsedTime", "lastUsedAt"),
+			ID:                 text(m, "id"),
+			Name:               text(m, "name"),
+			Key:                text(m, "apikey", "apiKey"),
+			Status:             text(m, "status"),
+			Creator:            text(m, "creator", "creatorName", "createUser", "createBy"),
+			CreatedAt:          text(m, "createdAt", "createTime"),
+			LastUsedAt:         text(m, "lastUsedTime", "lastUsedAt"),
+			QuotaType:          text(m, "quotaType"),
+			QuotaLimit:         ftext(m, "quotaLimit"),
+			UsedAmount:         ftext(m, "usedAmount"),
+			UsagePercent:       ftext(m, "usagePercent"),
+			QuotaEffectiveFrom: text(m, "quotaEffectiveFrom"),
+			PermissionMode:     text(m, "permissionMode"),
+			SourceUnrestricted: boolOf(m, "sourceUnrestricted"),
 		}
 		out = append(out, k)
 	}

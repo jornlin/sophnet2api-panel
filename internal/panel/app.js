@@ -787,7 +787,7 @@ function accountDrawerHTML(a) {
         <div class="kv">
           <div class="k">会话</div><div class="v">${tokenTag(a)} <span class="hint mono">${a.expires ? '到期 ' + esc(fmtTime(a.expires)) : ''}</span></div>
           <div class="k">续期凭证</div><div class="v mono">${a.refresh_expires ? esc(fmtTime(a.refresh_expires)) + ' <span class="hint">（' + esc(fmtDur(a.refresh_expires)) + ' 后失效）</span>' : '—'}</div>
-          <div class="k">余额构成</div><div class="v mono">${bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} · 赠送 ${fmtMoney(bal.currentGiftBalance)}` : '—'}</div>
+          <div class="k">余额构成</div><div class="v mono">${bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} · 赠送 ${fmtMoney(bal.currentGiftBalance)} · 信控 ${fmtMoney(bal.creditLimit)}${bal.creditLimitLocked ? '(锁定)' : ''} · 欠费 ${fmtMoney(bal.currentDebt)}` : '—'}</div>
           <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
         </div>
       </div>
@@ -908,6 +908,21 @@ function fmtDate(s) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
 }
 
+// keyQuotaTag 把上游 Key 的配额字段渲染成简短标签：无限制 / 周期 + 已用/限额 + 百分比。
+function keyQuotaTag(k) {
+  const type = (k.quotaType || '').toUpperCase();
+  const period = { MONTH: '月', WEEK: '周', DAY: '日', ONCE: '一次性' }[type] || '';
+  const limit = +k.quotaLimit || 0;
+  const used = +k.usedAmount || 0;
+  const pct = +k.usagePercent || 0;
+  if (!type || type === 'UNLIMITED' || limit <= 0) {
+    return `<span class="tag">${period ? period + '配额' : '无限制'}</span>` + (used ? `<div class="hint mono">已用 ${fmtNum(used)}</div>` : '');
+  }
+  const pctTxt = pct > 0 ? pct.toFixed(1) + '%' : (limit > 0 ? (used / limit * 100).toFixed(1) + '%' : '');
+  const cls = pct >= 90 ? 'bad' : pct >= 70 ? 'warn' : '';
+  return `<span class="tag ${cls}">${esc(period || type)}配额 ${fmtNum(used)} / ${fmtNum(limit)}</span><div class="hint mono">${esc(pctTxt)}</div>` + (k.quotaEffectiveFrom ? `<div class="hint mono">生效 ${esc(fmtTimeShort(k.quotaEffectiveFrom))}</div>` : '');
+}
+
 async function loadAccountKeys(uid) {
   const box = $('keysBox');
   if (!box) return;
@@ -922,6 +937,7 @@ async function loadAccountKeys(uid) {
       const pending = k.status && String(k.status).toUpperCase() !== 'ENABLED'
         ? `<span class="tag">${esc(k.status)}</span>`
         : '<span class="tag ok">启用</span>';
+      const quota = keyQuotaTag(k);
       const parts = [];
       if (local) {
         if (gw) {
@@ -947,10 +963,11 @@ async function loadAccountKeys(uid) {
       return `<tr class="${gw ? 'gw-row' : ''}">
         <td><b class="mono">${esc(k.apikey || '—')}</b>${badge}<div class="hint">${esc(k.name || '—')} · #${esc(k.id || '')}</div><div class="hint mono">建于 ${esc(fmtTimeShort(k.createdAt))}</div></td>
         <td>${pending}</td>
+        <td>${quota}</td>
         <td class="mono hint">${k.lastUsedAt ? esc(fmtTimeShort(k.lastUsedAt)) : '—'}</td>
         <td>${ops}</td></tr>`;
     };
-    box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Key（打码）</th><th>状态</th><th>最近使用</th><th>网关操作</th></tr></thead><tbody>${ks.map(row).join('')}</tbody></table></div>
+    box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Key（打码）</th><th>状态</th><th>额度</th><th>最近使用</th><th>网关操作</th></tr></thead><tbody>${ks.map(row).join('')}</tbody></table></div>
       <div class="hint" style="margin-top:8px">共 ${ks.length} 把 · 项目 ${esc(d.project_id || '')} · 本地已保存的 Key 可查看明文；上游只返回打码值</div>`;
   } catch (e) {
     box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
@@ -1887,12 +1904,14 @@ async function drawBalanceDetail(uid) {
     const b = (bal && bal.balance) || null;
     const dr = dash && (dash.accounts || []).find(r => r.uid === uid);
     const db = dr && dr.dashboard;
+    const creditRemain = b ? Math.max(0, (+b.creditLimit || 0) - (+b.currentDebt || 0)) : 0;
+    const scopeLabel = { ALL: '全部渠道', SOPHTEAM: 'SOPHTEAM', SOPHTEAM_CODE: 'SOPHTEAM_CODE' }[b && b.creditLimitScope] || (b && b.creditLimitScope) || '—';
     box.innerHTML = `
       <div class="stats" style="margin-bottom:14px">
         ${statCard('可用余额', b ? fmtMoney(usableBalance(b)) : '—', (isBalanceAlert(b) ? 'bad' : 'accent'), '充值 + 赠送 + 信控 − 欠费', 'money')}
         ${statCard('充值余额', b ? fmtMoney(b.currentBalanceWithoutGift) : '—', '', '赠送 ' + (b ? fmtMoney(b.currentGiftBalance) : '—'), 'chart')}
-        ${statCard('信控额度', b ? fmtMoney(b.creditLimit) : '—', b && b.currentDebt ? 'bad' : '', '欠费 ' + (b ? fmtMoney(b.currentDebt) : '—'), 'shield')}
-        ${statCard('提醒阈值', b ? fmtMoney(b.balanceThreshold) : '—', '', '', 'clock')}
+        ${statCard('信控额度', b ? fmtMoney(b.creditLimit) : '—', b && b.creditLimitLocked ? 'bad' : (b && b.currentDebt ? 'bad' : ''), b ? (b.creditLimitLocked ? '已锁定 · 欠费 ' + fmtMoney(b.currentDebt) : '剩余 ' + fmtMoney(creditRemain) + ' · 范围 ' + scopeLabel) : '', 'shield')}
+        ${statCard('提醒阈值', b ? fmtMoney(b.balanceThreshold) : '—', '', b && b.securityDeposit ? '保证金 ' + fmtMoney(b.securityDeposit) : '', 'clock')}
       </div>
       ${db ? `<div class="acc-card">
         <div class="t">${S().chart}数据看板<span class="grow"></span><span class="hint">账户侧 billing_board</span></div>
@@ -1903,6 +1922,18 @@ async function drawBalanceDetail(uid) {
           ${statCard('本月 Tokens', fmtNum(db.curMonthTokens), '', '上月 ' + fmtNum(db.lastMonthTokens), 'pulse')}
           ${statCard('活跃 Key', db.liveApiKeys ?? 0, '', '', 'key')}
         </div></div>` : ''}
+      <div class="acc-card">
+        <div class="t">${S().shield}额度构成</div>
+        <div class="kv">
+          <div class="k">充值余额</div><div class="v mono">${b ? fmtMoney(b.currentBalanceWithoutGift) : '—'}</div>
+          <div class="k">赠送余额</div><div class="v mono">${b ? fmtMoney(b.currentGiftBalance) : '—'}</div>
+          <div class="k">信控额度</div><div class="v mono">${b ? fmtMoney(b.creditLimit) : '—'} ${b && b.creditLimitLocked ? '<span class="tag bad">已锁定</span>' : ''}</div>
+          <div class="k">信控范围</div><div class="v">${esc(scopeLabel)}</div>
+          <div class="k">信控剩余</div><div class="v mono">${b ? fmtMoney(creditRemain) : '—'}</div>
+          <div class="k">当前欠费</div><div class="v mono">${b ? fmtMoney(b.currentDebt) : '—'}</div>
+          <div class="k">保证金</div><div class="v mono">${b ? fmtMoney(b.securityDeposit) : '—'}</div>
+        </div>
+      </div>
       <div class="acc-card">
         <div class="t">${S().sliders}余额提醒阈值</div>
         <div class="row">

@@ -1,6 +1,8 @@
 package sophnet
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -110,5 +112,44 @@ func TestEnsureSessionReturnsNilWithoutRefreshToken(t *testing.T) {
 	a := &auth.Auth{Data: auth.Data{UID: "u", Token: "tok", Expires: "2099-01-01T00:00:00Z"}}
 	if err := c.EnsureSession(a); err != nil {
 		t.Fatalf("EnsureSession = %v", err)
+	}
+}
+
+// KeyList 应解析上游 Key 的配额字段（quotaType/quotaLimit/usedAmount/usagePercent/权限）。
+func TestKeyListParsesQuotaFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":0,"result":{"list":[{"id":1,"name":"k","apikey":"scak****abcd","status":"ENABLED",
+			"quotaType":"MONTH","quotaLimit":500,"usedAmount":125.5,"usagePercent":25.1,"quotaEffectiveFrom":"2026-12-01T00:00:00+08:00",
+			"permissionMode":"ALL","sourceUnrestricted":true}]}}`))
+	}))
+	defer srv.Close()
+	c := New()
+	c.SetHosts("", "", srv.URL)
+	ks, err := c.KeyList("tok", "42")
+	if err != nil || len(ks) != 1 {
+		t.Fatalf("KeyList: %v %v", ks, err)
+	}
+	k := ks[0]
+	if k.QuotaType != "MONTH" || k.QuotaLimit != 500 || k.UsedAmount != 125.5 || k.UsagePercent != 25.1 || k.PermissionMode != "ALL" || !k.SourceUnrestricted || k.QuotaEffectiveFrom == "" {
+		t.Errorf("quota fields: %+v", k)
+	}
+}
+
+// BalanceOf 应解析 creditLimitLocked。
+func TestBalanceOfCreditLocked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":0,"result":{"currentBalance":10,"creditLimit":100,"creditLimitLocked":true,"creditLimitScope":"SOPHTEAM"}}`))
+	}))
+	defer srv.Close()
+	c := New()
+	c.SetHosts("", "", srv.URL)
+	b, err := c.BalanceOf("tok", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.CreditLimitLocked || b.CreditLimitScope != "SOPHTEAM" || b.CreditLimit != 100 {
+		t.Errorf("balance: %+v", b)
 	}
 }
