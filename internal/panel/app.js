@@ -1842,31 +1842,170 @@ async function drawBalanceDetail(uid) {
     box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
   }
 }
-/* ── 视图：邀请奖励 ───────────────────────────────────── */
+/* ── 视图：邀请奖励（全账号汇总 + 列表 + 详情 + 批量） ──────── */
 async function viewInvite(root) {
-  const st = qs('invite', { uid: '', page: 1, size: 20, sort: 'created_at', dir: 'desc', cpage: 0, csize: 20 });
-  const ov = await api('/panel/api/overview');
-  const accs = ov.accounts || [];
-  if (!accs.length) { root.innerHTML = `<div class="box"><div class="empty">${S().empty}<span>暂无账号</span></div></div>`; return; }
-  if (!st.uid || !accs.some(a => a.uid === st.uid)) st.uid = accs[0].uid;
-  const selHtml = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}（${esc(a.uid)}）</option>`).join('');
+  const st = qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' });
   root.innerHTML = `
-    <div class="row" style="margin-bottom:14px;gap:8px;align-items:center">
-      <span class="hint">账号</span>
-      <select id="invUid" style="width:220px">${selHtml}</select>
-      <span class="grow"></span>
-      <span class="hint">签到领 Token · 邀请充值返 5% · 奖励金可兑换到余额或充值卡</span>
-    </div>
-    <div class="box"><header><h3>${S().clock}签到领 Token</h3><span class="grow"></span>
-        <button class="btn sec sm" data-act="inv-reload">${S().refresh}刷新</button>
+    <div id="invStats"></div>
+    <div class="box">
+      <header>
+        <h3>${S().gift}邀请奖励与签到</h3><span class="grow"></span>
+        <button class="btn sec sm" data-act="inv-reload">${S().refresh}刷新数据</button>
+        <button class="btn sm" data-act="inv-batch" data-op="do">${S().clock}批量签到</button>
+        <button class="btn sec sm" data-act="inv-batch" data-op="claim">${S().gift}批量领取任务</button>
+        <button class="btn sec sm" data-act="inv-batch" data-op="withdraw">${S().money}批量提现</button>
+        <button class="btn sec sm" data-act="inv-batch" data-op="exchange">${S().money}批量兑换奖励金</button>
       </header>
-      <div id="chkBody"><div class="empty"><span class="spin"></span><span>正在拉取签到数据…</span></div></div></div>
-    <div class="box"><header><h3>${S().gift}邀请奖励</h3><span class="grow"></span>
-      </header>
-      <div id="invBody"><div class="empty"><span class="spin"></span><span>正在拉取邀请数据…</span></div></div></div>`;
-  const sel = $('invUid');
-  sel.addEventListener('change', () => { st.uid = sel.value; st.page = 1; st.cpage = 0; loadInviteData(st); loadCheckinData(st); });
-  await Promise.all([loadInviteData(st), loadCheckinData(st)]);
+      <div class="toolbar">
+        <div class="search w-lg">${S().search}<input type="text" data-inv-q placeholder="搜索账号 UID / 昵称 / 邀请码" value="${esc(st.q || '')}"></div>
+        <span class="grow"></span>
+        <span class="hint">签到领 Token · 邀请充值返 5% · 奖励金可兑换到余额或充值卡 · 点击行查看详情</span>
+      </div>
+      <div id="invTable"><div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div></div>
+    </div>`;
+  const q = root.querySelector('[data-inv-q]');
+  if (q) q.addEventListener('input', () => { st.q = q.value; st.page = 1; filterInviteTable(); });
+  await loadInviteOverview(st);
+}
+
+let __invRows = [], __invSummary = {};
+async function loadInviteOverview(st) {
+  const box = $('invTable');
+  if (!box) return;
+  box.innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
+  try {
+    const d = await api('/panel/api/invite');
+    __invRows = d.accounts || [];
+    __invSummary = d.summary || {};
+    renderInviteStats();
+    filterInviteTable();
+  } catch (e) {
+    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+  }
+}
+function renderInviteStats() {
+  const s = __invSummary || {};
+  const el = $('invStats');
+  if (!el) return;
+  el.innerHTML = `<div class="stats">
+    ${statCard('可提现 Token 合计', fmtNum(s.token_balance || 0), 'accent', (s.token_accounts || 0) + ' 个账号有余额', 'pulse')}
+    ${statCard('累计获得 Token', fmtNum(s.total_earned || 0), '', '已提现 ' + fmtNum(s.total_withdrawn || 0), 'chart')}
+    ${statCard('累计奖励金合计', fmtMoney(s.total_reward || 0), '', '邀请充值奖励 5% 入账', 'money')}
+    ${statCard('可兑换奖励金', fmtMoney(s.current_reward || 0), (s.current_reward > 0) ? 'ok' : '', (s.cur_reward_accounts || 0) + ' 个账号可兑换', 'gift')}
+    ${statCard('今日已签到', (s.today_checked || 0) + ' / ' + (s.checkin_accounts || 0), (s.today_checked >= s.checkin_accounts && s.checkin_accounts > 0) ? 'ok' : 'warn', '全部账号中已签到', 'check')}
+    ${statCard('可领取任务', s.claimable_tasks || 0, (s.claimable_tasks > 0) ? 'warn' : '', '+' + fmtNum(s.claimable_reward || 0) + ' Tokens', 'clock')}
+  </div>`;
+}
+function invRowName(r) {
+  return (r && r.nickname && r.nickname !== r.uid) ? r.nickname : (r ? r.uid : '');
+}
+function filterInviteTable() {
+  const st = qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' });
+  const box = $('invTable');
+  if (!box) return;
+  const kw = (st.q || '').trim().toLowerCase();
+  const rows = __invRows.filter(r => !kw || [r.uid, invRowName(r), r.invite_code || ''].join(' ').toLowerCase().includes(kw));
+  const cols = [
+    { key: 'uid', label: '账号', sortable: true, sortVal: r => invRowName(r) + r.uid, render: r => { const nm = invRowName(r); return `<div><b>${hl(nm, kw)}</b>${r.error ? ` <span class="tag bad" title="${esc(r.error)}">失败</span>` : ''}</div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : `<div class="hint">UID</div>`}`; } },
+    { key: 'invite_code', label: '邀请码', mono: true, render: r => r.invite_code ? `<span class="mono">${esc(r.invite_code)}</span>` : '<span class="hint">—</span>' },
+    { key: 'today_checked_in', label: '今日签到', sortable: true, sortVal: r => r.today_checked_in ? 1 : 0, render: r => r.today_checked_in ? `<span class="tag ok"><span class="p"></span>已签到</span><div class="hint">连续 ${r.continuous_days || 0} 天</div>` : `<span class="tag warn">未签到</span><div class="hint">连续 ${r.continuous_days || 0} 天</div>` },
+    { key: 'token_balance', label: '可提现 Token', sortable: true, right: true, mono: true, sortVal: r => r.token_balance || 0, render: r => `<b>${fmtNum(r.token_balance || 0)}</b>` },
+    { key: 'claimable_tasks', label: '可领任务', sortable: true, right: true, mono: true, sortVal: r => r.claimable_tasks || 0, render: r => (r.claimable_tasks || 0) > 0 ? `<span class="tag warn">${r.claimable_tasks} 个</span><div class="hint">+${fmtNum(r.claimable_reward || 0)}</div>` : '<span class="hint">—</span>' },
+    { key: 'current_reward_amount', label: '可兑换奖励金', sortable: true, right: true, mono: true, sortVal: r => r.current_reward_amount || 0, render: r => (r.current_reward_amount || 0) > 0 ? `<b>${fmtMoney(r.current_reward_amount)}</b>` : '<span class="hint">—</span>' },
+    { key: 'total_invite_count', label: '推荐 / 充值', sortable: true, right: true, mono: true, sortVal: r => r.total_invite_count || 0, render: r => `${r.total_invite_count || 0} / ${r.recharge_count || 0}` },
+    { key: 'total_reward_amount', label: '累计奖励金', sortable: true, right: true, mono: true, sortVal: r => r.total_reward_amount || 0, render: r => fmtMoney(r.total_reward_amount || 0) },
+    { key: 'ops', label: '', right: true, render: r => `<div class="gw-ops">${r.today_checked_in ? '' : `<button class="btn sec sm" data-act="chk-do" data-uid="${esc(r.uid)}">${S().check}签到</button>`}${(r.claimable_tasks || 0) > 0 ? `<button class="btn sec sm" data-act="inv-claim-one" data-uid="${esc(r.uid)}">领取</button>` : ''}${(r.token_balance || 0) > 0 ? `<button class="btn sec sm" data-act="chk-withdraw" data-uid="${esc(r.uid)}">提现</button>` : ''}${(r.current_reward_amount || 0) > 0 ? `<button class="btn sec sm" data-act="reward-exchange" data-uid="${esc(r.uid)}">兑换</button>` : ''}<button class="btn sec sm" data-act="inv-open" data-uid="${esc(r.uid)}">详情</button></div>` },
+  ];
+  box.innerHTML = clientTable(rows, cols, st, kw, { empty: '暂无账号', rowClick: true, rowKey: 'uid' });
+}
+
+// 详情弹窗：单账号签到 + 邀请（复用单账号接口）
+async function openInviteDetail(uid) {
+  const a = __invRows.find(x => x.uid === uid) || {};
+  const nm = invRowName(a);
+  openModalWide('邀请与签到 · ' + nm, `<div id="invDetailBody"><div class="empty"><span class="spin"></span><span>正在加载…</span></div></div>`, null, 'inv-modal');
+  await drawInviteDetail(uid);
+}
+
+async function drawInviteDetail(uid) {
+  const box = $('invDetailBody');
+  if (!box) return;
+  box.innerHTML = `<div class="empty"><span class="spin"></span><span>正在加载…</span></div>`;
+  try {
+    const [w, inv, pg] = await Promise.all([
+      api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin'),
+      api('/panel/api/accounts/' + encodeURIComponent(uid) + '/invite?page=1&size=20'),
+      api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/transactions?page=0&size=20').catch(() => ({})),
+    ]);
+    window.__exchangeMax = inv.current_reward_amount || 0;
+    const d = (w && w.checkIn) || {};
+    const recs = inv.records || [];
+    const cards = inv.cards || [];
+    const copyBtn = (val, label) => `<button class="btn sec sm" data-act="inv-copy" data-val="${esc(val)}">${S().copy}${label}</button>`;
+    box.innerHTML = `
+      <div class="stats" style="margin-bottom:14px">
+        ${statCard('可提现 Token', fmtNum(d.tokenBalance ?? 0), 'accent', '签到/任务赚取', 'pulse')}
+        ${statCard('累计获得', fmtNum(d.totalEarned ?? 0), '', '已提现 ' + fmtNum(d.totalWithdrawn ?? 0), 'chart')}
+        ${statCard('连续签到', (d.currentContinuousDays ?? 0) + ' 天', d.todayCheckedIn ? 'ok' : 'warn', d.todayCheckedIn ? '今日已签到' : '今日未签到', 'clock')}
+        ${statCard('累计签到', (d.totalCheckInDays ?? 0) + ' 天', '', d.lastCheckInDate ? '最近 ' + d.lastCheckInDate : '', 'check')}
+        ${statCard('累计奖励金', fmtMoney(inv.total_reward_amount || 0), '', '可兑换 ' + fmtMoney(inv.current_reward_amount || 0), 'money')}
+        ${statCard('推荐人数', inv.total_invite_count || 0, '', '本月 ' + (inv.month_invite_count || 0) + ' · 充值 ' + (inv.recharge_count || 0), 'user')}
+      </div>
+      <div class="grid-2" style="margin-bottom:14px">
+        <div class="acc-card" style="margin:0">
+          <div class="t">${S().key}邀请码 / 邀请链接</div>
+          <div class="inv-code-box" style="margin-bottom:8px">
+            <span class="mono inv-code">${esc(inv.invite_code || '—')}</span>
+            ${copyBtn(inv.invite_code || '', '复制邀请码')}
+          </div>
+          <div class="inv-code-box">
+            <span class="mono inv-url" title="${esc(invLink(inv))}">${esc(invLink(inv))}</span>
+            ${copyBtn(invLink(inv), '复制链接')}
+          </div>
+          <div class="hint" style="margin-top:6px">好友用该链接充值金额的 5% 计入奖励金</div>
+        </div>
+        <div class="acc-card" style="margin:0">
+          <div class="t">${S().money}快捷操作</div>
+          <div class="row" style="flex-wrap:wrap">
+            <button class="btn sm" data-act="chk-do" data-uid="${esc(uid)}" ${d.todayCheckedIn ? 'disabled' : ''}>${d.todayCheckedIn ? S().check + '今日已签到' : S().plus + '立即签到'}</button>
+            <button class="btn sec sm" data-act="chk-claim-all" data-uid="${esc(uid)}">${S().gift}一键领取任务</button>
+            <button class="btn sec sm" data-act="chk-withdraw" data-uid="${esc(uid)}" ${d.tokenBalance > 0 ? '' : 'disabled'}>${S().money}Token 提现</button>
+            <button class="btn sec sm" data-act="reward-exchange" data-uid="${esc(uid)}" ${(inv.current_reward_amount || 0) > 0 ? '' : 'disabled'}>${S().gift}兑换奖励金</button>
+          </div>
+          <div class="hint" style="margin-top:8px">${d.nextMilestone ? `下一里程碑：连续 ${esc(d.nextMilestone.days)} 天 +${fmtNum(d.nextMilestone.reward)} Tokens（还差 ${esc(d.nextMilestone.remainingDays)} 天）` : ''}</div>
+        </div>
+      </div>
+      ${renderCheckinCalendar(d.monthlyCalendar || [])}
+      ${renderCheckinTasks(uid, (w.dailyTasks && w.dailyTasks.tasks) || [])}
+      <div class="box" style="margin-bottom:14px">
+        <header><h3>${S().list}邀请记录</h3><span class="grow"></span><span class="hint">共 ${inv.record_total || 0} 条</span></header>
+        <div class="tbl-wrap">${recs.length ? `<table><thead><tr><th>日期</th><th>状态</th><th>被邀请人</th><th class="right">好友充值</th><th class="right">奖励金额</th></tr></thead><tbody>
+          ${recs.map(r => `<tr>
+            <td class="mono hint">${esc(fmtTime(r.created_at))}</td>
+            <td>${statusTag(r.recharge_status)}</td>
+            <td>${esc(r.phone_number || r.email || '—')}</td>
+            <td class="mono right">${r.recharge_amount ? '¥' + esc(r.recharge_amount) : '—'}</td>
+            <td class="mono right">${r.invite_reward_amount ? '¥' + esc(r.invite_reward_amount) : '—'}</td>
+          </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无邀请记录</span></div>`}</div>
+      </div>
+      <div class="box" style="margin-bottom:14px">
+        <header><h3>${S().money}我的充值卡</h3><span class="grow"></span><span class="hint">共 ${inv.card_total || 0} 张</span></header>
+        <div class="tbl-wrap">${cards.length ? `<table><thead><tr><th>日期</th><th>状态</th><th class="right">面值</th><th>卡密</th></tr></thead><tbody>
+          ${cards.map(c => `<tr>
+            <td class="mono hint">${esc(fmtTime(c.created_at))}</td>
+            <td>${cardStatusTag(c.consume_status)}</td>
+            <td class="mono right">${c.denomination ? '¥' + esc(c.denomination) : '—'}</td>
+            <td class="mono hint">${esc(c.card_key || '—')}</td>
+          </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无充值卡</span></div>`}</div>
+      </div>
+      <div class="box" style="margin-bottom:0">
+        <header><h3>${S().list}Token 流水</h3><span class="grow"></span><span class="hint" id="chkTxnMeta"></span></header>
+        <div id="chkTxnBox" class="tbl-wrap"></div>
+      </div>`;
+    renderCheckinTxns(pg || {});
+  } catch (e) {
+    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+  }
 }
 
 // invLink 邀请链接：优先用 SOPHTEAM 站点的 ?invite=<邀请码> 格式（与官网 ?code= 等价可用）。
@@ -1875,42 +2014,6 @@ function invLink(d) {
   return (d && d.invite_url) || '';
 }
 /* ── 签到领 Token ─────────────────────────────────────── */
-function chkStatus(w, uid) {
-  const d = w.checkIn || {}, ts = w.tokenSummary || {};
-  return `
-    <div class="body">
-      <div class="stats" style="margin-bottom:14px">
-        ${statCard('可提现 Token', fmtNum(d.tokenBalance ?? ts.balance ?? 0), 'accent', '签到/任务赚取的 Token', 'pulse')}
-        ${statCard('累计获得', fmtNum(d.totalEarned ?? ts.totalEarned ?? 0), '', '历次签到与任务奖励', 'chart')}
-        ${statCard('已提现', fmtNum(d.totalWithdrawn ?? ts.totalWithdrawn ?? 0), '', '兑换到账号余额', 'money')}
-        ${statCard('连续签到', (d.currentContinuousDays ?? 0) + ' 天', (d.todayCheckedIn ? 'ok' : 'warn'), d.todayCheckedIn ? '今日已签到' : '今日未签到', 'clock')}
-        ${statCard('累计签到', (d.totalCheckInDays ?? 0) + ' 天', '', d.lastCheckInDate ? '最近 ' + d.lastCheckInDate : '', 'check')}
-      </div>
-      <div class="grid-2" style="margin-bottom:14px">
-        <div class="acc-card" style="margin:0">
-          <div class="t">${S().clock}今日签到</div>
-          <div class="row">
-            <button class="btn sm" data-act="chk-do" data-uid="${esc(uid)}" ${d.todayCheckedIn ? 'disabled' : ''}>${d.todayCheckedIn ? S().check + '今日已签到' : S().plus + '立即签到'}</button>
-            ${d.nextMilestone ? `<span class="hint">下一里程碑：连续 ${d.nextMilestone.days} 天 +${fmtNum(d.nextMilestone.reward)} Tokens（还差 ${d.nextMilestone.remainingDays} 天）</span>` : ''}
-          </div>
-          <div class="hint" style="margin-top:8px">${esc((d.todayPotentialReward && d.todayPotentialReward.milestoneDesc) || '')}</div>
-        </div>
-        <div class="acc-card" style="margin:0">
-          <div class="t">${S().money}Token 提现</div>
-          <div class="row">
-            <button class="btn sec sm" data-act="chk-withdraw" data-uid="${esc(uid)}" ${d.tokenBalance > 0 ? '' : 'disabled'}>${S().money}提现到余额</button>
-            <span class="hint">把签到得到的 Token 换成账号余额（按平台规则折算）</span>
-          </div>
-        </div>
-      </div>
-      ${renderCheckinCalendar(d.monthlyCalendar || [])}
-      ${renderCheckinTasks(uid, (w.dailyTasks && w.dailyTasks.tasks) || [])}
-      <div class="box" style="margin:0">
-        <header><h3>${S().list}Token 流水</h3><span class="grow"></span><span class="hint" id="chkTxnMeta"></span></header>
-        <div id="chkTxnBox" class="tbl-wrap"><div class="empty"><span class="spin"></span><span>加载中…</span></div></div>
-      </div>
-    </div>`;
-}
 function renderCheckinCalendar(days) {
   if (!days.length) return '';
   const cells = days.map(dd => `<div class="chk-day ${dd.checkedIn ? 'on' : ''}" title="${esc(dd.date)}${dd.reward ? ' · +' + fmtNum(dd.reward) + ' Tokens' : ''}">
@@ -1930,17 +2033,18 @@ function renderCheckinTasks(uid, tasks) {
       <td>${t.completed && !t.rewarded ? `<button class="btn sm" data-act="chk-claim" data-uid="${esc(uid)}" data-key="${esc(t.taskKey)}">领取</button>` : ''}</td>
     </tr>`).join('')}</tbody></table></div></div>`;
 }
-let __exchangeAmount = 0;
 function openExchangeModal(uid) {
   const cur = window.__exchangeMax || 0;
+  const row = __invRows.find(x => x.uid === uid);
+  const max = (row && row.current_reward_amount != null && cur <= 0) ? row.current_reward_amount : cur;
   const root = $('overlayRoot');
   root.innerHTML = `<div class="modal-wrap" data-ovl>
     <div class="modal modal-wide">
       <div class="mhead"><h3>${S().money}兑换奖励金</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
       <div class="mbody">
-        <div class="notice" style="margin-bottom:12px">${S().info}<div>可兑换奖励金 <b>¥${(cur || 0).toFixed(2)}</b>。兑换到余额即时入账；兑换充值卡会生成卡密。</div></div>
+        <div class="notice" style="margin-bottom:12px">${S().info}<div>可兑换奖励金 <b>¥${(max || 0).toFixed(2)}</b>。兑换到余额即时入账；兑换充值卡会生成卡密。</div></div>
         <div class="mfrow">
-          <div class="field"><label>兑换金额（元）</label><input id="exAmount" type="number" min="0" step="0.01" max="${cur}" value="${cur ? cur.toFixed(2) : ''}" placeholder="0.00"></div>
+          <div class="field"><label>兑换金额（元）</label><input id="exAmount" type="number" min="0" step="0.01" max="${max}" value="${max ? max.toFixed(2) : ''}" placeholder="0.00"></div>
           <div class="field"><label>兑换到</label><select id="exType" style="width:100%"><option value="balance">账号余额</option><option value="prepaid-card">充值卡</option></select></div>
         </div>
         <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="reward-exchange-go" data-uid="${esc(uid)}">确认兑换</button></div>
@@ -1956,7 +2060,7 @@ async function doRewardExchange(uid) {
     await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reward/exchange', { method: 'POST', body: JSON.stringify({ amount: amt, type: typ ? typ.value : 'balance' }) });
     toast('兑换成功', 'ok');
     closeOverlay();
-    await loadInviteData(QS.invite);
+    await refreshInviteAfterAction(uid);
   } catch (e) { toast(e.message || '兑换失败', 'err'); }
 }
 
@@ -1977,92 +2081,54 @@ function renderCheckinTxns(pg) {
       <td class="mono right">${fmtNum(x.balance_after || 0)}</td>
     </tr>`).join('')}</tbody></table>`;
 }
-async function loadCheckinData(st) {
-  const box = $('chkBody');
-  if (!box) return;
-  box.innerHTML = '<div class="empty"><span class="spin"></span><span>正在拉取签到数据…</span></div>';
+
+// refreshInviteAfterAction 操作后刷新列表 + 详情弹窗（若开着）
+async function refreshInviteAfterAction(uid) {
+  if (currentView === 'invite') await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }));
+  const db = $('invDetailBody');
+  if (db && uid) await drawInviteDetail(uid);
+}
+
+// 批量操作：do 签到 / claim 领取任务 / withdraw 提现 / exchange 兑换奖励金
+async function runInviteBatch(op) {
+  const label = { do: '全部账号今日签到', claim: '全部账号领取可领取的任务', withdraw: '全部账号 Token 提现到余额', exchange: '全部账号奖励金兑换' }[op] || op;
+  let body = undefined;
+  if (op === 'exchange') {
+    // 批量兑换：默认到余额，弹确认
+    if (!(await confirmModal('批量兑换奖励金', '把所有账号的可兑换奖励金一键兑换到各自账号余额，确认继续？', '全部兑换', false))) return;
+    body = JSON.stringify({ type: 'balance' });
+  } else {
+    if (!(await confirmModal('批量操作', '确认对全部账号执行「' + label + '」？', '确认', false))) return;
+  }
+  const path = { do: '/panel/api/checkin/do-all', claim: '/panel/api/checkin/task/claim-all', withdraw: '/panel/api/checkin/withdraw-all', exchange: '/panel/api/reward/exchange-all' }[op];
+  if (!path) return;
+  toast('正在执行：' + label + '…', '');
   try {
-    const w = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/checkin');
-    box.innerHTML = chkStatus(w, st.uid);
-    const pg = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/checkin/transactions?page=' + (st.cpage || 0) + '&size=' + (st.csize || 20));
-    renderCheckinTxns(pg || {});
+    const r = await api(path, { method: 'POST', body: body || '{}' });
+    const fail = r.failed || 0;
+    const ok = r.ok || 0;
+    let msg = '完成：成功 ' + ok + ' / 失败 ' + fail;
+    if (op === 'exchange' && r.reward > 0) msg += '，兑换 ¥' + Number(r.reward).toFixed(2);
+    else if ((op === 'do' || op === 'claim' || op === 'withdraw') && r.amount > 0) msg += '，+' + fmtNum(r.amount) + ' Tokens';
+    toast(msg, fail ? 'err' : 'ok');
+    showBatchResult(r, label);
+    await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }));
   } catch (e) {
-    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+    toast(e.message || '批量操作失败', 'err');
   }
 }
-async function loadInviteData(st) {
-  const box = $('invBody');
-  if (!box) return;
-  box.innerHTML = '<div class="empty"><span class="spin"></span><span>正在拉取邀请数据…</span></div>';
-  try {
-    const d = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/invite?page=' + st.page + '&size=' + st.size);
-    window.__exchangeMax = d.current_reward_amount || 0;
-    const recs = (d.records || []).slice().sort((a, b) => {
-      const x = a.created_at || '', y = b.created_at || '';
-      return (x < y ? -1 : x > y ? 1 : 0) * (st.dir === 'desc' ? -1 : 1);
-    });
-    const cards = d.cards || [];
-    const copyBtn = (act, val, label) => `<button class="btn sec sm" data-act="inv-copy" data-val="${esc(val)}">${S().copy}${label}</button>`;
-    box.innerHTML = `
-      <div class="body">
-        <div class="stats" style="margin-bottom:14px">
-          ${statCard('累计奖励金', '¥' + (d.total_reward_amount || 0).toFixed(2), 'accent', '邀请充值奖励 5% 入账', 'money')}
-          ${statCard('可兑换奖励金', '¥' + (d.current_reward_amount || 0).toFixed(2), (d.current_reward_amount > 0) ? 'ok' : '', '可用于兑换', 'gift')}
-          ${statCard('本月推荐', d.month_invite_count || 0, '', '本月邀请人数', 'user')}
-          ${statCard('总推荐', d.total_invite_count || 0, '', '累计邀请人数', 'user')}
-          ${statCard('已充值', d.recharge_count || 0, '', '被邀请人已充值人数', 'check')}
-        </div>
-        <div class="grid-2" style="margin-bottom:14px">
-          <div class="acc-card" style="margin:0">
-            <div class="t">${S().key}我的邀请码</div>
-            <div class="inv-code-box">
-              <span class="mono inv-code">${esc(d.invite_code || '—')}</span>
-              <button class="btn sec sm" data-act="inv-copy" data-val="${esc(d.invite_code || '')}">${S().copy}复制</button>
-            </div>
-          </div>
-          <div class="acc-card" style="margin:0">
-            <div class="t">${S().layers}邀请链接</div>
-            <div class="inv-code-box">
-              <span class="mono inv-url" title="${esc(invLink(d))}">${esc(invLink(d))}</span>
-              <button class="btn sec sm" data-act="inv-copy" data-val="${esc(invLink(d))}">${S().copy}复制</button>
-            </div>
-            <div class="hint" style="margin-top:6px">其他用户使用该链接充值金额的 5% 将加入您的奖励金</div>
-          </div>
-        </div>
-        <div class="acc-card" style="margin-bottom:14px">
-          <div class="t">${S().money}奖励金兑换</div>
-          <div class="row">
-            <button class="btn sm" data-act="reward-exchange" data-uid="${esc(st.uid)}" ${d.current_reward_amount > 0 ? '' : 'disabled'}>兑换奖励金</button>
-            <span class="hint">把可兑换奖励金（¥${(d.current_reward_amount || 0).toFixed(2)}）兑换到账号余额或生成充值卡</span>
-          </div>
-        </div>
-        <div class="box" style="margin-bottom:14px">
-          <header><h3>${S().list}邀请记录</h3><span class="grow"></span><span class="hint">共 ${d.record_total || 0} 条</span></header>
-          <div class="tbl-wrap">${recs.length ? `<table><thead><tr>
-            <th class="sortable ${st.sort === 'created_at' ? 'on ' + st.dir : ''}" data-inv-sort="created_at">日期<span class="arr">▲</span></th>
-            <th>状态</th><th>被邀请人</th><th class="right">好友充值</th><th class="right">奖励金额</th></tr></thead><tbody>
-            ${recs.map(r => `<tr>
-              <td class="mono hint">${esc(fmtTime(r.created_at))}</td>
-              <td>${statusTag(r.recharge_status)}</td>
-              <td>${esc(r.phone_number || r.email || '—')}</td>
-              <td class="mono right">${r.recharge_amount ? '¥' + esc(r.recharge_amount) : '—'}</td>
-              <td class="mono right">${r.invite_reward_amount ? '¥' + esc(r.invite_reward_amount) : '—'}</td>
-            </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无邀请记录</span></div>`}</div>
-        </div>
-        <div class="box">
-          <header><h3>${S().money}我的充值卡</h3><span class="grow"></span><span class="hint">共 ${d.card_total || 0} 张</span></header>
-          <div class="tbl-wrap">${cards.length ? `<table><thead><tr><th>日期</th><th>状态</th><th class="right">面值</th><th>卡密</th></tr></thead><tbody>
-            ${cards.map(c => `<tr>
-              <td class="mono hint">${esc(fmtTime(c.created_at))}</td>
-              <td>${cardStatusTag(c.consume_status)}</td>
-              <td class="mono right">${c.denomination ? '¥' + esc(c.denomination) : '—'}</td>
-              <td class="mono hint">${esc(c.card_key || '—')}</td>
-            </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无充值卡</span></div>`}</div>
-        </div>
-      </div>`;
-  } catch (e) {
-    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
-  }
+function showBatchResult(r, label) {
+  const rows = r.results || [];
+  const body = `
+    <div class="notice ${r.failed ? 'warn' : 'ok'}" style="margin-bottom:12px">${r.failed ? S().alert : S().check}<div>${esc(label)}：成功 <b>${r.ok || 0}</b> / 失败 <b>${r.failed || 0}</b> / 共 ${r.total || rows.length}</div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>账号</th><th>结果</th><th>说明</th><th class="right">变更</th></tr></thead><tbody>
+      ${rows.map(x => `<tr>
+        <td><b>${esc(x.nickname && x.nickname !== x.uid ? x.nickname : x.uid)}</b><div class="hint mono">UID ${esc(x.uid)}</div></td>
+        <td>${x.ok ? '<span class="tag ok">成功</span>' : '<span class="tag bad">失败</span>'}</td>
+        <td class="hint">${esc(x.message || '—')}</td>
+        <td class="mono right">${x.reward ? '¥' + Number(x.reward).toFixed(2) : (x.amount ? '+' + fmtNum(x.amount) + ' Tokens' : '—')}</td>
+      </tr>`).join('')}</tbody></table></div>`;
+  openModalWide('批量操作结果 · ' + label, body, null, 'inv-modal');
 }
 function statusTag(s) {
   if (!s) return '<span class="hint">—</span>';
@@ -2397,15 +2463,15 @@ function handleClick(e) {
   // 账号详情 Tab 切换
   const acctab = e.target.closest('[data-acctab]');
   if (acctab) { switchAccTab(acctab.dataset.acctab); return; }
-  // 邀请记录表头排序
-  const invSort = e.target.closest('[data-inv-sort]');
-  if (invSort) { const st = QS.invite; st.dir = st.dir === 'desc' ? 'asc' : 'desc'; st.sort = invSort.dataset.invSort; if (currentView === 'invite') loadInviteData(st); return; }
   // 添加账号弹窗的 tab 切换
   const addTab = e.target.closest('[data-add-tab]');
   if (addTab) { window.__addTab = { tab: addTab.dataset.addTab }; if (window.__addRender) window.__addRender(); return; }
   // 通用分页 / 排序（客户端表格）
   const sbtn = e.target.closest('[data-tsort]');
-  if (sbtn) { onTableSort(sbtn.dataset.tsort); return; }
+  if (sbtn) {
+    if (currentView === 'invite') { const st = qs('invite', {}); if (st.sort === sbtn.dataset.tsort) st.dir = st.dir === 'desc' ? 'asc' : 'desc'; else { st.sort = sbtn.dataset.tsort; st.dir = 'asc'; } st.page = 1; filterInviteTable(); return; }
+    onTableSort(sbtn.dataset.tsort); return;
+  }
   const pbtn = e.target.closest('[data-tpage]');
   if (pbtn && pbtn.dataset.tpage) {
     const st = pageStateFor(currentView);
@@ -2414,6 +2480,7 @@ function handleClick(e) {
     if (currentView === 'accounts' && vr._accFilter) vr._accFilter();
     else if (currentView === 'balance' && vr._balFilter) vr._balFilter();
     else if (currentView === 'billing') { const bb = $('billBody'); if (bb && bb._daysFilter) bb._daysFilter(); else reloadCurrent(); }
+    else if (currentView === 'invite') filterInviteTable();
     else reloadCurrent();
     return;
   }
@@ -2471,28 +2538,44 @@ function setPagerSize(size) {
 
 async function dispatchAct(act, btn, uid) {
   if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
-  if (act === 'inv-reload') { if (currentView === 'invite') await Promise.all([loadInviteData(QS.invite), loadCheckinData(QS.invite)]); return; }
+  if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' })); } return; }
+  if (act === 'inv-batch') { await runInviteBatch(btn && btn.dataset.op); return; }
+  if (act === 'inv-open') { openInviteDetail(uid); return; }
+  if (act === 'inv-claim-one' || act === 'chk-claim-all') {
+    try {
+      const w = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin');
+      const tasks = ((w.dailyTasks && w.dailyTasks.tasks) || []).filter(t => t.completed && !t.rewarded);
+      if (!tasks.length) { toast('暂无可领取任务', ''); } else {
+        let n = 0, add = 0;
+        for (const t of tasks) {
+          try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/task/claim?taskKey=' + encodeURIComponent(t.taskKey), { method: 'POST', body: '{}' }); n++; add += t.rewardTokens || 0; } catch (e) {}
+        }
+        toast(n ? ('已领取 ' + n + ' 个任务，+' + fmtNum(add) + ' Tokens') : '领取失败', n ? 'ok' : 'err');
+      }
+    } catch (e) { toast(e.message || '领取失败', 'err'); }
+    await refreshInviteAfterAction(uid); return;
+  }
   if (act === 'chk-do') {
     try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/do', { method: 'POST', body: '{}' }); toast('签到成功', 'ok'); } catch (e) { toast(e.message || '签到失败', 'err'); }
-    await loadCheckinData(QS.invite); return;
+    await refreshInviteAfterAction(uid); return;
   }
   if (act === 'chk-claim') {
     const key = btn && btn.dataset.key;
     try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/task/claim?taskKey=' + encodeURIComponent(key), { method: 'POST', body: '{}' }); toast('奖励已领取', 'ok'); } catch (e) { toast(e.message || '领取失败', 'err'); }
-    await loadCheckinData(QS.invite); return;
+    await refreshInviteAfterAction(uid); return;
   }
   if (act === 'reward-exchange') { openExchangeModal(uid); return; }
   if (act === 'reward-exchange-go') { await doRewardExchange(uid); return; }
   if (act === 'chk-withdraw') {
     if (!(await confirmModal('提现 Token', '把可提现 Token 兑换到账号余额，确认继续？', '提现', false))) return;
     try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/withdraw', { method: 'POST', body: '{}' }); toast('提现成功', 'ok'); } catch (e) { toast(e.message || '提现失败', 'err'); }
-    await Promise.all([loadCheckinData(QS.invite), loadInviteData(QS.invite)]); return;
+    await refreshInviteAfterAction(uid); return;
   }
   if (act === 'inv-copy') { if (await copyText(btn.dataset.val || '')) toast('已复制到剪贴板', 'ok'); else toast('复制失败，请手动选择', 'err'); return; }
   // 账号/Key 动作
   if (act.startsWith('acc-') || act.startsWith('key-') || act.startsWith('keys-') || act.startsWith('reauth-') || act.startsWith('pwd-')) {
     if (act === 'acc-open') { openAccount(uid); return; }
-    if (act === 'acc-invite') { closeOverlay(); drawerUid = null; QS.invite = { uid: uid, page: 1, size: 20, sort: 'created_at', dir: 'desc' }; switchView('invite'); return; }
+    if (act === 'acc-invite') { closeOverlay(); drawerUid = null; openInviteDetail(uid); return; }
     if (act === 'acc-new') { openAddAccount(); return; }
     if (act === 'acc-clear-filters') { const r = document.querySelector('#viewRoot'); if (r && r._accClear) r._accClear(); return; }
     if (act === 'acc-reload') { reloadCurrent(); return; }
