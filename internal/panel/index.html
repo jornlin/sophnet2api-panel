@@ -217,6 +217,11 @@ td.right, th.right { text-align: right; }
 .acc-info-grid .kv { grid-template-columns: 92px 1fr; }
 /* 网关绑定 Key 行高亮 + 行内操作 */
 .gw-row { background: var(--accent-soft); }
+/* 邀请码/邀请链接展示 */
+.inv-code-box { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 10px 12px; }
+.inv-code-box .inv-code { font-size: 20px; font-weight: 650; letter-spacing: .06em; }
+.inv-code-box .inv-url { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .gw-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .gw-ops { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .gw-key-input { width: 130px; padding: 4px 6px; font-size: 11.5px; }

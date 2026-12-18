@@ -1745,6 +1745,11 @@ async function viewInvite(root) {
   await Promise.all([loadInviteData(st), loadCheckinData(st)]);
 }
 
+// invLink 邀请链接：优先用 SOPHTEAM 站点的 ?invite=<邀请码> 格式（与官网 ?code= 等价可用）。
+function invLink(d) {
+  if (d && d.invite_code) return 'https://sophteam.sophnet.com/?invite=' + encodeURIComponent(d.invite_code);
+  return (d && d.invite_url) || '';
+}
 /* ── 签到领 Token ─────────────────────────────────────── */
 function chkStatus(w, uid) {
   const d = w.checkIn || {}, ts = w.tokenSummary || {};
@@ -1886,11 +1891,17 @@ async function loadInviteData(st) {
         <div class="grid-2" style="margin-bottom:14px">
           <div class="acc-card" style="margin:0">
             <div class="t">${S().key}我的邀请码</div>
-            <div class="row"><span class="mono" style="font-size:20px;font-weight:650;letter-spacing:.06em">${esc(d.invite_code || '—')}</span><span class="grow"></span>${d.invite_code ? copyBtn('', d.invite_code, '复制') : ''}</div>
+            <div class="inv-code-box">
+              <span class="mono inv-code">${esc(d.invite_code || '—')}</span>
+              <button class="btn sec sm" data-act="inv-copy" data-val="${esc(d.invite_code || '')}">${S().copy}复制</button>
+            </div>
           </div>
           <div class="acc-card" style="margin:0">
             <div class="t">${S().layers}邀请链接</div>
-            <div class="row"><input class="grow mono" readonly value="${esc(d.invite_url || '')}">${d.invite_url ? copyBtn('', d.invite_url, '复制') : ''}</div>
+            <div class="inv-code-box">
+              <span class="mono inv-url" title="${esc(invLink(d))}">${esc(invLink(d))}</span>
+              <button class="btn sec sm" data-act="inv-copy" data-val="${esc(invLink(d))}">${S().copy}复制</button>
+            </div>
             <div class="hint" style="margin-top:6px">其他用户使用该链接充值金额的 5% 将加入您的奖励金</div>
           </div>
         </div>
