@@ -33,7 +33,7 @@
 | 面 | 基址 | 鉴权 | 用途 |
 |---|---|---|---|
 | 推理 | `https://api.sophnet.com/v1` | `Authorization: Bearer <API Key>` | chat / messages / responses |
-| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 模型定价（含折扣）；生图（`/projects/{pid}/easyllms/imagegenerator*`） |
+| 管理面 | `https://www.sophnet.com/api/open-apis` | API Key | 模型定价（含折扣）；生图 / 视频 / 语音（`/projects/easyllms/*`） |
 | 账户侧 | `https://sophnet.com/api/...` | 账号会话 JWT | 登录、组织/项目、建 Key、账单 |
 
 **凭证要点（实测）**：
@@ -255,7 +255,22 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - `size`：如 `480*832`（竖屏）/ `1280*720`（横屏）；`seconds`/`duration` 缺省 5
 - 返回 `{id, object:"video", model, status, created_at, url?, video_url?, content_url?, seconds?, size?, resolution?, usage?}`；`completed` 时带临时视频 URL（约 24h 有效）
 - `MiniMax-H3` 上游未部署：在目录里保留但标 `available:false`，调用回 400 `model_not_found` 并列出可用模型
-`/v1/images/edits` 缺省用 `Qwen-Image-Edit-2509`（Seedream 是文生图模型，带参考图会 400 提示）。
+
+### 音频（OpenAI 兼容）
+
+**语音合成 TTS**：`POST /v1/audio/speech`，`{model, input, voice, response_format, speed}` →
+直接返回音频字节（`audio/mpeg` / `audio/wav`）。
+
+- 上游走 `easyllms/voice/synthesize-audio`（模型 `cosyvoice-v2`）；`response_format` 支持 `mp3`（缺省）/ `wav` / `pcm`
+- **音色只有 `longjiqi` 可用**：其它 cosyvoice 音色名上游会 200 但返回 0 字节，网关回 400 `upstream_rejected` 并提示可用音色
+- `speed` → 上游 `speechRate`（0.25–4.0）
+
+**语音转写 ASR**：`POST /v1/audio/transcriptions`（multipart：`file` + `model` + 可选 `language`/`prompt`/`response_format`）→ `{text}`（`response_format=text` 返回纯文本）。
+
+- 出站走多模态对话模型（`cn:doubao-seed-2-0-mini-260428` 缺省 / `cn:qwen3-omni-flash`），`input_audio` 块带 **raw base64**（不能带 `data:` 前缀）
+- 上游独立的 `/easyllms/speechtotext/non-stream` 当前 500、WebSocket 流式 1008，不可用，未接入
+- 支持音频格式：mp3 / wav / m4a / webm / ogg / flac / aac / pcm（按上传文件名扩展名推断）
+
 
 ---
 
