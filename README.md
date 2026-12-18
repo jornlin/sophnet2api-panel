@@ -3,7 +3,7 @@
 把 [SophNet](https://www.sophnet.com) 的账号会话与 API Key 池，包成本地 **OpenAI / Anthropic 兼容反代网关**，附 Web 管理面板。
 
 - **三协议入站**：`/v1/chat/completions`（OpenAI）、`/v1/messages`（Anthropic）、`/v1/responses`（Codex），另有 `/v1/messages/count_tokens` 与 `/v1/images/*`
-- **账号生命周期**：短信验证码登录 / 密码登录 / 设备授权 / token 文件导入 / 续期 / 注销恢复
+- **账号生命周期**：设备授权登录 / 短信验证码登录 / 密码登录 / token 文件导入 / 续期 / 注销恢复（当前上游对短信、密码登录强制阿里云智能人机验证，面板侧可用的是**设备授权**与 JSON 导入）
 - **API Key 池**：多账号 Key 负载均衡、失效隔离、额度告警
 - **额度可观测**：组织余额（充值/赠送/信控/欠费/阈值）、数据看板、模型目录与定价、用量台账、请求记录、月度账单
 - 单二进制、内嵌面板（`/panel/`）、零第三方依赖
@@ -39,7 +39,7 @@
 **凭证要点（实测）**：
 
 - **账号会话 token** 只能用于账户侧接口（`sophnet.com/api/...`）；**推理 API 只接受 API Key**（`scak-` 前缀，以 `Bearer` 发送）——会话 token 打 `api.sophnet.com` 会得到 `授权信息不正确`。
-- API Key 创建走账户侧 `POST /api/projects/{projectId}/sophcode-apikey`；**首次会返回 SUDO_REQUIRED（HTTP 403 + `status:46001`）**，需要在官方控制台「验证身份」或完成二次验证（`/api/sys/re-auth/*`）后再创建。面板会如实提示。
+- API Key 创建走账户侧 `POST /api/projects/{projectId}/sophcode-apikey`；**首次会返回 SUDO_REQUIRED（HTTP 403 + `status:46001`）**，需要在官方控制台「验证身份」或完成二次验证（`/api/sys/re-auth/*`）后再创建。面板会弹窗引导：可「打开官网获取验证码」（官网发码需阿里云人机验证）回填，或支持登录密码方式；验证通过后自动创建 Key 并绑定。
 - **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key」→ 自动写入 `accounts/<uid>.json` 的 `api_key`（幂等：已有可用 Key 时直接复用不再新建）；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
 - 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`。
 - 没有 API Key 的账号不能推理：`/v1/chat/completions` 会返回 `503 no_api_key` 并给出指引。
@@ -80,10 +80,10 @@ docker compose up -d --build
 
 ## 账号导入
 
-1. **短信验证码登录（主推）**：SophNet 发码需阿里云人机验证，请先在**官方网页 / Sophteam 客户端**用手机号获取验证码，再到面板「账号与Key → 添加账号 → 短信验证码登录」填手机号 + 验证码；面板调 `/api/sys/login/code` 完成登录并落盘 `accounts/<uid>.json`。
-2. **密码登录**：面板「账号与Key → 添加账号」填手机号/邮箱 + 密码，调 `/api/sys/login/password`。
+1. **设备授权登录（推荐）**：面板「账号与Key → 添加账号 → 设备授权」点「开始设备授权」→ 打开 `https://sophnet.com/authorize.html` → 输入显示的验证码并确认 → 自动完成登录并落盘 `accounts/<uid>.json`；也可 `POST /panel/api/login/device/start` → 在官方端批准 → `POST /panel/api/login/device/poll` 换 token。
+2. **短信验证码登录**：调 `/api/sys/login/code`。⚠️ 当前上游发码接口（`/api/sys/code`）强制阿里云智能人机验证，且登录接口需要发码产生的会话 id，面板拿官网发的码会返回「缺少会话 id」，暂不可用。
 3. **token 文件导入**：粘贴账号 JSON（含 `token`/`refreshToken`/`uid`）或放文件到 `accounts/` 目录（启动自动扫描）。
-4. **设备授权**：面板「添加账号 → 设备授权」，或 `POST /panel/api/login/device/start` → 在已登录的官方端批准 → `POST /panel/api/login/device/poll` 换 token。
+3. **密码登录**：调 `/api/sys/login/password`。⚠️ 当前上游对该接口同样强制阿里云智能人机验证，服务端无法通过，暂不可用。
 
 一个账号一个文件，**其他脚本可直接读 `accounts/<uid>.json` 取 `token` / `api_key`**。
 
@@ -135,15 +135,18 @@ docker compose up -d --build
 
 ## 面板
 
-面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页、账号详情抽屉，全部事件委托、无外部依赖。
+面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页，全部事件委托、无外部依赖。账号详情与添加账号均为居中弹窗。
 
 - **概览**：账号数 / 可用 Key / 总余额 / 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
-- **账号与 Key**（融合）：账号池列表（搜索、状态筛选、排序、分页），点击进入详情抽屉：
-  - 账号信息与状态、余额刷新、续期、启停/清冷却、注销/恢复/删除、导出 JSON
-  - **Key 闭环**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时内嵌二次验证 OTP 流程）、粘贴已有完整 Key 验证并绑定、连通性测试、解除绑定
-  - 上游项目 Key 列表（打码展示，标注「正在使用」的条目）、本月费用概览
-  - 添加账号：短信验证码登录 / 密码登录 / 账号 JSON 导入 / 设备授权
-- **模型广场**：模型目录（搜索、能力筛选、排序、分页；上下文/输出/价格）
+- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量多维筛选、排序、分页），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
+  - 概览：可用余额/累计用量/会话剩余/创建时间，账号信息与操作（续期、刷新余额、启停、清冷却、注销、恢复、删除、邀请奖励）
+  - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
+  - **Key 与项目**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动创建绑定）、粘贴已有完整 Key 验证并绑定、查看/复制、连通性测试、解除绑定；上游项目 Key 列表（打码展示，标注「正在使用」）
+  - **账单流水**：本月费用概览与余额流水
+  - **资料**：用户中心资料与导出账号 JSON
+  - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入 / 短信登录（暂不可用） / 密码登录（暂不可用）
+- **模型广场**：模型目录（搜索、上下文区间、输入模态筛选、能力/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等）
+- **邀请奖励**：签到领 Token（今日签到、连续/累计天数、里程碑、本月日历、每日任务领取、Token 提现、流水）+ 邀请（邀请码/链接、推荐与奖励金统计、邀请记录、充值卡、奖励金兑换到余额或充值卡）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词/账号/模型/结果/时间区间）+ 排序 + 分页，指标卡，单条详情
 - **月度账单**：按账号 + 日期区间查询、费用/Token 柱状图、近 12 个月费用趋势、按项目汇总、按日明细（筛选/排序/分页）
@@ -159,9 +162,9 @@ docker compose up -d --build
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/panel/api/overview` | 总览（账号/状态/调度） |
-| POST | `/panel/api/login/code` | 短信验证码登录（`{phoneNumber,code}`） |
-| POST | `/panel/api/login/password` | 密码登录 |
-| POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
+| POST | `/panel/api/login/code` | 短信验证码登录（`{phoneNumber,code}`；上游需发码会话 id，当前暂不可用） |
+| POST | `/panel/api/login/password` | 密码登录（上游需人机验证，当前暂不可用） |
+| POST | `/panel/api/login/device/start` / `poll` | 设备授权登录（当前可用） |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |
 | GET | `/panel/api/accounts/{uid}/key` | 查看完整网关 Key（仅面板鉴权后可取，按需揭示/复制） |
@@ -170,6 +173,15 @@ docker compose up -d --build
 | GET | `/panel/api/accounts/{uid}/billing_month` | 月度费用趋势（近 12 个月） |
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间） |
 | POST | `/panel/api/accounts/{uid}/key/test` | 用 API Key 测连通性 |
+| POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
+| POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 创建 Key 一步完成（`{method, channel, code, password}`） |
+| GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
+| GET | `/panel/api/accounts/{uid}/checkin` | 签到福利（签到状态/日历/任务/Token 汇总） |
+| POST | `/panel/api/accounts/{uid}/checkin/do` | 今日签到 |
+| POST | `/panel/api/accounts/{uid}/checkin/task/claim?taskKey=` | 领取每日任务奖励 |
+| POST | `/panel/api/accounts/{uid}/checkin/withdraw` | Token 提现到余额 |
+| GET | `/panel/api/accounts/{uid}/checkin/transactions?page=&size=` | Token 流水 |
+| POST | `/panel/api/accounts/{uid}/reward/exchange` | 奖励金兑换（`{amount, type:balance|prepaid-card}`） |
 | POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/services` | 项目已启用服务列表 |

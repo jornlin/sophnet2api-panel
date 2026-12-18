@@ -15,7 +15,6 @@ function effTheme() {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 const S = () => ({
-  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>',
   box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 4-6"/></svg>',
@@ -23,7 +22,6 @@ const S = () => ({
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l10 5-10 5L2 7l10-5z"/><path d="M2 12l10 5 10-5"/><path d="M2 17l10 5 10-5"/></svg>',
   bill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg>',
-  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
   terminal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 17l6-5-6-5"/><path d="M12 19h8"/></svg>',
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M16 7l3 3M19 4l2 2"/></svg>',
   money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 9l4 4 4-4M12 13v5M9 14h6M9 17h6" stroke-linecap="round"/></svg>',
@@ -36,11 +34,15 @@ const S = () => ({
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/></svg>',
-  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10a5 5 0 0 0-9.7-1.5A4 4 0 0 0 6 16h11a3.5 3.5 0 0 0 1-6z"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  gift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M12 8v13"/><path d="M12 8H7.5a2.5 2.5 0 1 1 0-5C11 3 12 8 12 8z"/><path d="M12 8h4.5a2.5 2.5 0 1 0 0-5C13 3 12 8 12 8z"/></svg>',
   empty: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7l9-4 9 4v10l-9 4-9-4V7z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>',
+  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 10a5 5 0 0 0-9.7-1.5A4 4 0 0 0 6 16h11a3.5 3.5 0 0 0 1-6z"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
 });
 
 function applyTheme() {
@@ -89,6 +91,36 @@ function toast(msg, kind) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 3600);
 }
 
+// copyText 统一复制入口。
+// 面板常通过 http://<局域网IP> 访问，那里不是安全上下文（非 localhost/HTTPS），
+// navigator.clipboard 为 undefined——必须回退到 textarea + execCommand('copy')。
+async function copyText(text) {
+  text = text == null ? '' : String(text);
+  // 1) Clipboard API（安全上下文）——可能被权限策略拒绝，失败继续回退。
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  // 2) 传统 execCommand 回退：临时 textarea 选中复制。
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;';
+    document.body.appendChild(ta);
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
 function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
@@ -108,6 +140,25 @@ function fmtTime(s) {
   if (isNaN(d.getTime())) return s;
   const p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// 剩余时长：Xh Ym / Xm（已过期返回「已过期」）
+function fmtDur(s) {
+  if (!s) return '—';
+  const t = new Date(s).getTime();
+  if (isNaN(t)) return '—';
+  let d = t - Date.now();
+  if (d <= 0) return '已过期';
+  const h = Math.floor(d / 3600000), m = Math.floor(d % 3600000 / 60000);
+  if (d >= 86400000) return Math.floor(d / 86400000) + 'd ' + Math.floor(d % 86400000 / 3600000) + 'h';
+  return h ? h + 'h ' + m + 'm' : m + 'm';
+}
+// 窄列用短格式：MM-DD HH:mm
+function fmtTimeShort(s) {
+  if (!s) return '—';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  const p = n => String(n).padStart(2, '0');
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 function fmtTimeSec(s) {
   if (!s) return '—';
@@ -197,6 +248,16 @@ function clientTable(rows, columns, st, kw, opts) {
 function openDrawer(title, html, onMount) {
   const root = $('overlayRoot');
   root.innerHTML = `<div class="overlay" data-ovl><div class="drawer"><header><h3>${esc(title)}</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></header><div class="dbody">${html}</div></div></div>`;
+  if (onMount) onMount(root);
+}
+// openModalWide：宽版居中弹窗（账号详情等重内容），结构与 openAddAccount 一致。
+function openModalWide(title, html, onMount, cls) {
+  const root = $('overlayRoot');
+  root.innerHTML = `<div class="modal-wrap" data-ovl>
+    <div class="modal modal-wide ${cls || ''}">
+      <div class="mhead"><h3>${esc(title)}</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
+      <div class="mbody">${html}</div>
+    </div></div>`;
   if (onMount) onMount(root);
 }
 function closeOverlay() { $('overlayRoot').innerHTML = ''; }
@@ -312,6 +373,7 @@ const NAV = [
   { grp: '资源', items: [
     { v: 'balance', t: '余额看板', icon: 'money' },
     { v: 'services', t: '项目服务', icon: 'layers' },
+    { v: 'invite', t: '邀请奖励', icon: 'gift' },
   ] },
   { grp: '系统', items: [
     { v: 'config', t: '系统设置', icon: 'sliders' },
@@ -420,7 +482,7 @@ function acctStatusTag(a) {
 function tokenTag(a) {
   const t = a.token_state;
   if (t === 'ok') return '<span class="tag ok">有效</span>';
-  if (t === 'expiring') return '<span class="tag warn">24h 内到期</span>';
+  if (t === 'expiring') return '<span class="tag warn">即将到期</span>';
   if (t === 'expired') return '<span class="tag bad">已过期</span>';
   return '<span class="tag">未知</span>';
 }
@@ -429,32 +491,54 @@ function keyTag(a) {
   return '<span class="tag bad"><span class="p"></span>未绑定</span>';
 }
 
-async function viewAccounts(root) {
-  const d = await api('/panel/api/overview');
-  lastOverview = d;
-  const st = qs('accounts', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '', state: 'all' });
-  let rows = d.accounts || [];
-  const all = rows.slice();
-  // stats
-  const ready = all.filter(a => a.key_state === 'ready').length;
-  const tokExpired = all.filter(a => a.token_state === 'expired').length;
-  const tokExpiring = all.filter(a => a.token_state === 'expiring').length;
-  const alertCnt = all.filter(a => a.balance_alert).length;
-  // filter
-  const kw = (st.q || '').trim().toLowerCase();
-  rows = rows.filter(a => {
+const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['missing', '缺 Key'], ['enabled', '可用中'], ['cooling', '冷却中'], ['disabled', '已禁用'], ['alert', '余额预警']];
+const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<30m)'], ['expired', '已过期']];
+const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
+const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
+
+// 账号筛选单一事实来源（切换状态/会话/余额/用量/关键词共用）。
+function accFilter(list, st) {
+  const k = (st.q || '').trim().toLowerCase();
+  return list.filter(a => {
     if (st.state === 'ready' && a.key_state !== 'ready') return false;
     if (st.state === 'missing' && a.key_state === 'ready') return false;
     if (st.state === 'disabled' && !a.disabled) return false;
     if (st.state === 'cooling' && !a.cooling) return false;
     if (st.state === 'enabled' && (a.disabled || a.cooling)) return false;
     if (st.state === 'alert' && !a.balance_alert) return false;
-    if (kw) {
-      const hay = [a.uid, a.nickname, a.phone, a.org_id, a.project_id, a.api_key_hint].join(' ').toLowerCase();
-      if (!hay.includes(kw)) return false;
+    if (st.token && st.token !== 'all' && (a.token_state || 'unknown') !== st.token) return false;
+    if (st.bal && st.bal !== 'all') {
+      const v = a.balance ? +a.balance.currentBalance || 0 : null;
+      if (st.bal === 'zero' && v !== null) return false;
+      if (st.bal === 'low' && !(v != null && v < 10)) return false;
+      if (st.bal === 'mid' && !(v != null && v >= 10 && v < 100)) return false;
+      if (st.bal === 'high' && !(v != null && v >= 100)) return false;
+    }
+    if (st.used && st.used !== 'all') {
+      const n = a.usage ? (a.usage.requests || a.usage.total_tokens || 0) : 0;
+      if (st.used === 'used' && !(n > 0)) return false;
+      if (st.used === 'unused' && n > 0) return false;
+    }
+    if (k) {
+      const hay = [a.uid, a.nickname, a.phone, a.org_id, a.project_id, a.api_key_hint, a.realm].join(' ').toLowerCase();
+      if (!hay.includes(k)) return false;
     }
     return true;
   });
+}
+
+async function viewAccounts(root) {
+  const d = await api('/panel/api/overview');
+  lastOverview = d;
+  const st = qs('accounts', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '', state: 'all', token: 'all', bal: 'all', used: 'all' });
+  const all = (d.accounts || []).slice();
+  // stats
+  const ready = all.filter(a => a.key_state === 'ready').length;
+  const tokExpired = all.filter(a => a.token_state === 'expired').length;
+  const tokExpiring = all.filter(a => a.token_state === 'expiring').length;
+  const alertCnt = all.filter(a => a.balance_alert).length;
+  const kw = (st.q || '').trim().toLowerCase();
+  const rows = accFilter(all, st);
   const cols = [
     { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => `<div><b>${hl(a.nickname || a.uid, kw)}</b></div><div class="hint mono">${hl(a.uid, kw)}${a.phone ? ' · ' + hl(a.phone, kw) : ''}</div>` },
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
@@ -464,13 +548,13 @@ async function viewAccounts(root) {
     { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
     { key: 'ops', label: '操作', right: true, render: a => `<button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>` },
   ];
-  const stateOpts = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['missing', '缺 Key'], ['enabled', '可用中'], ['cooling', '冷却中'], ['disabled', '已禁用'], ['alert', '余额预警']];
+  const sel = (attr, opts, cur) => `<select class="w-sm" ${attr}>${opts.map(o => `<option value="${esc(o[0])}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
   root.innerHTML = `
     <div class="stats">
       ${statCard('账号', all.length, '', '共 ' + all.length + ' 个', 'user')}
       ${statCard('Key 已绑定', ready, ready === all.length && all.length ? 'ok' : (ready === 0 && all.length ? 'bad' : ''), '网关可调用', 'key')}
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
-      ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 24h 内到期' : '无即将过期'), 'clock')}
+      ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 30 分钟内到期' : '无即将过期'), 'clock')}
       ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 ≤ 阈值' : '全部正常', 'money')}
     </div>
     <div class="box">
@@ -482,30 +566,26 @@ async function viewAccounts(root) {
       </header>
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
-        <select class="w-md" data-acc-state>${stateOpts.map(o => `<option value="${o[0]}" ${st.state === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
+        ${sel('data-acc-state', ACC_STATE_OPTS, st.state)}
+        ${sel('data-acc-token', ACC_TOKEN_OPTS, st.token)}
+        ${sel('data-acc-bal', ACC_BAL_OPTS, st.bal)}
+        ${sel('data-acc-used', ACC_USAGE_OPTS, st.used)}
         <span class="grow"></span>
-        <span class="hint">点击行或「管理」查看详情：Key 绑定、二次验证、账单、服务</span>
+        <span class="hint" id="accCount">共 ${rows.length} / ${all.length} 个</span>
+        <button class="btn ghost sm" data-act="acc-clear-filters">清空筛选</button>
       </div>
       <div id="accTable">${clientTable(rows, cols, st, kw, { empty: all.length ? '没有匹配的账号' : '还没有账号，点击「添加账号」登录或导入', rowClick: true, rowKey: 'uid' })}</div>
     </div>
     <div class="notice">${S().info}<div>说明：外层列表接口只返回<code>打码后的 Key</code>（如 <code>scak****zRfA</code>），拿不到完整明文；完整 Key 只在<strong>创建那一次</strong>返回。所以本面板在账号详情里提供两条闭环路径：①「创建新 Key」自动写入账号文件；②把官方控制台创建 Key 时保存的明文「粘贴绑定」进来，验证通过后立即写入。</div></div>`;
 
-  function filterAccounts(list) {
-    const k = (st.q || '').trim().toLowerCase();
-    return list.filter(a => {
-      if (st.state === 'ready' && a.key_state !== 'ready') return false;
-      if (st.state === 'missing' && a.key_state === 'ready') return false;
-      if (st.state === 'disabled' && !a.disabled) return false;
-      if (st.state === 'cooling' && !a.cooling) return false;
-      if (st.state === 'enabled' && (a.disabled || a.cooling)) return false;
-      if (st.state === 'alert' && !a.balance_alert) return false;
-      if (k) { const hay = [a.uid, a.nickname, a.phone, a.org_id, a.project_id, a.api_key_hint].join(' ').toLowerCase(); if (!hay.includes(k)) return false; }
-      return true;
-    });
-  }
   root._accFilter = () => {
     const ti = root.querySelector('#accTable');
-    if (ti) ti.innerHTML = clientTable(filterAccounts(all), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' });
+    if (ti) ti.innerHTML = clientTable(accFilter(all, st), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' });
+    const c = root.querySelector('#accCount'); if (c) c.textContent = '共 ' + accFilter(all, st).length + ' / ' + all.length + ' 个';
+  };
+  root._accClear = () => {
+    st.q = ''; st.state = 'all'; st.token = 'all'; st.bal = 'all'; st.used = 'all'; st.page = 1;
+    viewAccounts(root);
   };
 }
 
@@ -521,13 +601,21 @@ async function openAccount(uid) {
   }
   if (!a) { toast('账号不在当前快照中，刷新后重试', 'err'); return; }
   drawerUid = uid;
-  openDrawer('账号详情 · ' + (a.nickname || a.uid), accountDrawerHTML(a));
-  loadAccountKeys(uid);
-  loadAccountBillingSum(uid);
-  loadAccountMe(uid);
-  loadBalanceDetails(uid);
+  __accUid = uid;
+  __accTab = 'overview';
+  await ensureModelsForSelfTest();
+  openModalWide('账号详情', accountDrawerHTML(a), null, 'acc-modal');
+  loadAccTabData();
 }
-/* 刷新详情抽屉：重拉 overview 后整体重绘，保留当前打开的弹层层级 */
+// 弹窗里的自检要按能力挑模型：没进过「模型广场」时这里补拉一次。
+async function ensureModelsForSelfTest() {
+  if (__models && __models.length) return;
+  try {
+    const d = await api('/panel/api/models');
+    __models = d.models || [];
+  } catch (e) {}
+}
+/* 刷新账号详情弹窗：重拉 overview 后重绘，保留当前 Tab */
 async function refreshDrawer(uid) {
   if (!drawerUid || drawerUid !== uid) return;
   try {
@@ -535,94 +623,257 @@ async function refreshDrawer(uid) {
     lastOverview = d;
     const a = (d.accounts || []).find(x => x.uid === uid);
     if (!a) { closeOverlay(); drawerUid = null; return; }
-    openDrawer('账号详情 · ' + (a.nickname || a.uid), accountDrawerHTML(a));
-    loadAccountKeys(uid);
-    loadAccountBillingSum(uid);
-    loadAccountMe(uid);
-    loadBalanceDetails(uid);
+    __accUid = uid;
+    const body = document.querySelector('.acc-modal .mbody');
+    if (body) { body.innerHTML = accountDrawerHTML(a); } else { openModalWide('账号详情', accountDrawerHTML(a), null, 'acc-modal'); }
+    loadAccTabData();
   } catch (e) { toast(e.message || String(e), 'err'); }
 }
 
-function accountDrawerHTML(a) {
-  const base = '/panel/api/accounts/' + encodeURIComponent(a.uid);
+/* ── 账号自检 ─────────────────────────────────────────── */
+const SELFTEST_KINDS = [
+  ['text', '文本对话', '发一句「请回复 pong」，确认对话链路'],
+  ['vision', '视觉理解', '上传一张纯色测试图，问模型是什么颜色'],
+  ['reasoning', '推理 / 思考', '鸡兔同笼小题，开启 thinking 验证推理能力'],
+  ['image', '生图', '文生图 1024×1024，返回图片字节数'],
+];
+// 自检默认模型：按类型挑一个目录里能力匹配的（找不到则留空）。
+function selfTestDefaults() {
+  const models = (__models || []).filter(m => (m.category || 'chat') === 'chat');
+  const vision = models.find(m => m.supports_image) || models[0];
+  const image = (__models || []).find(m => m.category === 'image' && (m.id || '').includes('Seedream'))
+    || (__models || []).find(m => m.category === 'image');
+  return {
+    text: models[0] ? models[0].upstream_key || models[0].id : '',
+    vision: vision ? vision.upstream_key || vision.id : '',
+    reasoning: vision ? vision.upstream_key || vision.id : '',
+    image: image ? image.upstream_key || image.id : '',
+  };
+}
+function selfTestModels(kind) {
+  const list = (__models || []).filter(m => {
+    const cat = m.category || 'chat';
+    if (kind === 'image') return cat === 'image';
+    if (kind === 'vision') return cat === 'chat' && m.supports_image;
+    return cat === 'chat';
+  }).map(m => m.upstream_key || m.id);
+  const uniq = Array.from(new Set(list.filter(Boolean)));
+  return uniq.length ? uniq : [];
+}
+function selfTestHTML(a) {
+  const st = (window.__selfTest = window.__selfTest || { kind: 'text', model: '', prompt: '' });
+  const defs = selfTestDefaults();
+  if (!st.model || !selfTestModels(st.kind).includes(st.model)) st.model = defs[st.kind] || selfTestModels(st.kind)[0] || '';
+  const opts = selfTestModels(st.kind);
+  const kindOpts = SELFTEST_KINDS.map(k => `<option value="${k[0]}" ${st.kind === k[0] ? 'selected' : ''}>${esc(k[1])}</option>`).join('');
+  const kindHint = (SELFTEST_KINDS.find(k => k[0] === st.kind) || SELFTEST_KINDS[0])[2];
   return `
-    <div class="dhead" id="accHead">
-      <div class="top">
-        <div class="avatar">${esc((a.nickname || a.uid).slice(0, 1).toUpperCase())}</div>
-        <div style="flex:1;min-width:0">
-          <div class="nm">${esc(a.nickname || a.uid)}</div>
-          <div class="sub">UID ${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div>
+    <div class="row" style="gap:8px">
+      <select class="w-sm" data-st-kind ${a.key_state === 'ready' ? '' : 'disabled'}>${kindOpts}</select>
+      <select class="grow" data-st-model ${a.key_state === 'ready' ? '' : 'disabled'} title="测试模型"><option value="">选择模型…</option>${opts.map(m => `<option value="${esc(m)}" ${st.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <button class="btn sm" data-act="selftest-run" data-uid="${esc(a.uid)}" ${a.key_state === 'ready' ? '' : 'disabled'}>${S().pulse}运行自检</button>
+    </div>
+    <div class="hint" style="margin-top:6px">${esc(kindHint)}${a.key_state === 'ready' ? '' : ' · 该账号尚未绑定 Key，无法自检'}</div>
+    <div id="selfTestResult" style="margin-top:10px"></div>`;
+}
+function selfTestResultHTML(r) {
+  if (!r) return '';
+  const ok = r.ok;
+  const tag = ok ? '<span class="tag ok"><span class="p"></span>通过</span>' : '<span class="tag bad"><span class="p"></span>失败</span>';
+  const rows = [
+    ['类型', (SELFTEST_KINDS.find(k => k[0] === r.kind) || ['', r.kind || ''])[1]],
+    ['模型', r.model || '—'],
+    ['耗时', r.latency_ms != null ? r.latency_ms + ' ms' : '—'],
+    ['状态码', r.status ? String(r.status) : '—'],
+  ];
+  if (r.reply) rows.push(['回复', r.reply]);
+  if (r.reasoning) rows.push(['思考', r.reasoning]);
+  if (r.bytes) rows.push(['图片', fmtNum(r.bytes) + ' 字节']);
+  const body = rows.map(x => `<div class="k">${esc(x[0])}</div><div class="v">${x[0] === '回复' || x[0] === '思考' ? `<span class="mono">${esc(x[1])}</span>` : esc(x[1])}</div>`).join('');
+  return `<div class="notice ${ok ? 'ok' : 'warn'}" style="margin-bottom:8px">${ok ? S().check : S().alert}<div>${tag} ${esc(ok ? '自检通过' : (r.message || '自检失败'))}</div></div>
+    <div class="kv">${body}</div>`;
+}
+async function runSelfTest(uid, btn) {
+  const st = window.__selfTest || (window.__selfTest = { kind: 'text' });
+  const box = $('selfTestResult');
+  if (box) box.innerHTML = '<div class="empty"><span class="spin"></span><span>正在请求上游，可能需要几秒…</span></div>';
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/selftest', {
+      method: 'POST', body: JSON.stringify({ kind: st.kind, model: st.model, prompt: st.prompt || '' }),
+    });
+    if (box) box.innerHTML = selfTestResultHTML(r);
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="notice warn">${S().alert}<div>请求失败：${esc(e.message || String(e))}</div></div>`;
+  } finally { if (btn) btn.disabled = false; }
+}
+
+const ACC_TABS = [
+  ['overview', '概览'],
+  ['selftest', '自检'],
+  ['keys', 'Key 与项目'],
+  ['billing', '账单流水'],
+  ['profile', '资料'],
+];
+let __accTab = 'overview';
+let __accUid = '';
+
+// 更换/绑定 Key 的操作区（已绑定时收进 <details>，未绑定时直接展示）。
+function keyChangeUI(a) {
+  const uid = esc(a.uid);
+  return `
+    <div class="row" style="margin:10px 0">
+      <button class="btn sm" data-act="key-create" data-uid="${uid}">${S().plus}创建新 Key 并绑定</button>
+      <input class="grow mono" id="pasteKey" type="password" placeholder="或粘贴官方控制台创建的完整 Key" autocomplete="off">
+      <button class="btn sec sm" data-act="key-paste" data-uid="${uid}">验证并绑定</button>
+    </div>
+    <div class="hint" style="margin-bottom:6px">列表中的 <code>scak****zRfA</code> 是上游打码值，<strong>不能</strong>直接粘贴；需要创建时返回的完整明文。</div>`;
+}
+
+function accountDrawerHTML(a) {
+  const uid = esc(a.uid);
+  const bal = a.balance;
+  const usable = bal ? (+bal.currentBalance || 0) - (+bal.creditLimit || 0) : null;
+  const tab = __accTab;
+  const tabBtn = ([k, t]) => `<button data-acctab="${k}" class="${tab === k ? 'on' : ''}">${esc(t)}</button>`;
+  const overview = `
+    <div class="stats" style="margin-bottom:14px">
+      ${statCard('可用余额', bal ? fmtMoney(usable) : '—', (a.balance_alert ? 'bad' : (bal ? 'accent' : '')), bal ? `总 ${fmtMoney(bal.currentBalance)} · 信控 ${fmtMoney(bal.creditLimit)} · 阈值 ${fmtMoney(bal.balanceThreshold)}` : '未刷新', 'money')}
+      ${statCard('累计用量', a.usage ? fmtNum(a.usage.requests) + ' 次' : '—', '', a.usage ? fmtNum(a.usage.total_tokens) + ' tokens' : '无记录', 'chart')}
+      ${statCard('会话剩余', a.expires ? fmtDur(a.expires) : '—', (a.token_state === 'expired' ? 'bad' : a.token_state === 'expiring' ? 'warn' : 'ok'), a.expires ? '到期 ' + fmtTime(a.expires) : '', 'clock')}
+      ${statCard('创建时间', a.created_at ? fmtDate(a.created_at) : '—', '', a.created_at ? fmtTime(a.created_at).slice(11) + ' 注册' : '', 'user')}
+    </div>
+    <div class="acc-card">
+      <div class="t">${S().user}账号信息</div>
+      <div class="acc-info-grid">
+        <div class="kv">
+          <div class="k">UID</div><div class="v mono">${esc(a.uid)}</div>
+          <div class="k">手机</div><div class="v mono">${esc(a.phone || '—')}</div>
+          <div class="k">组织 / 项目</div><div class="v mono">${esc(a.org_id || '—')} / ${esc(a.project_id || '—')}</div>
+          <div class="k">网关 Key</div><div class="v">${keyTag(a)}</div>
         </div>
-        ${acctStatusTag(a)} ${keyTag(a)}
-        <button class="btn sec sm" data-act="acc-bal" data-uid="${esc(a.uid)}">${S().refresh}刷新余额</button>
+        <div class="kv">
+          <div class="k">会话</div><div class="v">${tokenTag(a)} <span class="hint mono">${a.expires ? '到期 ' + esc(fmtTime(a.expires)) : ''}</span></div>
+          <div class="k">续期凭证</div><div class="v mono">${a.refresh_expires ? esc(fmtTime(a.refresh_expires)) + ' <span class="hint">（' + esc(fmtDur(a.refresh_expires)) + ' 后失效）</span>' : '—'}</div>
+          <div class="k">余额构成</div><div class="v mono">${bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} · 赠送 ${fmtMoney(bal.currentGiftBalance)}` : '—'}</div>
+          <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
+        </div>
       </div>
-      <div class="kv" style="margin-top:12px">
-        <div class="k">组织 / 项目</div><div class="v mono">${esc(a.org_id || '—')} / ${esc(a.project_id || '—')}</div>
-        <div class="k">会话</div><div class="v">${tokenTag(a)} <span class="hint mono">${a.expires ? '到期 ' + esc(fmtTime(a.expires)) : ''}</span></div>
-        <div class="k">余额</div><div class="v mono">${a.balance ? `${fmtMoney(a.balance.currentBalance)}（充值 ${fmtMoney(a.balance.currentBalanceWithoutGift)} · 赠送 ${fmtMoney(a.balance.currentGiftBalance)} · 信控 ${fmtMoney(a.balance.creditLimit)} · 阈值 ${fmtMoney(a.balance.balanceThreshold)}）` : '—'}</div>
-        <div class="k">累计用量</div><div class="v mono">${a.usage ? `${fmtNum(a.usage.requests)} 次 · ${fmtNum(a.usage.total_tokens)} tokens` : '—'}</div>
-        <div class="k">创建时间</div><div class="v mono">${esc(fmtTime(a.created_at))}</div>
+    </div>
+    <div class="acc-card">
+      <div class="t">${S().gear}账号操作</div>
+      <div class="acc-btns">
+        <button class="btn sec sm" data-act="acc-refresh" data-uid="${uid}">${S().refresh}续期会话</button>
+        <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().money}刷新余额</button>
+        <button class="btn sec sm" data-act="acc-disable" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
+        ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${uid}">清除冷却</button>` : ''}
+        <button class="btn sec sm" data-act="acc-invite" data-uid="${uid}">${S().gift}邀请奖励</button>
+        <button class="btn sec sm" data-act="acc-deactivate" data-uid="${uid}">注销</button>
+        <button class="btn sec sm" data-act="acc-restore" data-uid="${uid}">恢复</button>
       </div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn sec sm" data-act="acc-disable" data-uid="${esc(a.uid)}">${a.disabled ? '启用账号' : '禁用账号'}</button>
-        ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${esc(a.uid)}">清除冷却</button>` : ''}
-        <button class="btn sec sm" data-act="acc-refresh" data-uid="${esc(a.uid)}">续期会话</button>
-        <button class="btn sec sm" data-act="acc-deactivate" data-uid="${esc(a.uid)}">注销</button>
-        <button class="btn sec sm" data-act="acc-restore" data-uid="${esc(a.uid)}">恢复</button>
+      <div class="acc-danger">
+        <span class="hint">删除账号会同时删除 accounts/${uid}.json 文件，不可恢复</span>
         <span style="flex:1"></span>
-        <button class="btn danger sm" data-act="acc-remove" data-uid="${esc(a.uid)}">删除账号</button>
+        <button class="btn danger sm" data-act="acc-remove" data-uid="${uid}">${S().x}删除账号</button>
       </div>
-    </div>
+    </div>`;
 
-    <div class="dsec">
-      <div class="t">${S().user}用户中心资料<span class="grow"></span></div>
-      <div id="meBox"><div class="empty"><span class="spin"></span><span>加载中…</span></div></div>
+  const selftest = `
+    <div class="acc-card">
+      <div class="t">${S().pulse}账号自检</div>
+      <div id="selfTestBox">${selfTestHTML(a)}</div>
     </div>
+    <div class="acc-card">
+      <div class="t">${S().info}说明</div>
+      <div class="hint">自检会用该账号的网关 API Key 直接请求上游一次：文本/视觉/推理走 chat/completions，生图走 images/generations。结果只做展示，不计入用量统计。</div>
+    </div>`;
 
-    <div class="dsec">
-      <div class="t">${S().key}网关 API Key<span class="grow"></span></div>
-      <div class="notice ${a.key_state === 'ready' ? 'ok' : 'warn'}">${a.key_state === 'ready' ? S().check : S().alert}<div>${a.key_state === 'ready'
-        ? '网关已在用此账号的 Key：<code>' + esc(a.api_key_hint || '') + '</code>。完整 Key 只保存在服务器 <code>accounts/' + esc(a.uid) + '.json</code> 的 <code>api_key</code> 字段。'
-        : '该账号还没有绑定可用 Key，推理请求会返回 503。可以点「创建新 Key」（可能需要二次验证），或把官方控制台保存的完整 Key 粘贴到下框绑定。'}</div></div>
-      ${a.key_state === 'ready' ? `<div class="row" style="margin-top:10px">
-        <span class="hint">完整 Key：</span>
-        <input class="grow mono" id="fullKeyBox" type="password" readonly value="${esc(a.api_key_hint || '')}" style="max-width:420px">
-        <button class="btn sec sm" data-act="key-reveal" data-uid="${esc(a.uid)}" data-shown="0">${S().key}查看</button>
-        <button class="btn sec sm" data-act="key-copy" data-uid="${esc(a.uid)}">${S().copy}复制</button>
-      </div>` : ''}
-      <div class="row" style="margin-top:10px">
-        <button class="btn sm" data-act="key-create" data-uid="${esc(a.uid)}">${S().plus}创建新 Key 并绑定</button>
-        <button class="btn sec sm" data-act="key-test" data-uid="${esc(a.uid)}">测试连通性</button>
-        <button class="btn ghost sm" data-act="key-clear" data-uid="${esc(a.uid)}" ${a.key_state === 'ready' ? '' : 'disabled'}>解除绑定</button>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <input class="grow mono" id="pasteKey" type="password" placeholder="粘贴完整 Key（scak-… 或官方创建的 Key），验证通过后写入账号文件" autocomplete="off">
-        <button class="btn sec sm" data-act="key-paste" data-uid="${esc(a.uid)}">验证并绑定</button>
-      </div>
-      <div class="hint" style="margin-top:6px">提示：列表里显示 <code>scak****zRfA</code> 是上游打码后的值，<strong>不能</strong>用来粘贴或绑定；只接受创建时返回的完整明文。</div>
-      <div id="reauthBox" style="margin-top:10px"></div>
-    </div>
+  const keys = `
+    <div class="acc-card">
+      <div class="t">${S().key}API Key（项目）<span class="grow"></span><button class="btn ghost sm" data-act="keys-reload" data-uid="${uid}">${S().refresh}刷新</button></div>
+      ${a.key_state === 'ready' ? `<div class="notice ok" style="margin-bottom:10px">${S().check}<div>网关正在使用：<code>${esc(a.api_key_hint || '')}</code>，可直接用于推理。下方列表中该 Key 已高亮并带操作。</div></div>`
+        : `<div class="notice warn" style="margin-bottom:10px">${S().alert}<div>该账号尚未绑定可用的 API Key，推理请求会返回 <code>503 no_api_key</code>。</div></div>`}
+      ${keyChangeUI(a)}
+      <div id="keysBox"><div class="acc-empty-mini"><span class="spin"></span>正在加载 Key 列表…</div></div>
+    </div>`;
 
-    <div class="dsec">
-      <div class="t">${S().list}上游项目 Key 列表<span class="grow"></span><button class="btn ghost sm" data-act="keys-reload" data-uid="${esc(a.uid)}">${S().refresh}刷新</button></div>
-      <div id="keysBox"><div class="empty"><span class="spin"></span><span>正在加载 Key 列表…</span></div></div>
-    </div>
-
-    <div class="dsec">
-      <div class="t">${S().bill}本月费用概览<span class="grow"></span><button class="btn ghost sm" data-act="acc-billing-detail" data-uid="${esc(a.uid)}">查看月度账单</button></div>
+  const billing = `
+    <div class="acc-card">
+      <div class="t">${S().bill}本月费用概览<span class="grow"></span><button class="btn ghost sm" data-act="acc-billing-detail" data-uid="${uid}">查看月度账单</button></div>
       <div id="billSumBox" class="hint">加载中…</div>
     </div>
+    <div class="acc-card">
+      <div class="t">${S().money}余额流水<span class="grow"></span><button class="btn ghost sm" data-act="bal-details" data-uid="${uid}">${S().refresh}刷新</button></div>
+      <div id="balDetailsBox"><div class="acc-empty-mini"><span class="spin"></span>加载中…</div></div>
+    </div>`;
 
-    <div class="dsec">
-      <div class="t">${S().money}余额流水<span class="grow"></span><button class="btn ghost sm" data-act="bal-details" data-uid="${esc(a.uid)}">${S().refresh}刷新</button></div>
-      <div id="balDetailsBox"><div class="empty"><span class="spin"></span><span>加载中…</span></div></div>
+  const profile = `
+    <div class="acc-card">
+      <div class="t">${S().key}账号密码<span class="grow"></span><span class="hint" id="pwdState">${a.has_password ? '已保存' : '未保存'}</span></div>
+      <div class="row">
+        <input class="grow mono" id="accPwdBox" type="password" readonly value="" placeholder="${a.has_password ? '已保存（点查看显示）' : '未保存密码'}" autocomplete="off" aria-label="账号密码">
+        <button class="btn sec sm" data-act="pwd-reveal" data-uid="${uid}" data-shown="0">${S().key}查看</button>
+        <button class="btn sec sm" data-act="pwd-copy" data-uid="${uid}">${S().copy}复制</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input class="grow" id="accPwdInput" type="password" placeholder="输入账号登录密码后保存" autocomplete="new-password">
+        <button class="btn sm" data-act="pwd-save" data-uid="${uid}">保存密码</button>
+        ${a.has_password ? `<button class="btn ghost sm" data-act="pwd-clear" data-uid="${uid}">清除</button>` : ''}
+      </div>
+      <div class="hint" style="margin-top:6px">密码明文保存在服务器 <code>accounts/${uid}.json</code> 的 <code>password</code> 字段，仅本面板可查看；请妥善保管。</div>
     </div>
-
-    <details class="dsec">
-      <summary class="hint" style="cursor:pointer;margin-bottom:8px">导出账号 JSON（含敏感凭证，慎用）</summary>
-      <div class="row"><button class="btn sec sm" data-act="acc-json" data-uid="${esc(a.uid)}">显示/复制 JSON</button></div>
+    <div class="acc-card">
+      <div class="t">${S().user}用户中心资料</div>
+      <div id="meBox"><div class="acc-empty-mini"><span class="spin"></span>加载中…</div></div>
+    </div>
+    <div class="acc-card">
+      <div class="t">${S().list}导出</div>
+      <div class="row"><button class="btn sec sm" data-act="acc-json" data-uid="${uid}">${S().copy}显示账号 JSON</button><span class="hint">含敏感凭证（token / api_key），慎用</span></div>
       <pre id="accJsonBox" hidden></pre>
-    </details>`;
+    </div>`;
+
+  return `
+    <div class="acc-hero">
+      <div class="avatar">${esc((a.nickname || a.uid).slice(0, 1).toUpperCase())}</div>
+      <div style="min-width:0">
+        <div class="nm">${esc(a.nickname || a.uid)}</div>
+        <div class="sub">UID ${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''} · 组织 ${esc(a.org_id || '—')} / 项目 ${esc(a.project_id || '—')}</div>
+      </div>
+      <div class="hero-actions">${acctStatusTag(a)} <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().refresh}刷新余额</button></div>
+    </div>
+    <div class="acc-tabs">${ACC_TABS.map(tabBtn).join('')}</div>
+    <div class="acc-tab-panel">
+      ${tab === 'selftest' ? selftest : tab === 'keys' ? keys : tab === 'billing' ? billing : tab === 'profile' ? profile : overview}
+    </div>`;
+}
+// 切换账号详情 tab：只重绘该 Tab 内容并按需拉数据。
+function switchAccTab(k) {
+  if (!__accUid) return;
+  __accTab = k;
+  const a = (lastOverview && lastOverview.accounts || []).find(x => x.uid === __accUid);
+  if (!a) return;
+  const body = document.querySelector('.acc-modal .mbody');
+  if (!body) return;
+  body.innerHTML = accountDrawerHTML(a);
+  body.scrollTop = 0;
+  loadAccTabData();
+}
+function loadAccTabData() {
+  if (!__accUid) return;
+  const uid = __accUid;
+  if (!__accTab || __accTab === 'overview') return;
+  if (__accTab === 'selftest') return; // 自检面板已内嵌
+  if (__accTab === 'keys') { loadAccountKeys(uid); return; }
+  if (__accTab === 'billing') { loadAccountBillingSum(uid); loadBalanceDetails(uid); return; }
+  if (__accTab === 'profile') { loadAccountMe(uid); return; }
+}
+// 概览 Tab 的日期短格式：MM-DD
+function fmtDate(s) {
+  if (!s) return '—';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
 }
 
 async function loadAccountKeys(uid) {
@@ -631,20 +882,48 @@ async function loadAccountKeys(uid) {
   try {
     const d = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/keys');
     const ks = d.keys || [];
-    if (!ks.length) { box.innerHTML = '<div class="empty">' + S().empty + '<span>该项目下暂无上游 API Key</span></div>'; return; }
-    box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>名称</th><th>Key（打码）</th><th>状态</th><th>创建时间</th><th>最近使用</th><th>网关</th></tr></thead><tbody>${ks.map(k => `<tr>
-      <td><b>${esc(k.name || '—')}</b><div class="hint mono">#${esc(k.id || '')}</div></td>
-      <td class="mono">${esc(k.apikey || '—')}</td>
-      <td>${String(k.status || '').toUpperCase() === 'ENABLED' ? '<span class="tag ok">启用</span>' : `<span class="tag">${esc(k.status || '—')}</span>`}</td>
-      <td class="mono hint">${esc(fmtTime(k.createdAt))}</td>
-      <td class="mono hint">${k.lastUsedAt ? esc(fmtTime(k.lastUsedAt)) : '—'}</td>
-      <td>${k.in_gateway ? '<span class="tag accent">正在使用</span>' : '<span class="hint">—</span>'}</td>
-    </tr>`).join('')}</tbody></table></div>
-    <div class="hint" style="margin-top:8px">共 ${ks.length} 把（项目 ${esc(d.project_id || '')}）。打码 Key 无法还原明文；显示「正在使用」的条目其打码值与本地已绑定 Key 一致。</div>`;
+    if (!ks.length) { box.innerHTML = `<div class="empty">${S().empty}<span>该项目下暂无上游 API Key</span></div>`; return; }
+    const row = (k) => {
+      const local = !!k.has_local;
+      const gw = !!k.in_gateway;
+      const hint = k.apikey || '';
+      const pending = k.status && String(k.status).toUpperCase() !== 'ENABLED'
+        ? `<span class="tag">${esc(k.status)}</span>`
+        : '<span class="tag ok">启用</span>';
+      let ops = '<span class="hint">—</span>';
+      if (local) {
+        const parts = [];
+        if (gw) {
+          parts.push(`<input class="gw-key-input mono" type="password" readonly value="${esc(k.apikey || '')}" autocomplete="off" aria-label="完整 Key">`);
+        }
+        parts.push(`<button class="btn sec sm" data-act="key-reveal" data-uid="${esc(uid)}" data-hint="${esc(hint)}" data-shown="0">${S().key}查看</button>`);
+        parts.push(`<button class="btn sec sm" data-act="key-copy" data-uid="${esc(uid)}" data-hint="${esc(hint)}">${S().copy}复制</button>`);
+        parts.push(`<button class="btn sec sm" data-act="key-test" data-uid="${esc(uid)}" data-hint="${esc(hint)}">${S().pulse}测试</button>`);
+        if (!gw) {
+          parts.push(`<button class="btn sec sm" data-act="key-use" data-uid="${esc(uid)}" data-hint="${esc(hint)}">设为在用</button>`);
+        }
+        if (!gw) {
+          parts.push(`<button class="btn ghost sm" data-act="key-forget" data-uid="${esc(uid)}" data-hint="${esc(hint)}">移除记录</button>`);
+        } else {
+          parts.push(`<button class="btn ghost sm" data-act="key-clear" data-uid="${esc(uid)}">解绑</button>`);
+        }
+        ops = `<div class="gw-ops">${parts.join('')}</div>`;
+      }
+      const badge = gw ? ' <span class="tag ok"><span class="p"></span>网关在用</span>'
+        : local ? ' <span class="tag accent">本地已保存</span>' : '';
+      return `<tr class="${gw ? 'gw-row' : ''}">
+        <td><b class="mono">${esc(k.apikey || '—')}</b>${badge}<div class="hint">${esc(k.name || '—')} · #${esc(k.id || '')}</div><div class="hint mono">建于 ${esc(fmtTimeShort(k.createdAt))}</div></td>
+        <td>${pending}</td>
+        <td class="mono hint">${k.lastUsedAt ? esc(fmtTimeShort(k.lastUsedAt)) : '—'}</td>
+        <td>${ops}</td></tr>`;
+    };
+    box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Key（打码）</th><th>状态</th><th>最近使用</th><th>网关操作</th></tr></thead><tbody>${ks.map(row).join('')}</tbody></table></div>
+      <div class="hint" style="margin-top:8px">共 ${ks.length} 把 · 项目 ${esc(d.project_id || '')} · 本地已保存的 Key 可查看明文；上游只返回打码值</div>`;
   } catch (e) {
     box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
   }
 }
+
 async function loadAccountBillingSum(uid) {
   const box = $('billSumBox');
   if (!box) return;
@@ -653,7 +932,7 @@ async function loadAccountBillingSum(uid) {
     const end = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     const d = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/billing?begin=' + end.slice(0, 8) + '01&end=' + end);
     const b = d.billing || {};
-    box.innerHTML = `<div class="stats" style="margin-bottom:0">${statCard('本月费用', fmtMoney(b.currentMonthFee), 'accent', b.currentMonthDaysRange || '', 'money')}${statCard('预测月末', fmtMoney(b.estimateMonthFee), '', '', 'chart')}${statCard('项目数', (b.projects || []).length, '', '', 'layers')}</div>`;
+    box.innerHTML = `<div class="stats acc-stats-3">${statCard('本月费用', fmtMoney(b.currentMonthFee), 'accent', b.currentMonthDaysRange || '', 'money')}${statCard('预测月末', fmtMoney(b.estimateMonthFee), '', '', 'chart')}${statCard('项目数', (b.projects || []).length, '', '', 'layers')}</div>`;
   } catch (e) { box.textContent = '加载失败：' + (e.message || ''); }
 }
 
@@ -692,7 +971,7 @@ async function loadBalanceDetails(uid, boxId, size) {
 }
 
 /* 账号/Key 操作 */
-async function accountAction(act, uid) {
+async function accountAction(act, uid, btn) {
   const base = '/panel/api/accounts/' + encodeURIComponent(uid);
   switch (act) {
     case 'acc-bal': {
@@ -725,7 +1004,7 @@ async function accountAction(act, uid) {
       if (r && r.sudu_required) { showReauth(uid, r.message); return; }
       if (r && r.api_key) {
         let copied = false;
-        try { await navigator.clipboard.writeText(r.api_key); copied = true; } catch (e) {}
+        copied = await copyText(r.api_key);
         toast(r.reused ? '已复用网关现有的可用 Key（未重复创建）' : (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
       }
       await refreshDrawer(uid);
@@ -741,24 +1020,81 @@ async function accountAction(act, uid) {
       return;
     }
     case 'key-test': {
-      const r = await api(base + '/key/test', { method: 'POST' });
+      const hint = btn.dataset.hint || '';
+      const r = await api(base + '/key/test' + (hint ? '?hint=' + encodeURIComponent(hint) : ''), { method: 'POST' });
       toast(r.ok ? 'Key 有效（HTTP ' + r.status + '）' : 'Key 无效：' + (r.status || '') + ' ' + (r.message || ''), r.ok ? 'ok' : 'err');
       return;
     }
     case 'key-reveal': {
-      const box = $('fullKeyBox'); if (!box) return;
+      // 行内（网关行）用输入框；非网关行用 toast 展示明文。
+      const inp = btn.closest('tr') && btn.closest('tr').querySelector('.gw-key-input');
+      const hint = btn.dataset.hint || '';
       const shown = btn.dataset.shown === '1';
-      if (shown) { box.type = 'password'; box.value = btn.dataset.hint || ''; btn.dataset.shown = '0'; btn.textContent = '查看'; return; }
-      const r = await api(base + '/key');
-      if (!r.api_key) { toast('该账号没有绑定 Key', 'err'); return; }
-      box.type = 'text'; box.value = r.api_key; btn.dataset.shown = '1'; btn.dataset.hint = r.api_key_hint || ''; btn.textContent = '隐藏';
+      if (shown) {
+        if (inp) { inp.type = 'password'; inp.value = btn.dataset.hint || ''; }
+        btn.dataset.shown = '0'; btn.innerHTML = S().key + '查看'; return;
+      }
+      const r = await api(base + '/key' + (hint ? '?hint=' + encodeURIComponent(hint) : ''));
+      if (!r.api_key) { toast('该 Key 没有本地明文', 'err'); return; }
+      if (inp) { inp.type = 'text'; inp.value = r.api_key; }
+      btn.dataset.shown = '1'; btn.dataset.hint = r.api_key_hint || '';
+      btn.innerHTML = S().key + '隐藏';
+      if (!inp) toast('完整 Key：' + r.api_key, 'ok');
       return;
     }
     case 'key-copy': {
-      const r = await api(base + '/key');
-      if (!r.api_key) { toast('该账号没有绑定 Key', 'err'); return; }
-      try { await navigator.clipboard.writeText(r.api_key); toast('完整 Key 已复制到剪贴板', 'ok'); }
-      catch (e) { toast('复制失败，请点「查看」后手动复制', 'err'); }
+      const hint = btn.dataset.hint || '';
+      const r = await api(base + '/key' + (hint ? '?hint=' + encodeURIComponent(hint) : ''));
+      if (!r.api_key) { toast('该 Key 没有本地明文', 'err'); return; }
+      if (await copyText(r.api_key)) toast('完整 Key 已复制到剪贴板', 'ok');
+      else toast('复制失败，请点「查看」后手动复制', 'err');
+      return;
+    }
+    case 'pwd-reveal': {
+      const inp = $('accPwdBox');
+      if (!inp) return;
+      const shown = btn.dataset.shown === '1';
+      if (shown) { inp.type = 'password'; inp.value = ''; btn.dataset.shown = '0'; btn.innerHTML = S().key + '查看'; return; }
+      const r = await api(base + '/password');
+      if (!r.password) { toast('尚未保存密码', 'err'); return; }
+      inp.type = 'text'; inp.value = r.password; btn.dataset.shown = '1'; btn.innerHTML = S().key + '隐藏';
+      return;
+    }
+    case 'pwd-copy': {
+      const r = await api(base + '/password');
+      if (!r.password) { toast('尚未保存密码', 'err'); return; }
+      if (await copyText(r.password)) toast('账号密码已复制到剪贴板', 'ok');
+      else toast('复制失败，请点「查看」后手动复制', 'err');
+      return;
+    }
+    case 'pwd-save': {
+      const inp = $('accPwdInput'); const v = inp ? inp.value.trim() : '';
+      if (!v) { toast('请输入密码', 'err'); return; }
+      await api(base + '/password', { method: 'PUT', body: JSON.stringify({ password: v }) });
+      toast('密码已保存', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
+    case 'pwd-clear': {
+      if (!(await confirmModal('清除密码', '清除本地保存的账号登录密码，确认继续？', '清除', true))) return;
+      await api(base + '/password', { method: 'DELETE' });
+      toast('密码已清除', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
+    case 'key-use': {
+      const hint = btn.dataset.hint || '';
+      await api(base + '/key/use?hint=' + encodeURIComponent(hint), { method: 'POST', body: '{}' });
+      toast('已切换网关使用的 Key', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
+    case 'key-forget': {
+      const hint = btn.dataset.hint || '';
+      if (!(await confirmModal('移除本地记录', '只删除本地保存的明文记录，不会删除上游 Key，确认继续？', '移除', true))) return;
+      await api(base + '/key/record?hint=' + encodeURIComponent(hint), { method: 'DELETE' });
+      toast('已移除本地记录', 'ok');
+      await refreshDrawer(uid);
       return;
     }
     case 'key-clear': {
@@ -776,40 +1112,74 @@ async function accountAction(act, uid) {
   else reloadCurrent();
 }
 
-function showReauth(uid, msg) {
-  const box = $('reauthBox');
-  if (!box) return;
-  box.innerHTML = `<div class="notice warn">${S().shield}<div><b>需要二次验证</b>：${esc(msg || '')}<div class="row" style="margin-top:8px"><button class="btn sec sm" data-act="reauth-options" data-uid="${esc(uid)}">获取验证方式</button></div></div></div><div id="reauthForm" style="margin-top:8px"></div>`;
+// 二次验证弹窗：创建 API Key 遇 SUDO_REQUIRED 时打开。
+// 官网发码必须过阿里云人机验证（/api/sys/re-auth/code 带 captchaVerifyParam），面板里发不了码；
+// 所以 OTP 方式给「打开官网获取验证码」的跳转，用户在官网拿码后回填，提交后直接验证并创建 Key。
+const SOPHNET_OVERVIEW_URL = 'https://www.sophnet.com/organization/overview';
+function showReauth(uid, msg) { openReauthModal(uid, msg); }
+
+function openReauthModal(uid, msg) {
+  const root = $('overlayRoot');
+  root.innerHTML = `<div class="modal-wrap" data-ovl>
+    <div class="modal modal-wide reauth-modal">
+      <div class="mhead"><h3>${S().shield}验证身份并创建 API Key</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
+      <div class="mbody" id="reauthModalBody">
+        <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}</div></div>
+        <div class="empty" style="margin-top:16px"><span class="spin"></span><span>查询可用的验证方式…</span></div>
+      </div>
+    </div></div>`;
+  reauthLoadOptions(uid, msg);
 }
-async function reauthOptions(uid) {
-  const form = $('reauthForm');
-  if (!form) return;
-  form.innerHTML = '<div class="empty"><span class="spin"></span>查询验证方式…</div>';
+
+async function reauthLoadOptions(uid, msg) {
+  const body = $('reauthModalBody');
+  if (!body) return;
   try {
     const opt = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/options');
     const modes = [];
     if (opt.phoneAvailable !== false) modes.push({ method: 'OTP', channel: 'PHONE', label: '短信验证码', target: opt.maskedPhone || '' });
     if (opt.emailAvailable) modes.push({ method: 'OTP', channel: 'EMAIL', label: '邮箱验证码', target: opt.maskedEmail || '' });
     if (opt.passwordAvailable) modes.push({ method: 'PASSWORD', channel: '', label: '登录密码', target: '' });
-    if (!modes.length) { form.innerHTML = `<div class="notice warn">${S().alert}<div>该账号没有可用的二次验证方式：${esc(JSON.stringify(opt))}</div></div>`; return; }
-    const sel = modes.length > 1 ? `<select id="reauthMode" style="width:auto">${modes.map((m, i) => `<option value="${i}">${esc(m.label)}${m.target ? '（' + esc(m.target) + '）' : ''}</option>`).join('')}</select>` : '';
-    form.innerHTML = `<div class="row">
-      ${sel}
-      <input style="width:160px" id="reauthCode" placeholder="${modes[0].method === 'PASSWORD' ? '登录密码' : '验证码'}" type="${modes[0].method === 'PASSWORD' ? 'password' : 'text'}" value="">
-      <button class="btn sm" data-act="reauth-verify" data-uid="${esc(uid)}">提交验证</button>
-      <span class="hint">${modes.length === 1 ? esc(modes[0].label + (modes[0].target ? ' · ' + modes[0].target : '')) : ''}</span>
-    </div>
-    <div class="hint" style="margin-top:6px">验证通过后，请再次点击「创建新 Key」。${modes.some(m => m.method === 'OTP') ? '验证码需先在官方客户端/网页触发发送。' : ''}</div>`;
+    if (!modes.length) {
+      body.innerHTML = `<div class="notice warn">${S().alert}<div>该账号没有可用的二次验证方式：${esc(JSON.stringify(opt))}</div></div>`;
+      return;
+    }
     window.__reauthModes = modes;
-    const msel = $('reauthMode'), inp = $('reauthCode');
-    if (msel && inp) msel.addEventListener('change', () => {
-      const m = modes[+msel.value] || modes[0];
-      inp.type = m.method === 'PASSWORD' ? 'password' : 'text';
-      inp.placeholder = m.method === 'PASSWORD' ? '登录密码' : '验证码';
-      inp.value = '';
-    });
-  } catch (e) { form.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message)}</div></div>`; }
+
+    const hasPwd = modes.some(m => m.method === 'PASSWORD');
+    const hasOtp = modes.some(m => m.method === 'OTP');
+    const modeSel = modes.length > 1
+      ? `<div class="field"><label>验证方式</label><select id="reauthMode">${modes.map((m, i) => `<option value="${i}">${esc(m.label)}${m.target ? '（' + esc(m.target) + '）' : ''}</option>`).join('')}</select></div>`
+      : '';
+    const notes = [];
+    if (hasOtp) notes.push(`<div class="notice" style="margin-top:12px">${S().info}<div><b>验证码怎么获取：</b>点下方「打开官网获取验证码」→ 在官网弹出的「验证身份」里点获取验证码（需完成人机验证），收到短信/邮件后回到这里填入。<br>验证码 5 分钟内有效，请不要重复点击获取。</div></div>`);
+    body.innerHTML = `
+      <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}。验证通过后会自动创建新 Key 并绑定到该账号。</div></div>
+      ${modeSel}
+      <div class="field" id="reauthInputField"><label id="reauthInputLabel">验证码</label><input id="reauthCode" type="text" autocomplete="one-time-code" placeholder="输入验证码"></div>
+      ${hasOtp ? `<div class="row" style="margin-top:4px"><a class="btn sec sm" href="${SOPHNET_OVERVIEW_URL}" target="_blank" rel="noopener">${S().layers}打开官网获取验证码</a><span class="hint" id="reauthTarget"></span></div>` : ''}
+      <div class="acts">
+        <button class="btn sec" data-ovl-close>取消</button>
+        <button class="btn" data-act="reauth-verify" data-uid="${esc(uid)}" id="reauthSubmit">验证并创建 Key</button>
+      </div>
+      ${notes.join('')}`;
+    const syncMode = () => {
+      const msel = $('reauthMode');
+      const m = modes[msel ? +msel.value : 0] || modes[0];
+      const lbl = $('reauthInputLabel'), inp = $('reauthCode'), tgt = $('reauthTarget');
+      if (lbl) lbl.textContent = m.method === 'PASSWORD' ? '登录密码' : (m.label || '验证码');
+      if (inp) { inp.type = m.method === 'PASSWORD' ? 'password' : 'text'; inp.placeholder = m.method === 'PASSWORD' ? '输入账号登录密码' : '输入收到的验证码'; inp.value = ''; }
+      if (tgt) tgt.textContent = m.target ? '发送至 ' + m.target : '';
+    };
+    syncMode();
+    const msel = $('reauthMode');
+    if (msel) msel.addEventListener('change', syncMode);
+    setTimeout(() => { const i = $('reauthCode'); if (i) i.focus(); }, 30);
+  } catch (e) {
+    body.innerHTML = `<div class="notice warn">${S().alert}<div>查询验证方式失败：${esc(e.message || String(e))}</div></div>`;
+  }
 }
+
 async function reauthVerify(uid) {
   const modes = window.__reauthModes || [{ method: 'OTP', channel: 'PHONE' }];
   const sel = $('reauthMode');
@@ -817,47 +1187,75 @@ async function reauthVerify(uid) {
   const val = ($('reauthCode') && $('reauthCode').value || '').trim();
   if (!val) { toast(m.method === 'PASSWORD' ? '请填登录密码' : '请填验证码', 'err'); return; }
   const body = m.method === 'PASSWORD' ? { method: 'PASSWORD', password: val } : { method: 'OTP', channel: m.channel, code: val };
+  const btn = $('reauthSubmit');
+  if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
   try {
-    await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/verify', { method: 'POST', body: JSON.stringify(body) });
-    toast('二次验证通过，请重新点击「创建新 Key」', 'ok');
-    if ($('reauthBox')) $('reauthBox').innerHTML = '';
-  } catch (e) { toast(e.message, 'err'); }
+    // 一步完成：verify + 创建/绑定 Key。
+    const r = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/key/with-reauth', { method: 'POST', body: JSON.stringify(body) });
+    if (r && r.sudu_required) { toast(r.message || '验证已提交，但创建仍需重新验证', 'err'); return; }
+    if (r && r.api_key) {
+      const copied = await copyText(r.api_key);
+      toast(copied ? '验证通过，Key 已创建并绑定，明文已复制到剪贴板' : '验证通过，Key 已创建并绑定', 'ok');
+    }
+    window.__reauthModes = null;
+    // 回到账号详情并刷新（refreshDrawer 会保持当前 tab）
+    await refreshDrawer(drawerUid || uid);
+  } catch (e) {
+    toast(e.message || '验证失败', 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '验证并创建 Key'; }
+  }
 }
 
 /* ── 添加账号弹层 ─────────────────────────────────────── */
 function openAddAccount() {
-  const html = `
-    <div class="dsec">
-      <div class="t">${S().cloud}短信验证码登录</div>
-      <div class="notice warn">${S().info}<div>SophNet 发码需阿里云人机验证，请先在 <b>官方网页 / Sophteam 客户端</b> 用该手机号获取验证码，再回到这里填手机号 + 验证码完成登录并自动落盘。</div></div>
-      <div class="row" style="margin-top:10px">
-        <input class="grow" id="smsPhone" placeholder="手机号，如 13800000000" type="text">
-        <input class="grow" id="smsCode" placeholder="6 位验证码" type="text">
-        <input id="smsBiz" placeholder="business" value="0" style="width:90px" type="text">
-        <button class="btn sm" data-act="add-sms">登录</button>
+  const tabs = [
+    ['device', '设备授权'],
+    ['import', '导入 JSON'],
+    ['sms', '短信登录'],
+    ['pwd', '密码登录'],
+  ];
+  window.__addTab = { tab: 'device' };
+  const render = () => {
+    const t = (window.__addTab && window.__addTab.tab) || 'device';
+    const body = t === 'sms' ? `
+      <div class="notice warn">${S().alert}<div><b>短信登录当前不可用</b>：SophNet 发码接口（<code>/api/sys/code</code>）强制要求阿里云智能人机验证，且登录接口需要发码时产生的会话 id；面板拿官网发的码来登录会被上游回「缺少会话 id」。请改用<b>设备授权</b>或<b>导入 JSON</b>。</div></div>
+      <div class="mfrow">
+        <div class="field"><label>手机号</label><input id="smsPhone" placeholder="13800000000" type="text" inputmode="numeric"></div>
+        <div class="field"><label>验证码</label><input id="smsCode" placeholder="6 位数字" type="text" inputmode="numeric"></div>
       </div>
-    </div>
-    <div class="dsec">
-      <div class="t">${S().key}密码登录</div>
-      <div class="row">
-        <input class="grow" id="pwdAccount" placeholder="手机号或邮箱" type="text">
-        <input class="grow" id="pwdPass" placeholder="密码" type="password">
-        <button class="btn sec sm" data-act="add-pwd">登录</button>
-      </div>
-    </div>
-    <div class="dsec">
-      <div class="t">${S().list}导入账号 JSON</div>
-      <textarea id="importJson" placeholder='粘贴账号 JSON（含 token / refreshToken / uid，可选 api_key）或 {"json":"..."}'></textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="btn sm" data-act="add-import">导入并保存</button>
-        <span class="hint">一个账号一个文件：<code>accounts/&lt;uid&gt;.json</code></span>
-      </div>
-    </div>
-    <div class="dsec">
-      <div class="t">${S().shield}设备授权</div>
-      <div class="row"><button class="btn sec sm" data-act="add-device">开始设备授权</button><span class="hint" id="deviceHint"></span></div>
-    </div>`;
-  openDrawer('添加账号', html);
+      <details class="field" style="margin-bottom:12px"><summary class="hint" style="cursor:pointer">高级：business 参数</summary>
+        <input id="smsBiz" placeholder="business" value="0" type="text">
+      </details>
+      <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-sms">登录并保存</button></div>`
+    : t === 'pwd' ? `
+      <div class="notice warn">${S().alert}<div><b>密码登录当前不可用</b>：SophNet 密码登录接口同样要求阿里云智能人机验证（<code>verifyIntelligentCaptchaRequest</code>），服务器侧无法通过。请改用<b>设备授权</b>或<b>导入 JSON</b>。</div></div>
+      <div class="field"><label>账号</label><input id="pwdAccount" placeholder="手机号或邮箱" type="text"></div>
+      <div class="field"><label>密码</label><input id="pwdPass" placeholder="登录密码" type="password"></div>
+      <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-pwd">登录并保存</button></div>`
+    : t === 'import' ? `
+      <div class="field"><label>账号 JSON</label><textarea id="importJson" placeholder='粘贴账号 JSON（含 token / refreshToken / uid，可选 api_key）或 {"json":"..."}'></textarea></div>
+      <div class="hint" style="margin-bottom:10px">一个账号一个文件：<code>accounts/&lt;uid&gt;.json</code></div>
+      <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-import">导入并保存</button></div>`
+    : `
+      <div class="notice">${S().shield}<div><b>设备授权登录</b>（推荐，无需验证码）：点下方「开始设备授权」→ 打开 <code>https://sophnet.com/authorize.html</code> → 输入下方显示的验证码并确认 → 自动完成登录并保存账号。</div></div>
+      <div class="row" style="margin-bottom:12px"><button class="btn" data-act="add-device">${S().shield}开始设备授权</button></div>
+      <div id="deviceHint" class="hint"></div>
+      <div class="acts"><button class="btn sec" data-ovl-close>关闭</button></div>`;
+    const root = $('overlayRoot');
+    root.innerHTML = `<div class="modal-wrap" data-ovl>
+      <div class="modal modal-wide">
+        <div class="mhead"><h3>${S().user}添加账号</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
+        <div class="mbody">
+          <div class="tabs">${tabs.map(x => `<button data-add-tab="${x[0]}" class="${x[0] === t ? 'on' : ''}">${x[1]}</button>`).join('')}</div>
+          ${body}
+        </div>
+      </div></div>`;
+    const focusEl = t === 'sms' ? $('smsPhone') : t === 'pwd' ? $('pwdAccount') : t === 'import' ? $('importJson') : null;
+    if (focusEl) setTimeout(() => focusEl.focus(), 30);
+  };
+  render();
+  window.__addRender = render;
 }
 async function addAccountAction(act) {
   if (act === 'add-sms') {
@@ -902,39 +1300,115 @@ async function addAccountAction(act) {
 }
 
 /* ── 视图：模型广场 ───────────────────────────────────── */
-function fnLabel(f) {
-  if (!f) return '—';
-  const map = { 'sophnet': '对话', 'aigc:IMAGE_GENERATOR': '生图', 'aigc:AUDIO_ASR': '语音识别', 'aigc:AUDIO_TTS': '语音合成', 'aigc:VIDEO_GENERATOR': '视频生成' };
-  return map[f] || f;
+// 能力分类（后端归一化后的口径）。
+const MOD_CATS = [
+  ['chat', '对话'], ['image', '生图'], ['video', '视频'], ['asr', '语音识别'], ['tts', '语音合成'], ['embedding', '向量'],
+];
+function modCatLabel(c) {
+  const hit = MOD_CATS.find(x => x[0] === c);
+  return hit ? hit[1] : (c === 'vision' ? '图像理解' : c || '—');
 }
-async function viewModels(root) {
-  const d = await api('/panel/api/models');
-  const st = qs('models', { page: 1, size: 20, sort: 'id', dir: 'asc', q: '', fn: '' });
-  const rows = d.models || [];
-  __models = rows;
-  const fns = Array.from(new Set(rows.map(m => m.function || '其他')));
-  $('vmeta').textContent = rows.length + ' 个模型';
+function modCatOf(m) {
+  // 兼容旧后端（无 category 字段）：从 function 推。
+  if (m.category) return m.category;
+  if (!m.function || m.function === 'sophnet') return 'chat';
+  const map = { 'aigc:IMAGE_GENERATOR': 'image', 'aigc:VIDEO_GENERATOR': 'video', 'aigc:AUDIO_ASR': 'asr', 'aigc:AUDIO_TTS': 'tts' };
+  return map[m.function] || 'chat';
+}
+const MOD_IN_LABEL = { text: '文本', image: '图像', video: '视频', audio: '音频' };
+const MOD_OUT_LABEL = { text: '文本', image: '图像', video: '视频', audio: '音频' };
+// 能力胶囊：分类 + 输入模态 + 输出模态 + 思考 + 倍率。
+function modCaps(m) {
+  const cat = modCatOf(m);
+  const tags = [];
+  const catCls = cat === 'chat' ? 'accent' : 'cyan';
+  tags.push(`<span class="tag ${catCls}">${esc(modCatLabel(cat))}</span>`);
+  const ins = (m.input_modalities || []).filter(x => x !== 'text');
+  const outs = (m.output_modalities || []).map(x => MOD_OUT_LABEL[x] || x);
+  // 对话类：输入模态里带图像/视频才算多模态理解；生图/视频/语音类直接标生成方向。
+  if (ins.length) tags.push(`<span class="tag">识${ins.map(x => MOD_IN_LABEL[x] || x).join('·')}</span>`);
+  if (cat !== 'chat' && outs.length) tags.push(`<span class="tag ok">${outs.join('·')}</span>`);
+  if (cat === 'embedding') tags.push('<span class="tag">文本向量</span>');
+  if (m.thinking && m.thinking !== 'disabled') tags.push('<span class="tag warn">思考</span>');
+  if (m.credits && m.credits !== 'x1') tags.push(`<span class="tag">${esc(m.credits)}</span>`);
+  return tags.join(' ');
+}
+function modCtx(m) {
+  // 上下文：优先解析出的 token 数；解析不出时用上游原文（如 "254K"），否则 —。
+  if (m.context_length > 0) return fmtNum(m.context_length);
+  if (m.context_hint && /[0-9]/.test(m.context_hint)) return esc(m.context_hint);
+  return '—';
+}
+function modPrice(m) {
+  const cat = modCatOf(m);
+  if (cat !== 'chat') {
+    if (m.output_price > 0) return (m.input_price > 0 ? `${esc(m.input_price)} / ` : '') + `${esc(m.output_price)}`;
+    return '—';
+  }
+  if (m.input_price == null && m.output_price == null) return '—';
+  return `${esc(m.input_price ?? 0)} / ${esc(m.output_price ?? 0)}${m.input_cached_price ? ' <span class="hint">缓存 ' + esc(m.input_cached_price) + '</span>' : ''}`;
+}
+function modelRows(st) {
   const kw = (st.q || '').trim().toLowerCase();
-  const list = rows.filter(m => {
-    if (st.fn && (m.function || '其他') !== st.fn) return false;
-    if (kw && ![m.id, m.name, m.upstream_key, m.function].join(' ').toLowerCase().includes(kw)) return false;
+  return __models.filter(m => {
+    if (st.fn && modCatOf(m) !== st.fn) return false;
+    if (st.ctx && !ctxPass(m.context_length, st.ctx)) return false;
+    if (st.mm && !modPass(m, st.mm)) return false;
+    if (kw && ![m.id, m.name, m.upstream_key, m.provider, m.description, m.category].join(' ').toLowerCase().includes(kw)) return false;
     return true;
   });
+}
+// 上下文区间：v=0 表示未知，区间筛选时排除。
+function ctxPass(v, ctx) {
+  if (!ctx || ctx === 'all') return true;
+  if (!v) return false;
+  if (ctx === 'lt32k') return v < 32000;
+  if (ctx === '32k-128k') return v >= 32000 && v < 128000;
+  if (ctx === '128k-256k') return v >= 128000 && v < 256000;
+  if (ctx === '256k-1m') return v >= 256000 && v < 1000000;
+  if (ctx === 'ge1m') return v >= 1000000;
+  return true;
+}
+// 输入模态筛选。
+function modPass(m, mm) {
+  if (!mm || mm === 'all') return true;
+  const ins = (m.input_modalities || []);
+  if (mm === 'text') return ins.length === 0 || (ins.length === 1 && ins[0] === 'text');
+  if (mm === 'image') return ins.includes('image');
+  if (mm === 'video') return ins.includes('video');
+  return true;
+}
+const CTX_OPTS = [
+  ['all', '全部上下文'], ['lt32k', '< 32K'], ['32k-128k', '32K–128K'],
+  ['128k-256k', '128K–256K'], ['256k-1m', '256K–1M'], ['ge1m', '≥ 1M'],
+];
+const MM_OPTS = [['all', '全部模态'], ['text', '仅文本'], ['image', '含图像'], ['video', '含视频']];
+async function viewModels(root) {
+  const d = await api('/panel/api/models');
+  const st = qs('models', { page: 1, size: 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all' });
+  const rows = d.models || [];
+  __models = rows;
+  const cats = Array.from(new Set(rows.map(modCatOf)));
+  $('vmeta').textContent = rows.length + ' 个模型';
+  const list = modelRows(st);
+  const kw = (st.q || '').trim().toLowerCase();
   const cols = [
     { key: 'id', label: 'ID', sortable: true, mono: true, render: m => `<b>${hl(m.id, kw)}</b><div class="hint mono">${esc(m.upstream_key || '')}</div>` },
-    { key: 'name', label: '名称', sortable: true, render: m => hl(m.name || '', kw) },
-    { key: 'function', label: '能力', sortable: true, render: m => `<span class="tag ${m.function === 'sophnet' ? 'accent' : 'cyan'}">${esc(fnLabel(m.function))}</span>${m.supports_image ? ' <span class="tag">图片</span>' : ''}${m.thinking && m.thinking !== 'disabled' ? ' <span class="tag warn">思考</span>' : ''}${m.credits ? ` <span class="tag">${esc(m.credits)}</span>` : ''}` },
-    { key: 'context_length', label: '上下文', sortable: true, right: true, mono: true, render: m => fmtNum(m.context_length) },
-    { key: 'max_output_tokens', label: '最大输出', sortable: true, right: true, mono: true, render: m => fmtNum(m.max_output_tokens) },
-    { key: 'input_price', label: '价格 入/出（元/M）', sortable: true, right: true, mono: true, sortVal: m => m.input_price || 0, render: m => m.input_price != null ? `${esc(m.input_price)} / ${esc(m.output_price)}${m.input_cached_price ? ' <span class="hint">缓存 ' + esc(m.input_cached_price) + '</span>' : ''}` : '—' },
+    { key: 'name', label: '名称', sortable: true, render: m => `<span title="${esc(m.description || '')}">${hl(m.name || '', kw)}</span>${m.provider ? `<div class="hint">${esc(m.provider)}</div>` : ''}` },
+    { key: 'category', label: '能力', sortable: true, render: m => modCaps(m) },
+    { key: 'context_length', label: '上下文', sortable: true, right: true, mono: true, sortVal: m => m.context_length || 0, render: modCtx },
+    { key: 'max_output_tokens', label: '最大输出', sortable: true, right: true, mono: true, sortVal: m => m.max_output_tokens || 0, render: m => m.max_output_tokens > 0 ? fmtNum(m.max_output_tokens) : '—' },
+    { key: 'input_price', label: '价格 入/出（元/M）', sortable: true, right: true, mono: true, sortVal: m => m.input_price || m.output_price || 0, render: modPrice },
   ];
   root.innerHTML = `
     <div class="box">
-      <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游组织模型目录，10 分钟自动刷新</span></header>
+      <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游模型目录 + 公开能力信息，10 分钟自动刷新</span></header>
       <div class="toolbar">
-        <div class="search w-lg">${S().search}<input type="text" data-mod-q placeholder="搜索模型 ID / 名称" value="${esc(st.q || '')}"></div>
-        <select class="w-md" data-mod-fn><option value="">全部能力</option>${fns.map(f => `<option value="${esc(f)}" ${st.fn === f ? 'selected' : ''}>${esc(fnLabel(f))}</option>`).join('')}</select>
-        <span class="grow"></span><span class="hint">共 ${rows.length} 个模型</span>
+        <div class="search w-lg">${S().search}<input type="text" data-mod-q placeholder="搜索 ID / 名称 / 厂商 / 描述" value="${esc(st.q || '')}"></div>
+        <select class="w-md" data-mod-fn><option value="">全部能力</option>${cats.map(f => `<option value="${esc(f)}" ${st.fn === f ? 'selected' : ''}>${esc(modCatLabel(f))}</option>`).join('')}</select>
+        <select class="w-md" data-mod-ctx>${CTX_OPTS.map(o => `<option value="${esc(o[0])}" ${st.ctx === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+        <select class="w-md" data-mod-mm>${MM_OPTS.map(o => `<option value="${esc(o[0])}" ${st.mm === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>
+        <span class="grow"></span><span class="hint">共 ${list.length} 个模型</span>
       </div>
       <div id="modTable">${clientTable(list, cols, st, kw, { empty: '没有匹配的模型' })}</div>
     </div>`;
@@ -944,6 +1418,10 @@ async function viewModels(root) {
   if (q) q.addEventListener('input', () => { st.q = q.value; st.page = 1; filterModelTable(); });
   const fnSel = root.querySelector('[data-mod-fn]');
   if (fnSel) fnSel.addEventListener('change', () => { st.fn = fnSel.value; st.page = 1; filterModelTable(); });
+  const ctxSel = root.querySelector('[data-mod-ctx]');
+  if (ctxSel) ctxSel.addEventListener('change', () => { st.ctx = ctxSel.value; st.page = 1; filterModelTable(); });
+  const mmSel = root.querySelector('[data-mod-mm]');
+  if (mmSel) mmSel.addEventListener('change', () => { st.mm = mmSel.value; st.page = 1; filterModelTable(); });
 }
 
 /* ── 视图：用量统计 ───────────────────────────────────── */
@@ -1221,6 +1699,226 @@ async function viewBalance(root) {
   if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; drawBal(); });
   const dsel = root.querySelector('#balDashUid');
   if (dsel) dsel.addEventListener('change', () => { st.uid = dsel.value; reloadCurrent(); });
+}
+
+/* ── 视图：邀请奖励 ───────────────────────────────────── */
+async function viewInvite(root) {
+  const st = qs('invite', { uid: '', page: 1, size: 20, sort: 'created_at', dir: 'desc', cpage: 0, csize: 20 });
+  const ov = await api('/panel/api/overview');
+  const accs = ov.accounts || [];
+  if (!accs.length) { root.innerHTML = `<div class="box"><div class="empty">${S().empty}<span>暂无账号</span></div></div>`; return; }
+  if (!st.uid || !accs.some(a => a.uid === st.uid)) st.uid = accs[0].uid;
+  const selHtml = accs.map(a => `<option value="${esc(a.uid)}" ${a.uid === st.uid ? 'selected' : ''}>${esc(a.nickname || a.uid)}（${esc(a.uid)}）</option>`).join('');
+  root.innerHTML = `
+    <div class="row" style="margin-bottom:14px;gap:8px;align-items:center">
+      <span class="hint">账号</span>
+      <select id="invUid" style="width:220px">${selHtml}</select>
+      <span class="grow"></span>
+      <span class="hint">签到领 Token · 邀请充值返 5% · 奖励金可兑换到余额或充值卡</span>
+    </div>
+    <div class="box"><header><h3>${S().clock}签到领 Token</h3><span class="grow"></span>
+        <button class="btn sec sm" data-act="inv-reload">${S().refresh}刷新</button>
+      </header>
+      <div id="chkBody"><div class="empty"><span class="spin"></span><span>正在拉取签到数据…</span></div></div></div>
+    <div class="box"><header><h3>${S().gift}邀请奖励</h3><span class="grow"></span>
+      </header>
+      <div id="invBody"><div class="empty"><span class="spin"></span><span>正在拉取邀请数据…</span></div></div></div>`;
+  const sel = $('invUid');
+  sel.addEventListener('change', () => { st.uid = sel.value; st.page = 1; st.cpage = 0; loadInviteData(st); loadCheckinData(st); });
+  await Promise.all([loadInviteData(st), loadCheckinData(st)]);
+}
+
+/* ── 签到领 Token ─────────────────────────────────────── */
+function chkStatus(w, uid) {
+  const d = w.checkIn || {}, ts = w.tokenSummary || {};
+  return `
+    <div class="body">
+      <div class="stats" style="margin-bottom:14px">
+        ${statCard('可提现 Token', fmtNum(d.tokenBalance ?? ts.balance ?? 0), 'accent', '签到/任务赚取的 Token', 'pulse')}
+        ${statCard('累计获得', fmtNum(d.totalEarned ?? ts.totalEarned ?? 0), '', '历次签到与任务奖励', 'chart')}
+        ${statCard('已提现', fmtNum(d.totalWithdrawn ?? ts.totalWithdrawn ?? 0), '', '兑换到账号余额', 'money')}
+        ${statCard('连续签到', (d.currentContinuousDays ?? 0) + ' 天', (d.todayCheckedIn ? 'ok' : 'warn'), d.todayCheckedIn ? '今日已签到' : '今日未签到', 'clock')}
+        ${statCard('累计签到', (d.totalCheckInDays ?? 0) + ' 天', '', d.lastCheckInDate ? '最近 ' + d.lastCheckInDate : '', 'check')}
+      </div>
+      <div class="grid-2" style="margin-bottom:14px">
+        <div class="acc-card" style="margin:0">
+          <div class="t">${S().clock}今日签到</div>
+          <div class="row">
+            <button class="btn sm" data-act="chk-do" data-uid="${esc(uid)}" ${d.todayCheckedIn ? 'disabled' : ''}>${d.todayCheckedIn ? S().check + '今日已签到' : S().plus + '立即签到'}</button>
+            ${d.nextMilestone ? `<span class="hint">下一里程碑：连续 ${d.nextMilestone.days} 天 +${fmtNum(d.nextMilestone.reward)} Tokens（还差 ${d.nextMilestone.remainingDays} 天）</span>` : ''}
+          </div>
+          <div class="hint" style="margin-top:8px">${esc((d.todayPotentialReward && d.todayPotentialReward.milestoneDesc) || '')}</div>
+        </div>
+        <div class="acc-card" style="margin:0">
+          <div class="t">${S().money}Token 提现</div>
+          <div class="row">
+            <button class="btn sec sm" data-act="chk-withdraw" data-uid="${esc(uid)}" ${d.tokenBalance > 0 ? '' : 'disabled'}>${S().money}提现到余额</button>
+            <span class="hint">把签到得到的 Token 换成账号余额（按平台规则折算）</span>
+          </div>
+        </div>
+      </div>
+      ${renderCheckinCalendar(d.monthlyCalendar || [])}
+      ${renderCheckinTasks(uid, (w.dailyTasks && w.dailyTasks.tasks) || [])}
+      <div class="box" style="margin:0">
+        <header><h3>${S().list}Token 流水</h3><span class="grow"></span><span class="hint" id="chkTxnMeta"></span></header>
+        <div id="chkTxnBox" class="tbl-wrap"><div class="empty"><span class="spin"></span><span>加载中…</span></div></div>
+      </div>
+    </div>`;
+}
+function renderCheckinCalendar(days) {
+  if (!days.length) return '';
+  const cells = days.map(dd => `<div class="chk-day ${dd.checkedIn ? 'on' : ''}" title="${esc(dd.date)}${dd.reward ? ' · +' + fmtNum(dd.reward) + ' Tokens' : ''}">
+    <span class="dn">${esc(String(Number(dd.date.slice(8, 10))))}</span>
+    <span class="dot">${dd.checkedIn ? '✓' : ''}</span></div>`).join('');
+  return `<div class="acc-card" style="margin-bottom:14px"><div class="t">${S().clock}本月签到日历</div><div class="chk-cal">${cells}</div></div>`;
+}
+function renderCheckinTasks(uid, tasks) {
+  if (!tasks.length) return '';
+  return `<div class="acc-card" style="margin-bottom:14px"><div class="t">${S().list}每日任务</div>
+    <div class="tbl-wrap"><table><thead><tr><th>任务</th><th>进度</th><th class="right">奖励</th><th>状态</th><th></th></tr></thead><tbody>
+    ${tasks.map(t => `<tr>
+      <td><b>${esc(t.taskName)}</b><div class="hint mono">${esc(t.taskKey)}</div></td>
+      <td class="mono">${t.currentProgress || 0} / ${t.threshold || 0}</td>
+      <td class="mono right">+${fmtNum(t.rewardTokens || 0)}</td>
+      <td>${t.rewarded ? '<span class="tag ok">已领取</span>' : t.completed ? '<span class="tag warn">可领取</span>' : '<span class="tag">未完成</span>'}</td>
+      <td>${t.completed && !t.rewarded ? `<button class="btn sm" data-act="chk-claim" data-uid="${esc(uid)}" data-key="${esc(t.taskKey)}">领取</button>` : ''}</td>
+    </tr>`).join('')}</tbody></table></div></div>`;
+}
+let __exchangeAmount = 0;
+function openExchangeModal(uid) {
+  const cur = window.__exchangeMax || 0;
+  const root = $('overlayRoot');
+  root.innerHTML = `<div class="modal-wrap" data-ovl>
+    <div class="modal modal-wide">
+      <div class="mhead"><h3>${S().money}兑换奖励金</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
+      <div class="mbody">
+        <div class="notice" style="margin-bottom:12px">${S().info}<div>可兑换奖励金 <b>¥${(cur || 0).toFixed(2)}</b>。兑换到余额即时入账；兑换充值卡会生成卡密。</div></div>
+        <div class="mfrow">
+          <div class="field"><label>兑换金额（元）</label><input id="exAmount" type="number" min="0" step="0.01" max="${cur}" value="${cur ? cur.toFixed(2) : ''}" placeholder="0.00"></div>
+          <div class="field"><label>兑换到</label><select id="exType" style="width:100%"><option value="balance">账号余额</option><option value="prepaid-card">充值卡</option></select></div>
+        </div>
+        <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="reward-exchange-go" data-uid="${esc(uid)}">确认兑换</button></div>
+      </div>
+    </div></div>`;
+  setTimeout(() => { const i = $('exAmount'); if (i) i.focus(); }, 30);
+}
+async function doRewardExchange(uid) {
+  const inp = $('exAmount'), typ = $('exType');
+  const amt = Number(inp && inp.value);
+  if (!(amt > 0)) { toast('请输入大于 0 的金额', 'err'); return; }
+  try {
+    await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reward/exchange', { method: 'POST', body: JSON.stringify({ amount: amt, type: typ ? typ.value : 'balance' }) });
+    toast('兑换成功', 'ok');
+    closeOverlay();
+    await loadInviteData(QS.invite);
+  } catch (e) { toast(e.message || '兑换失败', 'err'); }
+}
+
+function renderCheckinTxns(pg) {
+  const rows = pg.content || [];
+  const total = pg.total_elements ?? rows.length;
+  const meta = document.getElementById('chkTxnMeta');
+  if (meta) meta.textContent = '共 ' + total + ' 条' + (pg.total_pages > 1 ? ' · 第 ' + ((pg.page_number || 0) + 1) + ' / ' + pg.total_pages + ' 页' : '');
+  const box = document.getElementById('chkTxnBox');
+  if (!box) return;
+  if (!rows.length) { box.innerHTML = `<div class="empty">${S().empty}<span>暂无 Token 流水</span></div>`; return; }
+  box.innerHTML = `<table><thead><tr><th>时间</th><th>说明</th><th>类型</th><th class="right">变动</th><th class="right">变动后</th></tr></thead><tbody>
+    ${rows.map(x => `<tr>
+      <td class="mono hint">${esc(fmtTime(x.created_at))}</td>
+      <td>${esc(x.description || '—')}</td>
+      <td><span class="tag">${esc(x.type || '—')}</span></td>
+      <td class="mono right" style="color:${x.amount >= 0 ? 'var(--ok)' : 'var(--bad)'}">${x.amount >= 0 ? '+' : '-'}${fmtNum(Math.abs(x.amount || 0))}</td>
+      <td class="mono right">${fmtNum(x.balance_after || 0)}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+async function loadCheckinData(st) {
+  const box = $('chkBody');
+  if (!box) return;
+  box.innerHTML = '<div class="empty"><span class="spin"></span><span>正在拉取签到数据…</span></div>';
+  try {
+    const w = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/checkin');
+    box.innerHTML = chkStatus(w, st.uid);
+    const pg = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/checkin/transactions?page=' + (st.cpage || 0) + '&size=' + (st.csize || 20));
+    renderCheckinTxns(pg || {});
+  } catch (e) {
+    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+  }
+}
+async function loadInviteData(st) {
+  const box = $('invBody');
+  if (!box) return;
+  box.innerHTML = '<div class="empty"><span class="spin"></span><span>正在拉取邀请数据…</span></div>';
+  try {
+    const d = await api('/panel/api/accounts/' + encodeURIComponent(st.uid) + '/invite?page=' + st.page + '&size=' + st.size);
+    window.__exchangeMax = d.current_reward_amount || 0;
+    const recs = (d.records || []).slice().sort((a, b) => {
+      const x = a.created_at || '', y = b.created_at || '';
+      return (x < y ? -1 : x > y ? 1 : 0) * (st.dir === 'desc' ? -1 : 1);
+    });
+    const cards = d.cards || [];
+    const copyBtn = (act, val, label) => `<button class="btn sec sm" data-act="inv-copy" data-val="${esc(val)}">${S().copy}${label}</button>`;
+    box.innerHTML = `
+      <div class="body">
+        <div class="stats" style="margin-bottom:14px">
+          ${statCard('累计奖励金', '¥' + (d.total_reward_amount || 0).toFixed(2), 'accent', '邀请充值奖励 5% 入账', 'money')}
+          ${statCard('可兑换奖励金', '¥' + (d.current_reward_amount || 0).toFixed(2), (d.current_reward_amount > 0) ? 'ok' : '', '可用于兑换', 'gift')}
+          ${statCard('本月推荐', d.month_invite_count || 0, '', '本月邀请人数', 'user')}
+          ${statCard('总推荐', d.total_invite_count || 0, '', '累计邀请人数', 'user')}
+          ${statCard('已充值', d.recharge_count || 0, '', '被邀请人已充值人数', 'check')}
+        </div>
+        <div class="grid-2" style="margin-bottom:14px">
+          <div class="acc-card" style="margin:0">
+            <div class="t">${S().key}我的邀请码</div>
+            <div class="row"><span class="mono" style="font-size:20px;font-weight:650;letter-spacing:.06em">${esc(d.invite_code || '—')}</span><span class="grow"></span>${d.invite_code ? copyBtn('', d.invite_code, '复制') : ''}</div>
+          </div>
+          <div class="acc-card" style="margin:0">
+            <div class="t">${S().layers}邀请链接</div>
+            <div class="row"><input class="grow mono" readonly value="${esc(d.invite_url || '')}">${d.invite_url ? copyBtn('', d.invite_url, '复制') : ''}</div>
+            <div class="hint" style="margin-top:6px">其他用户使用该链接充值金额的 5% 将加入您的奖励金</div>
+          </div>
+        </div>
+        <div class="acc-card" style="margin-bottom:14px">
+          <div class="t">${S().money}奖励金兑换</div>
+          <div class="row">
+            <button class="btn sm" data-act="reward-exchange" data-uid="${esc(st.uid)}" ${d.current_reward_amount > 0 ? '' : 'disabled'}>兑换奖励金</button>
+            <span class="hint">把可兑换奖励金（¥${(d.current_reward_amount || 0).toFixed(2)}）兑换到账号余额或生成充值卡</span>
+          </div>
+        </div>
+        <div class="box" style="margin-bottom:14px">
+          <header><h3>${S().list}邀请记录</h3><span class="grow"></span><span class="hint">共 ${d.record_total || 0} 条</span></header>
+          <div class="tbl-wrap">${recs.length ? `<table><thead><tr>
+            <th class="sortable ${st.sort === 'created_at' ? 'on ' + st.dir : ''}" data-inv-sort="created_at">日期<span class="arr">▲</span></th>
+            <th>状态</th><th>被邀请人</th><th class="right">好友充值</th><th class="right">奖励金额</th></tr></thead><tbody>
+            ${recs.map(r => `<tr>
+              <td class="mono hint">${esc(fmtTime(r.created_at))}</td>
+              <td>${statusTag(r.recharge_status)}</td>
+              <td>${esc(r.phone_number || r.email || '—')}</td>
+              <td class="mono right">${r.recharge_amount ? '¥' + esc(r.recharge_amount) : '—'}</td>
+              <td class="mono right">${r.invite_reward_amount ? '¥' + esc(r.invite_reward_amount) : '—'}</td>
+            </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无邀请记录</span></div>`}</div>
+        </div>
+        <div class="box">
+          <header><h3>${S().money}我的充值卡</h3><span class="grow"></span><span class="hint">共 ${d.card_total || 0} 张</span></header>
+          <div class="tbl-wrap">${cards.length ? `<table><thead><tr><th>日期</th><th>状态</th><th class="right">面值</th><th>卡密</th></tr></thead><tbody>
+            ${cards.map(c => `<tr>
+              <td class="mono hint">${esc(fmtTime(c.created_at))}</td>
+              <td>${cardStatusTag(c.consume_status)}</td>
+              <td class="mono right">${c.denomination ? '¥' + esc(c.denomination) : '—'}</td>
+              <td class="mono hint">${esc(c.card_key || '—')}</td>
+            </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无充值卡</span></div>`}</div>
+        </div>
+      </div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+  }
+}
+function statusTag(s) {
+  if (!s) return '<span class="hint">—</span>';
+  return /充值|成功|完成|SUCCESS|PAID/i.test(s) ? `<span class="tag ok">${esc(s)}</span>` : `<span class="tag">${esc(s)}</span>`;
+}
+function cardStatusTag(s) {
+  if (!s) return '<span class="hint">—</span>';
+  return /已使用|已消费|USED/i.test(s) ? `<span class="tag warn">${esc(s)}</span>` : `<span class="tag ok">${esc(s)}</span>`;
 }
 
 /* ── 视图：项目服务 ───────────────────────────────────── */
@@ -1550,6 +2248,7 @@ const VIEWS = {
   billing: viewBilling,
   balance: viewBalance,
   services: viewServices,
+  invite: viewInvite,
   config: viewConfig,
   logs: viewLogs,
 };
@@ -1583,6 +2282,15 @@ function onTableSort(key) {
 function reloadCurrent() { loadView(currentView).catch(e => { if (e.message !== 'unauthorized') toast(e.message, 'err'); }); }
 
 function handleClick(e) {
+  // 账号详情 Tab 切换
+  const acctab = e.target.closest('[data-acctab]');
+  if (acctab) { switchAccTab(acctab.dataset.acctab); return; }
+  // 邀请记录表头排序
+  const invSort = e.target.closest('[data-inv-sort]');
+  if (invSort) { const st = QS.invite; st.dir = st.dir === 'desc' ? 'asc' : 'desc'; st.sort = invSort.dataset.invSort; if (currentView === 'invite') loadInviteData(st); return; }
+  // 添加账号弹窗的 tab 切换
+  const addTab = e.target.closest('[data-add-tab]');
+  if (addTab) { window.__addTab = { tab: addTab.dataset.addTab }; if (window.__addRender) window.__addRender(); return; }
   // 通用分页 / 排序（客户端表格）
   const sbtn = e.target.closest('[data-tsort]');
   if (sbtn) { onTableSort(sbtn.dataset.tsort); return; }
@@ -1645,14 +2353,35 @@ function setPagerSize(size) {
 }
 
 async function dispatchAct(act, btn, uid) {
+  if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
+  if (act === 'inv-reload') { if (currentView === 'invite') await Promise.all([loadInviteData(QS.invite), loadCheckinData(QS.invite)]); return; }
+  if (act === 'chk-do') {
+    try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/do', { method: 'POST', body: '{}' }); toast('签到成功', 'ok'); } catch (e) { toast(e.message || '签到失败', 'err'); }
+    await loadCheckinData(QS.invite); return;
+  }
+  if (act === 'chk-claim') {
+    const key = btn && btn.dataset.key;
+    try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/task/claim?taskKey=' + encodeURIComponent(key), { method: 'POST', body: '{}' }); toast('奖励已领取', 'ok'); } catch (e) { toast(e.message || '领取失败', 'err'); }
+    await loadCheckinData(QS.invite); return;
+  }
+  if (act === 'reward-exchange') { openExchangeModal(uid); return; }
+  if (act === 'reward-exchange-go') { await doRewardExchange(uid); return; }
+  if (act === 'chk-withdraw') {
+    if (!(await confirmModal('提现 Token', '把可提现 Token 兑换到账号余额，确认继续？', '提现', false))) return;
+    try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/withdraw', { method: 'POST', body: '{}' }); toast('提现成功', 'ok'); } catch (e) { toast(e.message || '提现失败', 'err'); }
+    await Promise.all([loadCheckinData(QS.invite), loadInviteData(QS.invite)]); return;
+  }
+  if (act === 'inv-copy') { if (await copyText(btn.dataset.val || '')) toast('已复制到剪贴板', 'ok'); else toast('复制失败，请手动选择', 'err'); return; }
   // 账号/Key 动作
-  if (act.startsWith('acc-') || act.startsWith('key-') || act.startsWith('keys-') || act.startsWith('reauth-')) {
+  if (act.startsWith('acc-') || act.startsWith('key-') || act.startsWith('keys-') || act.startsWith('reauth-') || act.startsWith('pwd-')) {
     if (act === 'acc-open') { openAccount(uid); return; }
+    if (act === 'acc-invite') { closeOverlay(); drawerUid = null; QS.invite = { uid: uid, page: 1, size: 20, sort: 'created_at', dir: 'desc' }; switchView('invite'); return; }
     if (act === 'acc-new') { openAddAccount(); return; }
+    if (act === 'acc-clear-filters') { const r = document.querySelector('#viewRoot'); if (r && r._accClear) r._accClear(); return; }
     if (act === 'acc-refresh-all') { toast('正在刷新全部余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); reloadCurrent(); return; }
-    if (act === 'reauth-options') { await reauthOptions(uid); return; }
+    if (act === 'reauth-options') { openReauthModal(uid, '需要二次验证'); return; }
     if (act === 'reauth-verify') { await reauthVerify(uid); return; }
-    await accountAction(act, uid); return;
+    await accountAction(act, uid, btn); return;
   }
   if (act.startsWith('add-')) { await addAccountAction(act); return; }
   if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '' }; reloadCurrent(); return; }
@@ -1679,7 +2408,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'cfg-reset') { cfgData = JSON.parse(cfgOriginal); await viewConfig(document.querySelector('#viewRoot')); toast('已恢复为磁盘上的已保存配置', ''); return; }
   if (act === 'cfg-defaults') { resetGroupDefaults(btn.dataset.grp); return; }
   if (act === 'cfg-apply-json') { applyCfgJson(); return; }
-  if (act === 'cfg-copy-secret') { const p = btn.dataset.path; const v = getPath(cfgData, p) || ''; try { await navigator.clipboard.writeText(v); toast('已复制到剪贴板', 'ok'); } catch (e) { toast('复制失败，请手动选择', 'err'); } return; }
+  if (act === 'cfg-copy-secret') { const p = btn.dataset.path; const v = getPath(cfgData, p) || ''; if (await copyText(v)) toast('已复制到剪贴板', 'ok'); else toast('复制失败，请手动选择', 'err'); return; }
 }
 
 /* ── 输入 / 选择事件委托 ──────────────────────────────── */
@@ -1699,17 +2428,38 @@ function handleChange(e) {
   const t = e.target;
   const v = currentView;
   if (t.matches('[data-tpsize]')) { setPagerSize(parseInt(t.value, 10) || 20); return; }
+  if (t.matches('[data-tsize]')) { const st = QS.models; st.size = parseInt(t.value, 10) || 20; filterModelTable(); return; }
   if (v === 'accounts' && t.matches('[data-acc-state]')) { const st = QS.accounts; st.state = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  if (v === 'accounts' && t.matches('[data-acc-token]')) { const st = QS.accounts; st.token = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  if (v === 'accounts' && t.matches('[data-acc-bal]')) { const st = QS.accounts; st.bal = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  if (v === 'accounts' && t.matches('[data-acc-used]')) { const st = QS.accounts; st.used = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  // 账号自检：切换类型 / 模型
+  if (t.matches('[data-st-kind]')) {
+    const st = (window.__selfTest = window.__selfTest || { kind: 'text', model: '' });
+    st.kind = t.value;
+    const opts = selfTestModels(st.kind);
+    const defs = selfTestDefaults();
+    st.model = opts.includes(defs[st.kind]) ? defs[st.kind] : (opts[0] || '');
+    const a = (lastOverview && lastOverview.accounts || []).find(x => x.uid === drawerUid) || { uid: drawerUid, key_state: 'ready' };
+    const box = $('selfTestBox');
+    if (box) box.innerHTML = selfTestHTML(a);
+    return;
+  }
+  if (t.matches('[data-st-model]')) {
+    const st = (window.__selfTest = window.__selfTest || { kind: 'text', model: '' });
+    st.model = t.value; return;
+  }
 }
 
 function filterModelTable() {
   const st = QS.models; const kw = st.q.trim().toLowerCase();
-  const rows = __models.filter(m => {
-    if (st.fn && (m.function || '其他') !== st.fn) return false;
-    if (kw && ![m.id, m.name, m.upstream_key, m.function].join(' ').toLowerCase().includes(kw)) return false;
-    return true;
-  });
+  const rows = modelRows(st);
   const el = $('modTable'); if (el && el._cols) el.innerHTML = clientTable(rows, el._cols, st, kw, { empty: '没有匹配的模型' });
+  // 更新工具栏里「共 N 个模型」计数。
+  const box = $('viewRoot') && $('viewRoot').querySelector('.box');
+  if (box) Array.from(box.querySelectorAll('.toolbar .hint')).forEach(h => {
+    if (h.textContent.includes('个模型')) h.textContent = '共 ' + rows.length + ' 个模型';
+  });
 }
 let __models = [];
 
