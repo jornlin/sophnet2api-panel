@@ -43,6 +43,7 @@ const S = () => ({
   cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 10a5 5 0 0 0-9.7-1.5A4 4 0 0 0 6 16h11a3.5 3.5 0 0 0 1-6z"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
 });
 
 function applyTheme() {
@@ -913,9 +914,8 @@ async function loadAccountKeys(uid) {
       const pending = k.status && String(k.status).toUpperCase() !== 'ENABLED'
         ? `<span class="tag">${esc(k.status)}</span>`
         : '<span class="tag ok">启用</span>';
-      let ops = '<span class="hint">—</span>';
+      const parts = [];
       if (local) {
-        const parts = [];
         if (gw) {
           parts.push(`<input class="gw-key-input mono" type="password" readonly value="${esc(k.apikey || '')}" autocomplete="off" aria-label="完整 Key">`);
         }
@@ -924,14 +924,16 @@ async function loadAccountKeys(uid) {
         parts.push(`<button class="btn sec sm" data-act="key-test" data-uid="${esc(uid)}" data-hint="${esc(hint)}">${S().pulse}测试</button>`);
         if (!gw) {
           parts.push(`<button class="btn sec sm" data-act="key-use" data-uid="${esc(uid)}" data-hint="${esc(hint)}">设为在用</button>`);
-        }
-        if (!gw) {
           parts.push(`<button class="btn ghost sm" data-act="key-forget" data-uid="${esc(uid)}" data-hint="${esc(hint)}">移除记录</button>`);
         } else {
           parts.push(`<button class="btn ghost sm" data-act="key-clear" data-uid="${esc(uid)}">解绑</button>`);
         }
-        ops = `<div class="gw-ops">${parts.join('')}</div>`;
       }
+      // 上游 Key 都能从面板删除（DELETE /api/projects/apikey/{id}）；网关在用的那把禁止删，需先切换/解绑。
+      if (!gw && k.id) {
+        parts.push(`<button class="btn ghost sm danger" data-act="key-delete" data-uid="${esc(uid)}" data-id="${esc(k.id)}" data-hint="${esc(hint)}" title="从上游删除这把 API Key">${S().trash}删除</button>`);
+      }
+      const ops = parts.length ? `<div class="gw-ops">${parts.join('')}</div>` : '<span class="hint">—</span>';
       const badge = gw ? ' <span class="tag ok"><span class="p"></span>网关在用</span>'
         : local ? ' <span class="tag accent">本地已保存</span>' : '';
       return `<tr class="${gw ? 'gw-row' : ''}">
@@ -1120,6 +1122,22 @@ async function accountAction(act, uid, btn) {
       await refreshDrawer(uid);
       return;
     }
+    case 'key-delete': {
+      const id = btn.dataset.id || '';
+      const hint = btn.dataset.hint || '';
+      if (!id) { toast('缺少 Key id', 'err'); return; }
+      if (!(await confirmModal('删除上游 API Key', '确认从上游删除这把 API Key（' + (hint || ('#' + id)) + '）？删除后不可恢复；本地保存的记录也会一并清除。', '删除', true))) return;
+      const r = await api(base + '/keys/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (r && r.sudu_required) {
+        openReauthModal(uid, r.message || '删除 API Key 需要先验证身份', {
+          title: '验证身份并删除 API Key', action: 'delete-key', uid: uid, id: id,
+        });
+        return;
+      }
+      toast('已从上游删除 API Key', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
     case 'key-clear': {
       if (!(await confirmModal('解除绑定', '只清除服务器里保存的 Key，不会删除上游的 Key。解除后该账号无法用于推理，确认继续？', '解除', true))) { await refreshDrawer(uid); return; }
       await api(base + '/key', { method: 'DELETE' }); toast('已解除绑定', 'ok');
@@ -1135,17 +1153,20 @@ async function accountAction(act, uid, btn) {
   else reloadCurrent();
 }
 
-// 二次验证弹窗：创建 API Key 遇 SUDO_REQUIRED 时打开。
+// 二次验证弹窗：创建/删除 API Key 遇 SUDO_REQUIRED 时打开。
 // 官网发码必须过阿里云人机验证（/api/sys/re-auth/code 带 captchaVerifyParam），面板里发不了码；
-// 所以 OTP 方式给「打开官网获取验证码」的跳转，用户在官网拿码后回填，提交后直接验证并创建 Key。
+// 所以 OTP 方式给「打开官网获取验证码」的跳转，用户在官网拿码后回填，提交后直接验证并继续操作。
+// opts: {title, submitText, action:'create-key'|'delete-key', uid, id, msg}
 const SOPHNET_OVERVIEW_URL = 'https://www.sophnet.com/organization/overview';
 function showReauth(uid, msg) { openReauthModal(uid, msg); }
 
-function openReauthModal(uid, msg) {
+function openReauthModal(uid, msg, opts) {
+  opts = opts || {};
+  window.__reauthAction = Object.assign({ action: 'create-key', uid: uid, id: '' }, opts);
   const root = $('overlayRoot');
   root.innerHTML = `<div class="modal-wrap" data-ovl>
     <div class="modal modal-wide reauth-modal">
-      <div class="mhead"><h3>${S().shield}验证身份并创建 API Key</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
+      <div class="mhead"><h3>${S().shield}${esc(opts.title || '验证身份并创建 API Key')}</h3><span style="flex:1"></span><button class="icon-btn" data-ovl-close aria-label="关闭">${S().x}</button></div>
       <div class="mbody" id="reauthModalBody">
         <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}</div></div>
         <div class="empty" style="margin-top:16px"><span class="spin"></span><span>查询可用的验证方式…</span></div>
@@ -1157,6 +1178,8 @@ function openReauthModal(uid, msg) {
 async function reauthLoadOptions(uid, msg) {
   const body = $('reauthModalBody');
   if (!body) return;
+  const ra = window.__reauthAction || {};
+  const submitting = ra.action === 'delete-key' ? '验证并删除 Key' : '验证并创建 Key';
   try {
     const opt = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reauth/options');
     const modes = [];
@@ -1176,14 +1199,15 @@ async function reauthLoadOptions(uid, msg) {
       : '';
     const notes = [];
     if (hasOtp) notes.push(`<div class="notice" style="margin-top:12px">${S().info}<div><b>验证码怎么获取：</b>点下方「打开官网获取验证码」→ 在官网弹出的「验证身份」里点获取验证码（需完成人机验证），收到短信/邮件后回到这里填入。<br>验证码 5 分钟内有效，请不要重复点击获取。</div></div>`);
+    const afterText = ra.action === 'delete-key' ? '验证通过后会自动从上游删除该 Key。' : '验证通过后会自动创建新 Key 并绑定到该账号。';
     body.innerHTML = `
-      <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}。验证通过后会自动创建新 Key 并绑定到该账号。</div></div>
+      <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}。${afterText}</div></div>
       ${modeSel}
       <div class="field" id="reauthInputField"><label id="reauthInputLabel">验证码</label><input id="reauthCode" type="text" autocomplete="one-time-code" placeholder="输入验证码"></div>
       ${hasOtp ? `<div class="row" style="margin-top:4px"><a class="btn sec sm" href="${SOPHNET_OVERVIEW_URL}" target="_blank" rel="noopener">${S().layers}打开官网获取验证码</a><span class="hint" id="reauthTarget"></span></div>` : ''}
       <div class="acts">
         <button class="btn sec" data-ovl-close>取消</button>
-        <button class="btn" data-act="reauth-verify" data-uid="${esc(uid)}" id="reauthSubmit">验证并创建 Key</button>
+        <button class="btn" data-act="reauth-verify" data-uid="${esc(uid)}" id="reauthSubmit">${esc(submitting)}</button>
       </div>
       ${notes.join('')}`;
     const syncMode = () => {
@@ -1204,6 +1228,7 @@ async function reauthLoadOptions(uid, msg) {
 }
 
 async function reauthVerify(uid) {
+  const ra = window.__reauthAction || {};
   const modes = window.__reauthModes || [{ method: 'OTP', channel: 'PHONE' }];
   const sel = $('reauthMode');
   const m = modes[sel ? +sel.value : 0] || modes[0];
@@ -1211,22 +1236,30 @@ async function reauthVerify(uid) {
   if (!val) { toast(m.method === 'PASSWORD' ? '请填登录密码' : '请填验证码', 'err'); return; }
   const body = m.method === 'PASSWORD' ? { method: 'PASSWORD', password: val } : { method: 'OTP', channel: m.channel, code: val };
   const btn = $('reauthSubmit');
+  const label = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
   try {
-    // 一步完成：verify + 创建/绑定 Key。
-    const r = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/key/with-reauth', { method: 'POST', body: JSON.stringify(body) });
-    if (r && r.sudu_required) { toast(r.message || '验证已提交，但创建仍需重新验证', 'err'); return; }
-    if (r && r.api_key) {
+    // 一步完成：verify + 继续操作（创建/绑定 Key 或删除上游 Key）。
+    const path = ra.action === 'delete-key'
+      ? '/panel/api/accounts/' + encodeURIComponent(uid) + '/keys/' + encodeURIComponent(ra.id || '') + '/with-reauth'
+      : '/panel/api/accounts/' + encodeURIComponent(uid) + '/key/with-reauth';
+    const r = await api(path, { method: 'POST', body: JSON.stringify(body) });
+    if (r && r.sudu_required) { toast(r.message || '验证已提交，但操作仍需重新验证', 'err'); return; }
+    if (ra.action === 'delete-key') {
+      toast('验证通过，API Key 已从上游删除', 'ok');
+    } else if (r && r.api_key) {
       const copied = await copyText(r.api_key);
       toast(copied ? '验证通过，Key 已创建并绑定，明文已复制到剪贴板' : '验证通过，Key 已创建并绑定', 'ok');
     }
     window.__reauthModes = null;
+    window.__reauthAction = null;
+    closeOverlay();
     // 回到账号详情并刷新（refreshDrawer 会保持当前 tab）
     await refreshDrawer(drawerUid || uid);
   } catch (e) {
     toast(e.message || '验证失败', 'err');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '验证并创建 Key'; }
+    if (btn) { btn.disabled = false; btn.textContent = label || '验证并创建 Key'; }
   }
 }
 
