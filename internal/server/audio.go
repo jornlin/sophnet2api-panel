@@ -63,6 +63,9 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_api_key", "no account with API Key")
 		return
 	}
+	if tr := traceFrom(r); tr != nil {
+		tr.Model = "tts:" + sophnet.TTSModel
+	}
 	tried := map[string]bool{}
 	var lastErr error
 	for i := 0; i < h.cfg.MaxRotate; i++ {
@@ -104,6 +107,15 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 		}
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "tts:"+sophnet.TTSModel, started, true, 0)
+		if tr := traceFrom(r); tr != nil {
+			tr.Account = accountLabel(acct.UID, acct.Nickname)
+			if tr.TTFBMs == 0 {
+				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
+			}
+			if tr.UpTTFBMs == 0 {
+				tr.UpTTFBMs = time.Since(started).Milliseconds()
+			}
+		}
 		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Content-Length", itoa(len(out)))
 		w.WriteHeader(http.StatusOK)
@@ -137,6 +149,9 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	model := strings.TrimSpace(form.Model)
 	if model == "" {
 		model = sophnet.AudioASRModelDoubao
+	}
+	if tr := traceFrom(r); tr != nil {
+		tr.Model = "asr:" + model
 	}
 	if !h.cfg.Pool.HasAPIKey() {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "no_api_key", "no account with API Key")
@@ -184,6 +199,15 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "asr:"+model, started, true, 0)
+		if tr := traceFrom(r); tr != nil {
+			tr.Account = accountLabel(acct.UID, acct.Nickname)
+			if tr.TTFBMs == 0 {
+				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
+			}
+			if tr.UpTTFBMs == 0 {
+				tr.UpTTFBMs = time.Since(started).Milliseconds()
+			}
+		}
 		if strings.EqualFold(form.ResponseFormat, "text") {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
