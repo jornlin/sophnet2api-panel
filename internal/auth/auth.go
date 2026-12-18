@@ -53,6 +53,7 @@ type Data struct {
 	UID          string `json:"uid"`
 	Nickname     string `json:"nickname,omitempty"`
 	Phone        string `json:"phone,omitempty"`
+	Email        string `json:"email,omitempty"`
 	Token        string `json:"token"`
 	RefreshToken string `json:"refreshToken,omitempty"`
 	// Expires / RefreshExpires 保持 ISO 8601 字符串原样（实测登录响应就是字符串），
@@ -236,6 +237,27 @@ func (a *Auth) RemoveAPIKey(key string) bool {
 		removed = true
 	}
 	return removed
+}
+
+// SetProfile 用用户中心资料回填账号展示字段（昵称/手机号/邮箱，非空才覆盖）。
+func (a *Auth) SetProfile(name, phone, email string) bool {
+	name, phone, email = strings.TrimSpace(name), strings.TrimSpace(phone), strings.TrimSpace(email)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	changed := false
+	if name != "" && a.Nickname != name {
+		a.Nickname = name
+		changed = true
+	}
+	if phone != "" && a.Phone != phone {
+		a.Phone = phone
+		changed = true
+	}
+	if email != "" && a.Email != email {
+		a.Email = email
+		changed = true
+	}
+	return changed
 }
 
 // SetContext 写入登录后补全的组织/项目上下文。

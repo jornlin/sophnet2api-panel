@@ -44,6 +44,7 @@ type Status struct {
 	UID         string    `json:"uid"`
 	Nickname    string    `json:"nickname,omitempty"`
 	Phone       string    `json:"phone,omitempty"`
+	Email       string    `json:"email,omitempty"`
 	OrgID       string    `json:"org_id,omitempty"`
 	ProjectID   string    `json:"project_id,omitempty"`
 	HasAPIKey   bool      `json:"has_api_key,omitempty"`
@@ -594,6 +595,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		UID:         uid,
 		Nickname:    e.a.Nickname,
 		Phone:       e.a.Phone,
+		Email:       e.a.Email,
 		OrgID:       e.a.OrgID,
 		ProjectID:   e.a.ProjectID,
 		HasAPIKey:   e.a.APIKeyValue() != "",
