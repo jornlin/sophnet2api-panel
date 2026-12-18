@@ -1,4 +1,4 @@
-// gate.go 出站闸门 + 生图（SophNet 兼容符号）。
+// gate.go 生图调用（/v1/images/generations 与 /v1/images/edits）。
 package sophnet
 
 import (
@@ -7,16 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
 )
-
-// WaitGateUntil 兼容旧签名：SophNet 无全局排队闸门，直接返回。
-func (c *Client) WaitGateUntil(ctx context.Context, deadline time.Time) { _ = ctx; _ = deadline }
-
-// WaitSendSlot 兼容旧签名：最小出站间隔（空实现）。
-func (c *Client) WaitSendSlot(ctx context.Context) { _ = ctx }
 
 func asAuth(acct interface{}) *auth.Auth {
 	if a, ok := acct.(*auth.Auth); ok {

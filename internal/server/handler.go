@@ -523,13 +523,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	tried := map[string]bool{}
 	var lastErr error
-	// 整个请求共享一个闸门预算：否则每次 WaitGate 各自 30s，MaxRotate×重试
-	// 能把首字节拖到几分钟。
-	gateDeadline := time.Now().Add(30 * time.Second)
 	for i := 0; i < h.cfg.MaxRotate; i++ {
-		// 网关级限流闸门：上游按频率打回 403/429 时，所有请求在这里排队等一小会儿，
-		// 而不是继续并发撞墙、把批量 403 直接甩给客户端。
-		h.cfg.Upstream.WaitGateUntil(r.Context(), gateDeadline)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -557,16 +551,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			// 重试前也要过闸门：上一次 403 可能刚把全局暂停拉长到几秒。
-			h.cfg.Upstream.WaitGateUntil(r.Context(), gateDeadline)
 			if r.Context().Err() != nil {
 				release() // 名额已占，客户端已断开：必须还回去
-				return
-			}
-			// 全局最小出站间隔：把重启/重连时的并发尖峰摊平，避免上游成批 429。
-			h.cfg.Upstream.WaitSendSlot(r.Context())
-			if r.Context().Err() != nil {
-				release()
 				return
 			}
 			func() {

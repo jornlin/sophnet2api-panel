@@ -127,14 +127,6 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, payload []byt
 		}
 		started := time.Now()
 
-		// 与 chat 一致：闸门 + 最小出站间隔。生图虽慢但同样会触发上游频率限制，
-		// 高并发时不排队会成批吃 429/502（chat 早已用这两道闸门摊平并发尖峰）。
-		h.cfg.Upstream.WaitSendSlot(r.Context())
-		if r.Context().Err() != nil {
-			release()
-			return
-		}
-
 		// 出站、记账、释放都在这个闭包里完成：release 用 defer，panic 也不会漏在途名额
 		// （与 chat 的 attempt 同一写法——顺序 release 遇到 panic 会把名额永久占住）。
 		var out []byte

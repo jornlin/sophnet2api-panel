@@ -1107,7 +1107,7 @@ async function accountAction(act, uid, btn) {
     case 'bal-details': await loadBalanceDetails(uid); return;
     case 'acc-billing-detail': QS.billing = Object.assign(qs('billing', {}), { uid }); closeOverlay(); drawerUid = null; switchView('billing'); return;
   }
-  // 其余账号级动作：刷新抽屉 + 当前列表
+  // 其余账号级动作：刷新账号详情弹窗 + 当前列表
   if (drawerUid === uid) await refreshDrawer(uid);
   else reloadCurrent();
 }
@@ -1308,15 +1308,8 @@ function modCatLabel(c) {
   const hit = MOD_CATS.find(x => x[0] === c);
   return hit ? hit[1] : (c === 'vision' ? '图像理解' : c || '—');
 }
-function modCatOf(m) {
-  // 兼容旧后端（无 category 字段）：从 function 推。
-  if (m.category) return m.category;
-  if (!m.function || m.function === 'sophnet') return 'chat';
-  const map = { 'aigc:IMAGE_GENERATOR': 'image', 'aigc:VIDEO_GENERATOR': 'video', 'aigc:AUDIO_ASR': 'asr', 'aigc:AUDIO_TTS': 'tts' };
-  return map[m.function] || 'chat';
-}
-const MOD_IN_LABEL = { text: '文本', image: '图像', video: '视频', audio: '音频' };
-const MOD_OUT_LABEL = { text: '文本', image: '图像', video: '视频', audio: '音频' };
+function modCatOf(m) { return m.category || 'chat'; }
+const MOD_LABEL = { text: '文本', image: '图像', video: '视频', audio: '音频' };
 // 能力胶囊：分类 + 输入模态 + 输出模态 + 思考 + 倍率。
 function modCaps(m) {
   const cat = modCatOf(m);
@@ -1324,9 +1317,9 @@ function modCaps(m) {
   const catCls = cat === 'chat' ? 'accent' : 'cyan';
   tags.push(`<span class="tag ${catCls}">${esc(modCatLabel(cat))}</span>`);
   const ins = (m.input_modalities || []).filter(x => x !== 'text');
-  const outs = (m.output_modalities || []).map(x => MOD_OUT_LABEL[x] || x);
+  const outs = (m.output_modalities || []).map(x => MOD_LABEL[x] || x);
   // 对话类：输入模态里带图像/视频才算多模态理解；生图/视频/语音类直接标生成方向。
-  if (ins.length) tags.push(`<span class="tag">识${ins.map(x => MOD_IN_LABEL[x] || x).join('·')}</span>`);
+  if (ins.length) tags.push(`<span class="tag">识${ins.map(x => MOD_LABEL[x] || x).join('·')}</span>`);
   if (cat !== 'chat' && outs.length) tags.push(`<span class="tag ok">${outs.join('·')}</span>`);
   if (cat === 'embedding') tags.push('<span class="tag">文本向量</span>');
   if (m.thinking && m.thinking !== 'disabled') tags.push('<span class="tag warn">思考</span>');
