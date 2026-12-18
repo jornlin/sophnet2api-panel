@@ -141,6 +141,7 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reward/exchange", p.withAuth(p.accountRewardExchange))
 	p.mux.HandleFunc("GET /panel/api/services", p.withAuth(p.servicesView))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
+	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingAll))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
 
@@ -1611,6 +1612,94 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"uid": uid, "begin": begin, "end": end, "billing": b,
 		"projects": billingProjects(b),
+	})
+}
+
+// billingAll 全账号区间账单汇总：?begin=&end=（缺省上月初~今天）。
+// 每个账号一条（cost/tokens/projects/days 日序列），顶层合计给页面顶部汇总卡。
+func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
+	begin := r.URL.Query().Get("begin")
+	end := r.URL.Query().Get("end")
+	if begin == "" || end == "" {
+		now := time.Now()
+		end = now.Format("2006-01-02")
+		begin = now.AddDate(0, -1, 0).Format("2006-01-02")
+	}
+	type dayRow struct {
+		Date   string  `json:"date"`
+		Cost   float64 `json:"cost"`
+		Tokens int64   `json:"tokens"`
+	}
+	type acctRow struct {
+		UID      string   `json:"uid"`
+		Nickname string   `json:"nickname,omitempty"`
+		Cost     float64  `json:"cost"`
+		Estimate float64  `json:"estimate"`
+		Tokens   int64    `json:"tokens"`
+		Projects int      `json:"projects"`
+		Days     []dayRow `json:"days"`
+		Error    string   `json:"error,omitempty"`
+	}
+	rows := make([]acctRow, 0)
+	var totalCost, totalEst float64
+	var totalTokens int64
+	totalProjects := 0
+	// 全部账号共享同一套日期轴（以第一个成功拉到的账号为准）
+	var dates []string
+	for _, st := range p.cfg.Pool.List() {
+		a := p.cfg.Pool.AuthByUID(st.UID)
+		if a == nil {
+			continue
+		}
+		row := acctRow{UID: st.UID, Nickname: st.Nickname}
+		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+			row.Error = publicErr(err)
+			rows = append(rows, row)
+			continue
+		}
+		b, err := p.cfg.Upstream.BillingOf(a.TokenValue(), a.OrgID, begin, end)
+		if err != nil {
+			row.Error = publicErr(err)
+			rows = append(rows, row)
+			continue
+		}
+		if b == nil {
+			rows = append(rows, row)
+			continue
+		}
+		row.Cost = b.CurrentMonthFee
+		row.Estimate = b.EstimateMonthFee
+		row.Projects = len(b.Projects)
+		if dates == nil {
+			dates = b.Dates
+		}
+		row.Days = make([]dayRow, 0, len(b.Dates))
+		for i, dt := range b.Dates {
+			var c float64
+			if i < len(b.TotalCost) {
+				c = b.TotalCost[i]
+			}
+			var tk int64
+			if i < len(b.TotalToken) {
+				tk = b.TotalToken[i]
+			}
+			row.Tokens += tk
+			row.Days = append(row.Days, dayRow{Date: dt, Cost: c, Tokens: tk})
+		}
+		totalCost += row.Cost
+		totalEst += row.Estimate
+		totalTokens += row.Tokens
+		totalProjects += row.Projects
+		rows = append(rows, row)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"begin": begin, "end": end,
+		"dates":    dates,
+		"accounts": rows,
+		"summary": map[string]any{
+			"accounts": len(rows), "cost": totalCost, "estimate": totalEst,
+			"tokens": totalTokens, "projects": totalProjects,
+		},
 	})
 }
 

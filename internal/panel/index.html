@@ -203,6 +203,11 @@ td.right, th.right { text-align: right; }
 /* 账号详情弹窗：更宽 + 双列布局 */
 .modal.modal-wide.acc-modal { width: min(980px, 94vw); height: min(760px, 90vh); }
 .modal.modal-wide.bal-modal { width: min(860px, 94vw); height: min(680px, 88vh); }
+.modal.modal-wide.bill-modal { width: min(920px, 94vw); height: min(760px, 90vh); }
+.bill-modal .stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.bill-modal .stat { padding: 10px 12px; }
+.bill-modal .stat .v { font-size: 17px; margin-top: 3px; }
+.bill-modal .stat .d { font-size: 11px; }
 .bal-modal .stats { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .bal-modal .stats:has(> .stat:nth-child(5):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bal-modal .stat { padding: 10px 12px; }
