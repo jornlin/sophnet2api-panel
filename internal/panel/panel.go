@@ -141,6 +141,11 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/withdraw", p.withAuth(p.accountCheckinWithdraw))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/checkin/transactions", p.withAuth(p.accountCheckinTxns))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reward/exchange", p.withAuth(p.accountRewardExchange))
+	p.mux.HandleFunc("GET /panel/api/invite", p.withAuth(p.inviteAll))
+	p.mux.HandleFunc("POST /panel/api/checkin/do-all", p.withAuth(p.checkinDoAll))
+	p.mux.HandleFunc("POST /panel/api/checkin/task/claim-all", p.withAuth(p.checkinClaimAll))
+	p.mux.HandleFunc("POST /panel/api/checkin/withdraw-all", p.withAuth(p.checkinWithdrawAll))
+	p.mux.HandleFunc("POST /panel/api/reward/exchange-all", p.withAuth(p.rewardExchangeAll))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing", p.withAuth(p.accountBilling))
 	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingAll))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
@@ -1728,6 +1733,303 @@ func (p *Panel) accountRewardExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
+}
+
+// inviteAllRow 全局邀请奖励页的每账号行：签到 + 邀请汇总（不含明细列表）。
+type inviteAllRow struct {
+	UID              string  `json:"uid"`
+	Nickname         string  `json:"nickname,omitempty"`
+	InviteCode       string  `json:"invite_code,omitempty"`
+	TotalInviteCount int     `json:"total_invite_count"`
+	MonthInviteCount int     `json:"month_invite_count"`
+	RechargeCount    int     `json:"recharge_count"`
+	TotalReward      float64 `json:"total_reward_amount"`
+	CurrentReward    float64 `json:"current_reward_amount"`
+	TokenBalance     int64   `json:"token_balance"`
+	TotalEarned      int64   `json:"total_earned"`
+	TotalWithdrawn   int64   `json:"total_withdrawn"`
+	TodayCheckedIn   bool    `json:"today_checked_in"`
+	ContinuousDays   int     `json:"continuous_days"`
+	TotalCheckInDays int     `json:"total_checkin_days"`
+	ClaimableTasks   int     `json:"claimable_tasks"`
+	ClaimableReward  int64   `json:"claimable_reward"`
+	Error            string  `json:"error,omitempty"`
+}
+
+// inviteAll 全账号邀请/签到汇总（列表页用）。
+func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
+	rows := make([]inviteAllRow, 0)
+	var sumTotReward, sumCurReward float64
+	var sumToken, sumEarned, sumWithdrawn, sumClaimReward int64
+	var sumTotalInvite, sumMonthInvite, sumRecharge, sumClaimTasks, sumCheckinAcc, sumTodayChecked, sumCurRewardAcc, sumTokenAcc int
+	for _, st := range p.cfg.Pool.List() {
+		a := p.cfg.Pool.AuthByUID(st.UID)
+		if a == nil {
+			continue
+		}
+		row := inviteAllRow{UID: st.UID, Nickname: st.Nickname}
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			row.Error = publicErr(err)
+			rows = append(rows, row)
+			continue
+		}
+		inv, invErr := p.cfg.Upstream.InviteInfoOf(a.TokenValue(), 1, 1)
+		chk, chkErr := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
+		if invErr != nil && chkErr != nil {
+			row.Error = publicErr(invErr)
+			rows = append(rows, row)
+			continue
+		}
+		if invErr == nil && inv != nil {
+			row.InviteCode = inv.InviteCode
+			row.TotalInviteCount = inv.TotalInviteCount
+			row.MonthInviteCount = inv.MonthInviteCount
+			row.RechargeCount = inv.RechargeCount
+			row.TotalReward = inv.TotalRewardAmount
+			row.CurrentReward = inv.CurrentRewardAmt
+			sumTotalInvite += inv.TotalInviteCount
+			sumMonthInvite += inv.MonthInviteCount
+			sumRecharge += inv.RechargeCount
+			sumTotReward += inv.TotalRewardAmount
+			sumCurReward += inv.CurrentRewardAmt
+			if inv.CurrentRewardAmt > 0 {
+				sumCurRewardAcc++
+			}
+		} else {
+			row.Error = publicErr(invErr)
+		}
+		if chkErr == nil && chk != nil {
+			ci := chk.CheckIn
+			row.TokenBalance = ci.TokenBalance
+			row.TotalEarned = ci.TotalEarned
+			row.TotalWithdrawn = ci.TotalWithdrawn
+			row.TodayCheckedIn = ci.TodayCheckedIn
+			row.ContinuousDays = ci.CurrentContinuousDays
+			row.TotalCheckInDays = ci.TotalCheckInDays
+			for _, t := range chk.DailyTasks.Tasks {
+				if t.Completed && !t.Rewarded {
+					row.ClaimableTasks++
+					row.ClaimableReward += t.RewardTokens
+				}
+			}
+			sumToken += ci.TokenBalance
+			sumEarned += ci.TotalEarned
+			sumWithdrawn += ci.TotalWithdrawn
+			sumCheckinAcc++
+			if ci.TodayCheckedIn {
+				sumTodayChecked++
+			}
+			if ci.TokenBalance > 0 {
+				sumTokenAcc++
+			}
+			sumClaimTasks += row.ClaimableTasks
+			sumClaimReward += row.ClaimableReward
+		} else if row.Error == "" {
+			row.Error = publicErr(chkErr)
+		}
+		rows = append(rows, row)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"accounts": rows,
+		"summary": map[string]any{
+			"accounts":            len(rows),
+			"total_invite_count":  sumTotalInvite,
+			"month_invite_count":  sumMonthInvite,
+			"recharge_count":      sumRecharge,
+			"total_reward":        sumTotReward,
+			"current_reward":      sumCurReward,
+			"token_balance":       sumToken,
+			"total_earned":        sumEarned,
+			"total_withdrawn":     sumWithdrawn,
+			"claimable_tasks":     sumClaimTasks,
+			"claimable_reward":    sumClaimReward,
+			"checkin_accounts":    sumCheckinAcc,
+			"today_checked":       sumTodayChecked,
+			"cur_reward_accounts": sumCurRewardAcc,
+			"token_accounts":      sumTokenAcc,
+		},
+	})
+}
+
+// batchResult 批量操作的一行结果。
+type batchResult struct {
+	UID      string  `json:"uid"`
+	Nickname string  `json:"nickname,omitempty"`
+	OK       bool    `json:"ok"`
+	Message  string  `json:"message,omitempty"`
+	Amount   int64   `json:"amount,omitempty"`
+	Count    int     `json:"count,omitempty"`
+	Reward   float64 `json:"reward,omitempty"`
+}
+
+// runBatch 对全账号执行 fn，返回汇总 + 每账号明细。
+func (p *Panel) runBatch(w http.ResponseWriter, fn func(a *auth.Auth, st pool.Status) batchResult) {
+	rows := make([]batchResult, 0)
+	okCnt, errCnt := 0, 0
+	var sumAmount int64
+	var sumReward float64
+	for _, st := range p.cfg.Pool.List() {
+		a := p.cfg.Pool.AuthByUID(st.UID)
+		if a == nil {
+			continue
+		}
+		r := fn(a, st)
+		r.UID = st.UID
+		r.Nickname = st.Nickname
+		rows = append(rows, r)
+		if r.OK {
+			okCnt++
+		} else {
+			errCnt++
+		}
+		sumAmount += r.Amount
+		sumReward += r.Reward
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": okCnt, "failed": errCnt, "total": len(rows),
+		"amount": sumAmount, "reward": sumReward,
+		"results": rows,
+	})
+}
+
+// checkinDoAll 全部账号今日签到（已签到的跳过，不计失败）。
+func (p *Panel) checkinDoAll(w http.ResponseWriter, r *http.Request) {
+	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		w0, err := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
+		if err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if w0.CheckIn.TodayCheckedIn {
+			return batchResult{OK: true, Message: "今日已签到，跳过"}
+		}
+		res, err := p.cfg.Upstream.CheckinDo(a.TokenValue())
+		if err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		r := batchResult{OK: true, Message: "签到成功", Amount: pickReward(res, w0.CheckIn.TodayPotentialReward.TotalReward)}
+		return r
+	})
+}
+
+// pickReward 从签到响应里提取实际发放的 Token（拿不到则回退到预估）。
+func pickReward(res map[string]any, fallback int64) int64 {
+	if res != nil {
+		for _, k := range []string{"totalReward", "rewardTokens", "reward", "tokenAmount", "tokens"} {
+			if v, ok := asFloatAny(res[k]); ok && v > 0 {
+				return int64(v)
+			}
+		}
+		if ci, ok := res["checkIn"].(map[string]any); ok {
+			if v, ok := asFloatAny(ci["totalReward"]); ok && v > 0 {
+				return int64(v)
+			}
+		}
+	}
+	return fallback
+}
+
+// asFloatAny 把 JSON 数字/字符串转 float64。
+func asFloatAny(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case string:
+		if x == "" {
+			return 0, false
+		}
+		var f float64
+		if err := json.Unmarshal([]byte(x), &f); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
+}
+
+// checkinClaimAll 全部账号领取可领取的每日任务奖励。
+func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
+	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		w0, err := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
+		if err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		claimed, amount := 0, int64(0)
+		for _, t := range w0.DailyTasks.Tasks {
+			if !t.Completed || t.Rewarded {
+				continue
+			}
+			if _, err := p.cfg.Upstream.CheckinTaskClaim(a.TokenValue(), t.TaskKey); err != nil {
+				continue
+			}
+			claimed++
+			amount += t.RewardTokens
+		}
+		if claimed == 0 {
+			return batchResult{OK: true, Message: "暂无可领取任务", Count: 0}
+		}
+		return batchResult{OK: true, Message: "已领取 " + strconv.Itoa(claimed) + " 个任务", Count: claimed, Amount: amount}
+	})
+}
+
+// checkinWithdrawAll 全部账号 Token 提现到余额（无可提现的跳过）。
+func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
+	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		w0, err := p.cfg.Upstream.CheckinWelfareOf(a.TokenValue())
+		if err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if w0.CheckIn.TokenBalance <= 0 {
+			return batchResult{OK: true, Message: "无可提现 Token，跳过"}
+		}
+		bal := w0.CheckIn.TokenBalance
+		if _, err := p.cfg.Upstream.CheckinWithdraw(a.TokenValue()); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		return batchResult{OK: true, Message: "已提现", Amount: bal}
+	})
+}
+
+// rewardExchangeAll 全部账号把可兑换奖励金兑换到余额或充值卡（body: {type}；无可兑换的跳过）。
+func (p *Panel) rewardExchangeAll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Type string `json:"type"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+	typ := "exchange-to-balance"
+	if in.Type == "prepaid-card" {
+		typ = "exchange-to-prepaid-card"
+	}
+	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		inv, err := p.cfg.Upstream.InviteInfoOf(a.TokenValue(), 1, 1)
+		if err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if inv.CurrentRewardAmt <= 0 {
+			return batchResult{OK: true, Message: "无可兑换奖励金，跳过"}
+		}
+		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if _, err := p.cfg.Upstream.RewardExchange(a.TokenValue(), a.OrgID, inv.CurrentRewardAmt, typ); err != nil {
+			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		return batchResult{OK: true, Message: "已兑换 ¥" + strconv.FormatFloat(inv.CurrentRewardAmt, 'f', 2, 64), Reward: inv.CurrentRewardAmt}
+	})
 }
 
 // accountBilling 拉账号的月度账单（日费用/日 token 趋势）。?begin=&end= 必填（yyyy-MM-dd）。

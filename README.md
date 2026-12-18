@@ -146,7 +146,7 @@ docker compose up -d --build
   - **资料**：账号密码（保存/查看/复制/清除）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入 / 短信登录（暂不可用） / 密码登录（暂不可用）
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）
-- **邀请奖励**：签到领 Token（今日签到、连续/累计天数、里程碑、本月日历、每日任务领取、Token 提现、流水）+ 邀请（邀请码/SOPHTEAM 邀请链接、推荐与奖励金统计、邀请记录、充值卡、奖励金兑换到余额或充值卡）
+- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，弹出每账号结果明细）；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词/账号/模型/结果/时间区间）+ 排序 + 分页，指标卡，单条详情
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
@@ -181,6 +181,11 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/checkin/withdraw` | Token 提现到余额 |
 | GET | `/panel/api/accounts/{uid}/checkin/transactions?page=&size=` | Token 流水 |
 | POST | `/panel/api/accounts/{uid}/reward/exchange` | 奖励金兑换（`{amount, type:balance|prepaid-card}`） |
+| GET | `/panel/api/invite` | 全账号邀请 + 签到汇总（每账号行的邀请统计/签到状态/可提现 Token/可领取任务/可兑换奖励金 + 顶层合计） |
+| POST | `/panel/api/checkin/do-all` | 批量签到（已签到账号跳过；返回成功/失败与每账号结果） |
+| POST | `/panel/api/checkin/task/claim-all` | 批量领取可领取的每日任务奖励 |
+| POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（无可提现账号跳过） |
+| POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；无可兑换账号跳过） |
 | POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 日序列 + 顶层合计） |
