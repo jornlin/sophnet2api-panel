@@ -167,6 +167,11 @@ function fmtTimeSec(s) {
   const p = n => String(n).padStart(2, '0');
   return fmtTime(s) + ':' + p(d.getSeconds());
 }
+// fmtSec 毫秒 → 秒（保留 1 位小数）；null/NaN → '—'。
+function fmtSec(ms) {
+  if (ms == null || isNaN(ms)) return '—';
+  return (Number(ms) / 1000).toFixed(1) + ' s';
+}
 function fmtUptime(sec) {
   if (sec == null) return '—';
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
@@ -454,7 +459,7 @@ async function viewOverview(root) {
       </div>
       <div class="box">
         <header><h3>${S().clock}最近请求</h3><span class="grow"></span><button class="btn ghost sm" data-go="requests">查看全部</button></header>
-        <div class="tbl-wrap">${(reqs && reqs.entries && reqs.entries.length) ? `<table><tbody>${reqs.entries.slice(0, 8).map(e => `<tr><td class="mono">${esc((e.time || '').slice(11, 19))}</td><td class="mono">${esc(e.model || '—')}</td><td><span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || e.outcome || '—'}</span></td><td class="mono right">${e.duration_ms != null ? e.duration_ms + 'ms' : '—'}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无请求记录</span></div>`}</div>
+        <div class="tbl-wrap">${(reqs && reqs.entries && reqs.entries.length) ? `<table><tbody>${reqs.entries.slice(0, 8).map(e => `<tr><td class="mono">${esc((e.time || '').slice(11, 19))}</td><td class="mono">${esc(e.model || '—')}</td><td><span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || e.outcome || '—'}</span></td><td class="mono right">${e.duration_ms != null ? fmtSec(e.duration_ms) : '—'}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无请求记录</span></div>`}</div>
       </div>
     </div>
     <div class="box">
@@ -702,7 +707,7 @@ function selfTestResultHTML(r) {
   const rows = [
     ['类型', (SELFTEST_KINDS.find(k => k[0] === r.kind) || ['', r.kind || ''])[1]],
     ['模型', r.model || '—'],
-    ['耗时', r.latency_ms != null ? r.latency_ms + ' ms' : '—'],
+    ['耗时', r.latency_ms != null ? fmtSec(r.latency_ms) : '—'],
     ['状态码', r.status ? String(r.status) : '—'],
   ];
   if (r.reply) rows.push(['回复', r.reply]);
@@ -1454,7 +1459,7 @@ async function viewUsage(root) {
     { key: 'prompt_tokens', label: 'Prompt', sortable: true, right: true, mono: true, render: x => fmtNum(x.prompt_tokens) },
     { key: 'completion_tokens', label: 'Completion', sortable: true, right: true, mono: true, render: x => fmtNum(x.completion_tokens) },
     { key: 'total_tokens', label: '合计', sortable: true, right: true, mono: true, render: x => fmtNum(x.total_tokens) },
-    { key: 'avg_latency_ms', label: '平均延迟', sortable: true, right: true, mono: true, render: x => x.avg_latency_ms ? Math.round(x.avg_latency_ms) + ' ms' : '—' },
+    { key: 'avg_latency_ms', label: '平均延迟', sortable: true, right: true, mono: true, render: x => x.avg_latency_ms ? fmtSec(x.avg_latency_ms) : '—' },
     { key: 'life', label: '累计(全历史)', right: true, mono: true, render: x => x.life ? fmtNum(x.life.total_tokens) : '—' },
     { key: 'last_ok', label: '最近成功', sortable: true, sortVal: x => x.last_ok || '', render: x => x.last_ok ? esc(fmtTime(x.last_ok)) : '—' },
   ] : [
@@ -1484,7 +1489,7 @@ async function viewUsage(root) {
       ${statCard('Prompt Tokens', fmtNum(t.prompt_tokens || 0), '', '', 'chart')}
       ${statCard('Completion Tokens', fmtNum(t.completion_tokens || 0), '', '', 'chart')}
       ${statCard('合计 Tokens', fmtNum(t.total_tokens || 0), 'accent', '', 'chart')}
-      ${statCard('平均延迟', t.avg_latency_ms ? Math.round(t.avg_latency_ms) + ' ms' : '—', '', t.avg_tokens_per_second ? '吐字 ' + t.avg_tokens_per_second.toFixed(1) + ' t/s' : '', 'clock')}
+      ${statCard('平均延迟', t.avg_latency_ms ? fmtSec(t.avg_latency_ms) : '—', '', t.avg_tokens_per_second ? '吐字 ' + t.avg_tokens_per_second.toFixed(1) + ' t/s' : '', 'clock')}
       ${statCard('≈费用', t.credits ? fmtMoney(t.credits) : '—', '', '按模型目录价估算', 'money')}
     </div>
     <div class="grid-2">
@@ -1556,7 +1561,7 @@ async function viewRequests(root) {
   }
   $('reqStats').innerHTML = statCard('进程内请求', fmtNum(m.completed || 0), '', '成功 ' + fmtNum(m.succeeded || 0) + ' · 失败 ' + fmtNum(m.failed || 0) + '（自进程启动）', 'pulse') +
     statCard('成功率', m.success_rate != null && m.completed ? Math.round(m.success_rate * 100) + '%' : '—', m.success_rate >= 0.95 ? 'ok' : (m.completed && m.success_rate < 0.8 ? 'bad' : ''), 'HTTP ' + (m.http_success_rate != null && m.completed ? Math.round(m.http_success_rate * 100) + '%' : '—'), 'check') +
-    statCard('平均耗时', m.avg_duration_ms ? Math.round(m.avg_duration_ms) + ' ms' : '—', '', '', 'clock') +
+    statCard('平均耗时', m.avg_duration_ms ? fmtSec(m.avg_duration_ms) : '—', '', '', 'clock') +
     statCard('在途', fmtNum(m.in_flight || 0), '', '', 'refresh') +
     statCard('归档', (m.archive && m.archive.enabled) ? fmtNum(m.archive.files || 0) + ' 文件' : '关闭', '', (m.archive && m.archive.enabled) ? fmtNum(m.archive.bytes || 0) + ' B' : '仅内存', 'box');
   const accDl = $('reqAccList'), modDl = $('reqModList');
@@ -1570,8 +1575,8 @@ async function viewRequests(root) {
     { key: 'account', label: '账号', sortable: true, hint: true, render: e => `<span class="nowrap">${hl(e.account || '—', st.q)}</span>` },
     { key: 'status', label: '状态码', sortable: true, right: true, mono: true, render: e => `<span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || '—'}</span>` },
     { key: 'outcome', label: '结果', render: e => `<span class="tag ${e.ok ? 'ok' : 'warn'}">${esc(e.outcome || '—')}</span>` },
-    { key: 'duration', label: '耗时', sortable: true, right: true, mono: true, render: e => e.duration_ms != null ? `<span class="nowrap">${e.duration_ms} ms</span>` : '—' },
-    { key: 'ttfb', label: 'TTFB', sortable: true, right: true, mono: true, render: e => e.ttfb_ms ? `<span class="nowrap">${e.ttfb_ms} ms</span>` : '—' },
+    { key: 'duration', label: '耗时', sortable: true, right: true, mono: true, render: e => e.duration_ms != null ? `<span class="nowrap">${fmtSec(e.duration_ms)}</span>` : '—' },
+    { key: 'ttfb', label: 'TTFB', sortable: true, right: true, mono: true, render: e => e.ttfb_ms ? `<span class="nowrap">${fmtSec(e.ttfb_ms)}</span>` : '—' },
     { key: 'total_tokens', label: 'Tokens 入/出', sortable: true, right: true, mono: true, render: e => e.prompt_tokens != null ? `<span class="nowrap">${fmtNum(e.prompt_tokens)} / ${fmtNum(e.completion_tokens || 0)}</span>` : '—' },
     { key: 'ops', label: '', right: true, render: e => (e.total_tokens || e.attempts || e.has_credit || e.cache_hit_tokens || e.tool_calls || e.client_ip) ? `<button class="btn ghost sm" data-act="req-detail" data-exp="${esc(e.time + '|' + (e.request_id || ''))}">详情</button>` : '' },
   ];
@@ -1587,8 +1592,8 @@ function showReqDetail(key) {
   const rows = [
     ['请求 ID', e.request_id], ['时间', fmtTimeSec(e.time)], ['路径', e.path],
     ['账号', e.account], ['模型', e.model], ['HTTP 状态', e.status], ['结果', e.outcome],
-    ['总耗时', e.duration_ms != null ? e.duration_ms + ' ms' : ''], ['TTFB', e.ttfb_ms ? e.ttfb_ms + ' ms' : ''],
-    ['上游 TTFB', e.upstream_ttfb_ms ? e.upstream_ttfb_ms + ' ms' : ''], ['重试次数', e.attempts],
+    ['总耗时', e.duration_ms != null ? fmtSec(e.duration_ms) : ''], ['TTFB', e.ttfb_ms ? fmtSec(e.ttfb_ms) : ''],
+    ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''], ['重试次数', e.attempts],
     ['Prompt Tokens', e.prompt_tokens], ['Completion Tokens', e.completion_tokens], ['Total Tokens', e.total_tokens],
     ['缓存命中', e.cache_hit_tokens], ['缓存未命中', e.cache_miss_tokens],
     ['费用', e.has_credit || e.credit ? fmtMoney(e.credit) : '—'],
