@@ -915,6 +915,8 @@ func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, error) {
 	}
 	deleted, failed := 0, 0
 	sudoRequired := false
+	// deletedIDs 记录真正删掉的 Key 打码值/ID，用于只清理对应的本地明文（没删掉的旧 Key 保留本地明文）。
+	deletedIDs := map[string]bool{}
 	for i := range list {
 		if i > 0 {
 			time.Sleep(keyDeleteDelay)
@@ -927,21 +929,31 @@ func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, error) {
 			failed++
 			continue // 删不掉不中断，继续尝试后面的 Key
 		}
+		deletedIDs[list[i].ID] = true
 		deleted++
 	}
-	// 本地已存的明文：若对应的上游 Key 已被删除（deleted>0 且本次列表里全部失败为 0）才清理；
-	// 否则保留旧明文，作为新 Key 创建失败时的保底。
 	oldLocal := a.APIKeyValue()
-	if deleted > 0 && failed == 0 {
-		a.SetAPIKey("")
-		for _, k := range a.APIKeysSnapshot() {
-			a.RemoveAPIKey(k)
+	if deleted > 0 {
+		// 只移除「上游已确认删除」的本地明文；没删掉的旧 Key 仍保留（供查看/复用）。
+		for i := range list {
+			if !deletedIDs[list[i].ID] || list[i].Key == "" {
+				continue
+			}
+			for _, k := range a.APIKeysSnapshot() {
+				if k != "" && maskKey(k) == list[i].Key {
+					a.RemoveAPIKey(k)
+				}
+			}
+			if a.APIKeyValue() != "" && maskKey(a.APIKeyValue()) == list[i].Key {
+				a.SetAPIKey("")
+			}
 		}
 		if err := a.SaveAtomic(); err != nil {
 			return "", deleted, failed, &keyRebuildError{status: http.StatusInternalServerError, msg: "旧 Key 已删除但本地解绑保存失败: " + err.Error()}
 		}
 		time.Sleep(keyCreateDelay)
 	}
+
 	key, err := p.cfg.Upstream.CreateAccountKey(a.TokenValue(), a.ProjectID)
 	if err != nil {
 		var be *sophnet.BusinessError

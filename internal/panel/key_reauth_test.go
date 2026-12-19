@@ -123,7 +123,7 @@ func TestAccountCreateKeyDeletesOldFirst(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/apikey"):
 			order = append(order, "list")
-			w.Write([]byte(`{"status":0,"result":{"list":[{"id":"11","apikey":"scak****1111"},{"id":"22","apikey":"scak****2222"}]}}`))
+			w.Write([]byte(`{"status":0,"result":{"list":[{"id":"11","apikey":"scak****0000"},{"id":"22","apikey":"scak****2222"}]}}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/projects/apikey/"):
 			order = append(order, "del:"+strings.TrimPrefix(r.URL.Path, "/api/projects/apikey/"))
 			w.Write([]byte(`{"status":0,"result":null}`))
