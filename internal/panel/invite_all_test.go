@@ -152,37 +152,37 @@ func TestInviteOverviewAndBatchOps(t *testing.T) {
 		t.Errorf("summary: %+v", s)
 	}
 
-	// 2) 批量签到：只对未签到账号 1 调 do
-	rec = doPanel(t, p, http.MethodPost, "/panel/api/checkin/do-all", "{}")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("do-all: %d %s", rec.Code, rec.Body.String())
+	// 2) 批量签到：只对未签到账号 1 调 do（异步任务 + 进度轮询）
+	pv := doBatch(t, p, "/panel/api/checkin/do-all", "{}")
+	if pv.Total != 2 || pv.Done != 2 || !pv.Finished {
+		t.Fatalf("do-all progress: %+v", pv)
 	}
 	if len(doCalls) != 1 || doCalls[0] != "1" {
 		t.Errorf("do calls = %v", doCalls)
 	}
 
 	// 3) 批量领取任务：只对账号 1 的 interact_3min
-	rec = doPanel(t, p, http.MethodPost, "/panel/api/checkin/task/claim-all", "{}")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("claim-all: %d %s", rec.Code, rec.Body.String())
+	pv = doBatch(t, p, "/panel/api/checkin/task/claim-all", "{}")
+	if pv.Total != 2 || pv.Done != 2 {
+		t.Fatalf("claim-all progress: %+v", pv)
 	}
 	if len(claimKeys) != 1 || claimKeys[0] != "1:interact_3min" {
 		t.Errorf("claim keys = %v", claimKeys)
 	}
 
 	// 4) 批量提现：只对账号 1（有 token）
-	rec = doPanel(t, p, http.MethodPost, "/panel/api/checkin/withdraw-all", "{}")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("withdraw-all: %d %s", rec.Code, rec.Body.String())
+	pv = doBatch(t, p, "/panel/api/checkin/withdraw-all", "{}")
+	if pv.Total != 2 || pv.Done != 2 {
+		t.Fatalf("withdraw-all progress: %+v", pv)
 	}
 	if len(withdrawCalls) != 1 || withdrawCalls[0] != "1" {
 		t.Errorf("withdraw calls = %v", withdrawCalls)
 	}
 
 	// 5) 批量兑换：只对账号 1（可兑换 12.5）
-	rec = doPanel(t, p, http.MethodPost, "/panel/api/reward/exchange-all", `{"type":"balance"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("exchange-all: %d %s", rec.Code, rec.Body.String())
+	pv = doBatch(t, p, "/panel/api/reward/exchange-all", `{"type":"balance"}`)
+	if pv.Total != 2 || pv.Done != 2 {
+		t.Fatalf("exchange-all progress: %+v", pv)
 	}
 	if exchangeCalls != 1 || len(exchangeTypes) != 1 || exchangeTypes[0] != "exchange-to-balance" || exchangeAmounts[0] != 12.5 {
 		t.Errorf("exchange calls=%d types=%v amounts=%v", exchangeCalls, exchangeTypes, exchangeAmounts)

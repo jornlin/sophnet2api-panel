@@ -93,6 +93,70 @@ function toast(msg, kind) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 3600);
 }
 
+/* ── 批量任务进度条（全局，轮询 /panel/api/batch/progress） ────────── */
+let __batchTimer = null;
+function batchShow(label, total) {
+  const bar = $('batchBar'); if (!bar) return;
+  bar.hidden = false;
+  $('batchLabel').textContent = label || '批量任务';
+  $('batchCount').textContent = '0 / ' + (total || 0);
+  $('batchFill').style.width = '0%';
+  $('batchSub').textContent = '准备中…';
+  const sp = $('batchSpin'); if (sp) sp.style.display = '';
+}
+function batchUpdate(pv) {
+  const bar = $('batchBar'); if (!bar || bar.hidden) return;
+  const pct = pv.total > 0 ? Math.min(100, Math.round((pv.done || 0) * 100 / pv.total)) : 0;
+  $('batchFill').style.width = pct + '%';
+  $('batchCount').textContent = (pv.done || 0) + ' / ' + (pv.total || 0);
+  const parts = [];
+  if (pv.ok) parts.push('成功 ' + pv.ok);
+  if (pv.failed) parts.push('失败 ' + pv.failed);
+  if (pv.skipped) parts.push('跳过 ' + pv.skipped);
+  if (pv.elapsed_ms) parts.push((pv.elapsed_ms / 1000).toFixed(1) + 's');
+  $('batchSub').textContent = parts.join(' · ') || '';
+  const sp = $('batchSpin'); if (sp) sp.style.display = pv.finished ? 'none' : '';
+  if (pv.finished) {
+    const cur = $('batchLabel').textContent.replace(/ · 完成$/, '');
+    $('batchLabel').textContent = (pv.label || cur || '批量任务') + ' · 完成';
+    clearInterval(__batchTimer); __batchTimer = null;
+    setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 4000);
+  }
+}
+function batchError(msg) {
+  const bar = $('batchBar'); if (!bar) return;
+  bar.hidden = false;
+  $('batchLabel').textContent = msg || '批量任务失败';
+  $('batchFill').style.width = '0%';
+  $('batchCount').textContent = '';
+  const sp = $('batchSpin'); if (sp) sp.style.display = 'none';
+  clearInterval(__batchTimer); __batchTimer = null;
+  setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 5000);
+}
+// runBatchTask：触发异步批量接口（POST）→ 轮询进度条直到完成，返回最终进度快照。
+// 响应 {task_id,total,kind} 走进度；若服务端回 {busy:true} 提示并返回 null。
+async function runBatchTask(path, body, label, total) {
+  batchShow(label, total || 0);
+  const start = await api(path, { method: 'POST', body: body || '{}' });
+  if (start && start.busy) { batchError(start.message || '同一类批量任务还在进行中'); toast(start.message || '批量任务还在进行中', 'warn'); return null; }
+  if (!start || !start.task_id) { batchError('批量任务启动失败'); return null; }
+  batchShow(label, start.total || total || 0);
+  const id = start.task_id;
+  return new Promise(resolve => {
+    clearInterval(__batchTimer);
+    const poll = async () => {
+      try {
+        const pv = await api('/panel/api/batch/progress?id=' + encodeURIComponent(id));
+        if (!pv || pv.missing) { clearInterval(__batchTimer); __batchTimer = null; resolve(null); return; }
+        batchUpdate(pv);
+        if (pv.finished) { clearInterval(__batchTimer); __batchTimer = null; resolve(pv); }
+      } catch (e) { clearInterval(__batchTimer); __batchTimer = null; resolve(null); }
+    };
+    poll();
+    __batchTimer = setInterval(poll, 700);
+  });
+}
+
 // copyText 统一复制入口。
 // 面板常通过 http://<局域网IP> 访问，那里不是安全上下文（非 localhost/HTTPS），
 // navigator.clipboard 为 undefined——必须回退到 textarea + execCommand('copy')。
@@ -1175,12 +1239,11 @@ async function accountAction(act, uid, btn) {
       // 未设置 → 一键调上游首次设置随机密码并保存
       const ok = await confirmModal('设置随机密码', '将为该账号调上游「首次设置登录密码」：自动生成随机密码并写入账号文件。是否继续？', '设置', true);
       if (!ok) return;
-      toast('正在设置随机密码…', '');
-      const r = await api('/panel/api/password/first-set-all', { method: 'POST', body: JSON.stringify({ uids: [uid] }) });
-      const row = (r.results || [])[0] || {};
-      if (row.skipped) { toast('跳过：' + (row.note || '已有密码'), 'warn'); }
-      else if (row.ok) { toast('已设置随机密码并保存：' + (row.password || ''), 'ok'); }
-      else { toast('失败：' + (row.error || '未知错误'), 'err'); }
+      const pv = await runBatchTask('/panel/api/password/first-set-all', JSON.stringify({ uids: [uid] }), '设置随机密码');
+      const row = ((pv && pv.results) || [])[0] || {};
+      if (row.skipped) { toast('跳过：' + (row.message || '已有密码'), 'warn'); }
+      else if (row.ok) { toast('已设置随机密码并保存：' + (row.message || ''), 'ok'); }
+      else { toast('失败：' + (row.message || '未知错误'), 'err'); }
       await refreshDrawer(uid);
       reloadCurrent();
       return;
@@ -1188,9 +1251,8 @@ async function accountAction(act, uid, btn) {
     case 'pwd-first-set-all': {
       const ok = await confirmModal('批量首次设置密码', '将为池中尚未设置密码的账号自动生成随机密码并调上游「首次设置密码」，成功后写入账号文件；已有密码的账号自动跳过。是否继续？', '开始', false);
       if (!ok) return;
-      toast('正在批量设置首次密码…', '');
-      const r = await api('/panel/api/password/first-set-all', { method: 'POST', body: '{}' });
-      toast('完成：成功 ' + (r.ok ?? 0) + ' / 跳过 ' + (r.skipped ?? 0) + ' / 失败 ' + (r.failed ?? 0), (r.failed ? 'warn' : 'ok'));
+      const pv = await runBatchTask('/panel/api/password/first-set-all', '{}', '批量首次设置密码');
+      if (pv) toast('完成：成功 ' + (pv.ok ?? 0) + ' / 跳过 ' + (pv.skipped ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'warn' : 'ok'));
       reloadCurrent();
       return;
     }
@@ -2272,16 +2334,18 @@ async function runInviteBatch(op) {
   }
   const path = { do: '/panel/api/checkin/do-all', claim: '/panel/api/checkin/task/claim-all', withdraw: '/panel/api/checkin/withdraw-all', exchange: '/panel/api/reward/exchange-all' }[op];
   if (!path) return;
-  toast('正在执行：' + label + '…', '');
   try {
-    const r = await api(path, { method: 'POST', body: body || '{}' });
-    const fail = r.failed || 0;
-    const ok = r.ok || 0;
-    let msg = '完成：成功 ' + ok + ' / 失败 ' + fail;
-    if (op === 'exchange' && r.reward > 0) msg += '，兑换 ¥' + Number(r.reward).toFixed(2);
-    else if ((op === 'do' || op === 'claim' || op === 'withdraw') && r.amount > 0) msg += '，+' + fmtNum(r.amount) + ' Tokens';
+    const pv = await runBatchTask(path, body || '{}', label);
+    if (!pv) { toast('批量操作失败', 'err'); return; }
+    const rows = pv.results || [];
+    let amount = 0, reward = 0;
+    for (const x of rows) { amount += x.amount || 0; reward += x.reward || 0; }
+    const fail = pv.failed || 0;
+    let msg = '完成：成功 ' + (pv.ok || 0) + ' / 失败 ' + fail + (pv.skipped ? ' / 跳过 ' + pv.skipped : '');
+    if (op === 'exchange' && reward > 0) msg += '，兑换 ¥' + Number(reward).toFixed(2);
+    else if ((op === 'do' || op === 'claim' || op === 'withdraw') && amount > 0) msg += '，+' + fmtNum(amount) + ' Tokens';
     toast(msg, fail ? 'err' : 'ok');
-    showBatchResult(r, label);
+    showBatchResult({ ok: pv.ok || 0, failed: pv.failed || 0, total: pv.total || rows.length, results: rows, reward, amount }, label);
     await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }));
   } catch (e) {
     toast(e.message || '批量操作失败', 'err');
@@ -2725,9 +2789,14 @@ async function dispatchAct(act, btn, uid) {
       const tasks = ((w.dailyTasks && w.dailyTasks.tasks) || []).filter(t => t.completed && !t.rewarded);
       if (!tasks.length) { toast('暂无可领取任务', ''); } else {
         let n = 0, add = 0;
-        for (const t of tasks) {
+        batchShow('领取任务（' + uid + '）', tasks.length);
+        for (let i = 0; i < tasks.length; i++) {
+          const t = tasks[i];
+          batchUpdate({ label: '领取任务（' + uid + '）', total: tasks.length, done: i, ok: n, failed: i - n, finished: false });
           try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/task/claim?taskKey=' + encodeURIComponent(t.taskKey), { method: 'POST', body: '{}' }); n++; add += t.rewardTokens || 0; } catch (e) {}
         }
+        batchUpdate({ label: '领取任务（' + uid + '）', total: tasks.length, done: tasks.length, ok: n, failed: tasks.length - n, finished: true });
+        setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 4000);
         toast(n ? ('已领取 ' + n + ' 个任务，+' + fmtNum(add) + ' Tokens') : '领取失败', n ? 'ok' : 'err');
       }
     } catch (e) { toast(e.message || '领取失败', 'err'); }
@@ -2757,7 +2826,11 @@ async function dispatchAct(act, btn, uid) {
     if (act === 'acc-new') { openAddAccount(); return; }
     if (act === 'acc-clear-filters') { const r = document.querySelector('#viewRoot'); if (r && r._accClear) r._accClear(); return; }
     if (act === 'acc-reload') { reloadCurrent(); return; }
-    if (act === 'acc-refresh-all') { toast('正在刷新全部余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); reloadCurrent(); return; }
+    if (act === 'acc-refresh-all') {
+      const pv = await runBatchTask('/panel/api/balance', '{}', '刷新全部余额');
+      if (pv) toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
+      reloadCurrent(); return;
+    }
     if (act === 'reauth-options') { openReauthModal(uid, '需要二次验证'); return; }
     if (act === 'reauth-verify') { await reauthVerify(uid); return; }
     await accountAction(act, uid, btn); return;
@@ -2785,7 +2858,11 @@ async function dispatchAct(act, btn, uid) {
   }
   if (act === 'bal-flow-reload') { await loadBalanceDetails(uid, 'balFlowBox', 20); return; }
   if (act === 'bal-reload') { __balData = null; __balForce = true; reloadCurrent(); return; }
-  if (act === 'bal-refresh') { toast('正在刷新余额…', ''); const r = await api('/panel/api/balance', { method: 'POST' }); toast('刷新完成：成功 ' + (r.ok ?? '?') + ' / 失败 ' + (r.failed ?? '?'), (r.failed ? 'err' : 'ok')); __balData = null; __balForce = true; reloadCurrent(); return; }
+  if (act === 'bal-refresh') {
+    const pv = await runBatchTask('/panel/api/balance', '{}', '刷新全部余额');
+    if (pv) toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
+    __balData = null; __balForce = true; reloadCurrent(); return;
+  }
   if (act === 'bal-threshold') {
     const cur = btn.dataset.cur || '0';
     const v = await promptModal('设置余额提醒阈值', '输入当余额低于此值时提醒的金额（CNY）', '例如 10', cur);
@@ -2869,6 +2946,7 @@ function initEvents() {
   $('btnRefresh').addEventListener('click', () => reloadCurrent());
   $('btnLogout').addEventListener('click', () => { clearKey(); closeOverlay(); showGate(''); });
   $('btnTheme').addEventListener('click', cycleTheme);
+  const bc = $('batchClose'); if (bc) bc.addEventListener('click', () => { const b = $('batchBar'); if (b) b.hidden = true; });
   $('gateGo').addEventListener('click', tryGate);
   $('gateKey').addEventListener('keydown', e => { if (e.key === 'Enter') tryGate(); });
 }

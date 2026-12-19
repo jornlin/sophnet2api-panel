@@ -388,3 +388,41 @@ func TestTokenStateWindow(t *testing.T) {
 		t.Errorf("empty = %s", got)
 	}
 }
+
+// doBatch 触发一个异步批量任务并轮询到完成，返回最终进度快照（测试用）。
+func doBatch(t *testing.T, p *Panel, path, body string) BatchProgress {
+	t.Helper()
+	rec := doPanel(t, p, http.MethodPost, path, body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch %s: %d %s", path, rec.Code, rec.Body.String())
+	}
+	var start struct {
+		TaskID string `json:"task_id"`
+		Busy   bool   `json:"busy"`
+		Total  int    `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &start); err != nil {
+		t.Fatalf("batch start json: %v body=%s", err, rec.Body.String())
+	}
+	if start.Busy {
+		t.Fatalf("batch %s busy: %s", path, rec.Body.String())
+	}
+	if start.TaskID == "" {
+		t.Fatalf("batch %s no task_id: %s", path, rec.Body.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r := doPanel(t, p, http.MethodGet, "/panel/api/batch/progress?id="+start.TaskID, "")
+		var pv BatchProgress
+		if err := json.Unmarshal(r.Body.Bytes(), &pv); err != nil {
+			t.Fatalf("progress json: %v", err)
+		}
+		if pv.Finished {
+			return pv
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("batch %s timeout: %+v", path, pv)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

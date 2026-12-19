@@ -1,0 +1,244 @@
+package panel
+
+import (
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/jornlin/sophnet2api-panel/internal/auth"
+	"github.com/jornlin/sophnet2api-panel/internal/pool"
+)
+
+// 批量任务进度：后台执行、前端轮询。所有批量操作共用同一套进度结构。
+//
+// 设计：
+//   - StartBatch(kind, total) 建任务并返回 taskID；任务体按账号逐个 Execute 递增进度；
+//   - GET /panel/api/batch/progress?id=<taskID> 返回 {done,total,done?,ok,failed,finished,elapsed_ms,results?}；
+//   - 任务结束（finished）后保留 5 分钟，过期清理；同时只允许同 kind 一个任务（避免重复触发）。
+
+// BatchProgress 批量任务进度快照。
+type BatchProgress struct {
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Label      string         `json:"label,omitempty"`
+	Total      int            `json:"total"`
+	Done       int            `json:"done"`
+	OK         int            `json:"ok"`
+	Failed     int            `json:"failed"`
+	Skipped    int            `json:"skipped,omitempty"`
+	Current    string         `json:"current,omitempty"`
+	Finished   bool           `json:"finished"`
+	Canceled   bool           `json:"canceled,omitempty"`
+	ElapsedMs  int64          `json:"elapsed_ms"`
+	StartedAt  string         `json:"started_at"`
+	FinishedAt string         `json:"finished_at,omitempty"`
+	Results    []batchResult  `json:"results,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
+}
+
+// batchTask 运行中的任务。
+type batchTask struct {
+	mu       sync.Mutex
+	progress BatchProgress
+	start    time.Time
+}
+
+// BatchManager 管理批量任务进度（内存，面板生命周期）。
+type BatchManager struct {
+	mu    sync.Mutex
+	tasks map[string]*batchTask
+}
+
+func newBatchManager() *BatchManager { return &BatchManager{tasks: map[string]*batchTask{}} }
+
+func (m *BatchManager) get(id string) *batchTask {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tasks[id]
+}
+
+// Start 建一个批量任务，返回可轮询的进度对象与 taskID。
+// label 用于前端展示；total=账号数。调用方随后逐账号调用 task.Inc 更新。
+// 同 kind 若有未完成任务，返回 errBatchBusy。
+func (m *BatchManager) Start(kind, label string, total int) (*batchTask, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// 清理 5 分钟前完成的旧任务
+	for id, t := range m.tasks {
+		t.mu.Lock()
+		old := t.progress.Finished && time.Since(t.start) > 5*time.Minute
+		t.mu.Unlock()
+		if old {
+			delete(m.tasks, id)
+		}
+	}
+	for _, t := range m.tasks {
+		t.mu.Lock()
+		sameBusy := t.progress.Kind == kind && !t.progress.Finished
+		t.mu.Unlock()
+		if sameBusy {
+			return nil, "", errBatchBusy
+		}
+	}
+	id := fmt.Sprintf("%s-%d", kind, time.Now().UnixNano())
+	t := &batchTask{start: time.Now(), progress: BatchProgress{
+		ID: id, Kind: kind, Label: label, Total: total,
+		StartedAt: time.Now().Format(time.RFC3339),
+	}}
+	m.tasks[id] = t
+	return t, id, nil
+}
+
+// Snapshot 返回进度快照（线程安全）。
+func (t *batchTask) Snapshot() BatchProgress {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p := t.progress
+	if !p.Finished {
+		p.ElapsedMs = time.Since(t.start).Milliseconds()
+	}
+	p.Results = append([]batchResult(nil), p.Results...)
+	return p
+}
+
+// Inc 累加一条结果（done+1；ok/failed/skipped 按结果统计）。
+func (t *batchTask) Inc(r batchResult) {
+	t.mu.Lock()
+	t.progress.Done++
+	if r.OK {
+		t.progress.OK++
+	} else {
+		t.progress.Failed++
+	}
+	if r.Skipped {
+		t.progress.Skipped++
+	}
+	t.progress.Current = r.UID
+	if r.UID != "" || r.Message != "" {
+		t.progress.Results = append(t.progress.Results, r)
+	}
+	t.mu.Unlock()
+}
+
+// IncSkipped 记一条跳过（不计失败）。
+func (t *batchTask) IncSkipped(uid, msg string) {
+	t.mu.Lock()
+	t.progress.Done++
+	t.progress.Skipped++
+	t.progress.Current = uid
+	t.progress.Results = append(t.progress.Results, batchResult{UID: uid, OK: true, Skipped: true, Message: msg})
+	t.mu.Unlock()
+}
+
+// Finish 标记完成。
+func (t *batchTask) Finish(extra map[string]any) {
+	t.mu.Lock()
+	t.progress.Finished = true
+	t.progress.ElapsedMs = time.Since(t.start).Milliseconds()
+	t.progress.FinishedAt = time.Now().Format(time.RFC3339)
+	t.progress.Current = ""
+	if extra != nil {
+		t.progress.Extra = extra
+	}
+	t.mu.Unlock()
+}
+
+// batchProgress 前端轮询进度：GET /panel/api/batch/progress?id=<taskID>。
+func (p *Panel) batchProgress(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "缺少 id")
+		return
+	}
+	t := p.batch.get(id)
+	if t == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"finished": true, "missing": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, t.Snapshot())
+}
+
+var errBatchBusy = fmt.Errorf("同一类批量任务还在进行中，请稍候")
+
+// startBatch 建任务并异步执行 run（run 内逐账号 Inc）；返回 taskID。
+// run 结束自动 Finish。
+func (p *Panel) startBatch(kind, label string, total int, run func(t *batchTask)) (string, error) {
+	t, id, err := p.batch.Start(kind, label, total)
+	if err != nil {
+		return "", err
+	}
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				t.Finish(map[string]any{"panic": fmt.Sprintf("%v", rec)})
+			}
+		}()
+		run(t)
+		t.Finish(nil)
+	}()
+	return id, nil
+}
+
+// batchTaskFunc 单账号批量函数签名（与 runBatch 一致）。
+type batchFn func(a *auth.Auth, st pool.Status) batchResult
+
+// runBatchAsync 通用批量执行器：对池中所有账号执行 fn，逐账号更新进度。
+func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batchFn) {
+	uidList := p.cfg.Pool.List()
+	id, err := p.startBatch(kind, label, len(uidList), func(t *batchTask) {
+		for _, st := range uidList {
+			a := p.cfg.Pool.AuthByUID(st.UID)
+			if a == nil {
+				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
+				continue
+			}
+			r := fn(a, st)
+			r.UID = st.UID
+			r.Nickname = st.Nickname
+			t.Inc(r)
+		}
+		p.invalidateInviteCache()
+	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": kind})
+}
+
+// balanceAllAsync 批量刷新余额（进度版）：逐账号 refreshBalance 并 Inc。
+func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
+	uidList := p.cfg.Pool.List()
+	id, err := p.startBatch("balance", "刷新全部余额", len(uidList), func(t *batchTask) {
+		for _, st := range uidList {
+			a := p.cfg.Pool.AuthByUID(st.UID)
+			if a == nil {
+				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
+				continue
+			}
+			b, err := p.refreshBalance(a)
+			if err != nil {
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: publicErr(err)})
+				continue
+			}
+			alert := b != nil && b.BalanceThreshold > 0 && b.CurrentBalance < b.BalanceThreshold
+			msg := "已刷新"
+			if alert {
+				msg = "已刷新（余额低于阈值）"
+			}
+			if b != nil {
+				msg = fmt.Sprintf("可用 %s（阈值 %s）", fmtUSD(b.CurrentBalance), fmtUSD(b.BalanceThreshold))
+			}
+			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
+		}
+		p.dashCache.invalidate()
+	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": "balance"})
+}
+
+func fmtUSD(v float64) string { return fmt.Sprintf("¥%.2f", v) }
