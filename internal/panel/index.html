@@ -347,6 +347,12 @@ code { font-family: var(--mono); font-size: .92em; }
 @keyframes toastin { from { transform: translate(-50%, 8px); opacity: 0; } }
 .toast.err { border-color: var(--bad); color: var(--bad); } .toast.ok { border-color: var(--ok); color: var(--ok); }
 .toast svg { width: 15px; height: 15px; flex: none; }
+.batch-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: min(560px, 92vw); background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; box-shadow: 0 12px 30px -12px rgba(0,0,0,.6); z-index: 120; }
+.batch-bar .batch-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.batch-bar .batch-head .grow { flex: 1; }
+.batch-bar .batch-track { margin-top: 8px; height: 6px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+.batch-bar .batch-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 999px; transition: width .2s ease; }
+.batch-bar .batch-sub { margin-top: 6px; font-size: 11.5px; color: var(--ink-3); }
 .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; display: inline-block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -411,6 +417,11 @@ mark { background: var(--warn-soft); color: inherit; border-radius: 3px; padding
 </div>
 
 <div id="overlayRoot"></div>
+<div class="batch-bar" id="batchBar" hidden>
+  <div class="batch-head"><span class="spin" id="batchSpin"></span><span id="batchLabel">批量任务</span><span class="grow"></span><span class="mono" id="batchCount">0 / 0</span><button class="icon-btn" id="batchClose" title="收起" aria-label="收起">×</button></div>
+  <div class="batch-track"><div class="batch-fill" id="batchFill" style="width:0%"></div></div>
+  <div class="batch-sub" id="batchSub"></div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <script src="app.js"></script>
 </body>

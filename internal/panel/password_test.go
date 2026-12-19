@@ -138,18 +138,9 @@ func TestPasswordFirstSetAll(t *testing.T) {
 		doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", mk(u))
 	}
 	accts.AuthByUID("100003").SetPassword("Existing123")
-	rec := doPanel(t, p, http.MethodPost, "/panel/api/password/first-set-all", `{}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("first-set-all: %d %s", rec.Code, rec.Body.String())
-	}
-	var out struct {
-		OK      int `json:"ok"`
-		Skipped int `json:"skipped"`
-		Failed  int `json:"failed"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out.OK != 1 || out.Skipped != 2 || out.Failed != 0 {
-		t.Fatalf("stats = %+v body=%s", out, rec.Body.String())
+	pv := doBatch(t, p, "/panel/api/password/first-set-all", `{}`)
+	if pv.OK != 1 || pv.Skipped != 2 || pv.Failed != 0 {
+		t.Fatalf("progress = %+v", pv)
 	}
 	if len(setCalls) != 1 {
 		t.Fatalf("setCalls = %v", setCalls)

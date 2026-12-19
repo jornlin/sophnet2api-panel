@@ -71,6 +71,8 @@ type Panel struct {
 	// dashCache：各账号 billing_board 看板（余额刷新后失效）。
 	inviteCache panelResourceCache
 	dashCache   panelResourceCache
+
+	batch *BatchManager
 }
 
 // New 构建面板。
@@ -84,6 +86,7 @@ func New(cfg Config) *Panel {
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
 		balanceAlert: map[string]bool{},
 		profileAt:    map[string]time.Time{},
+		batch:        newBatchManager(),
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -124,6 +127,7 @@ func New(cfg Config) *Panel {
 
 	// 余额 / 用量 / 模型
 	p.mux.HandleFunc("POST /panel/api/balance", p.withAuth(p.balanceAll))
+	p.mux.HandleFunc("GET /panel/api/batch/progress", p.withAuth(p.batchProgress))
 	p.mux.HandleFunc("GET /panel/api/balance", p.withAuth(p.balanceGet))
 	p.mux.HandleFunc("GET /panel/api/dashboard", p.withAuth(p.dashboard))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/threshold", p.withAuth(p.accountThreshold))
@@ -1364,63 +1368,50 @@ func (p *Panel) passwordFirstSetAll(w http.ResponseWriter, r *http.Request) {
 	for _, u := range in.UIDs {
 		want[strings.TrimSpace(u)] = true
 	}
-	type res struct {
-		UID      string `json:"uid"`
-		OK       bool   `json:"ok"`
-		Password string `json:"password,omitempty"`
-		Error    string `json:"error,omitempty"`
-		Skipped  bool   `json:"skipped,omitempty"`
-		Note     string `json:"note,omitempty"`
-	}
-	var out []res
+	var toRun []pool.Status
 	for _, st := range p.cfg.Pool.List() {
-		if len(want) > 0 && !want[st.UID] {
-			continue
-		}
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
-			continue
-		}
-		if strings.TrimSpace(a.PasswordValue()) != "" {
-			out = append(out, res{UID: st.UID, OK: true, Skipped: true, Note: "本地已有密码"})
-			continue
-		}
-		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
-			out = append(out, res{UID: st.UID, Error: "续期失败: " + publicErr(err)})
-			continue
-		}
-		// 先确认上游是否真的没有密码（有密码则不能走「首次设置」）。
-		if me, err := p.cfg.Upstream.UserMeOf(a.TokenValue()); err == nil && me != nil && me.HasPassword {
-			out = append(out, res{UID: st.UID, Skipped: true, Note: "上游账号已有密码，未覆盖（如需改密请走修改密码）"})
-			continue
-		}
-		pw := GeneratePassword()
-		if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), "", pw); err != nil {
-			out = append(out, res{UID: st.UID, Error: passwordErrText(err)})
-			continue
-		}
-		a.SetPassword(pw)
-		a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
-		if err := a.SaveAtomic(); err != nil {
-			out = append(out, res{UID: st.UID, Error: "上游已设置但本地保存失败: " + err.Error()})
-			continue
-		}
-		out = append(out, res{UID: st.UID, OK: true, Password: pw})
-	}
-	okCnt, skipCnt, failCnt := 0, 0, 0
-	for _, x := range out {
-		switch {
-		case x.Skipped:
-			skipCnt++
-		case x.OK:
-			okCnt++
-		default:
-			failCnt++
+		if len(want) == 0 || want[st.UID] {
+			toRun = append(toRun, st)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": okCnt, "skipped": skipCnt, "failed": failCnt, "results": out,
+	id, err := p.startBatch("pwd-first-set", "批量首次设置密码", len(toRun), func(t *batchTask) {
+		for _, st := range toRun {
+			a := p.cfg.Pool.AuthByUID(st.UID)
+			if a == nil {
+				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
+				continue
+			}
+			if strings.TrimSpace(a.PasswordValue()) != "" {
+				t.IncSkipped(st.UID, "本地已有密码")
+				continue
+			}
+			if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: "续期失败: " + publicErr(err)})
+				continue
+			}
+			if me, err := p.cfg.Upstream.UserMeOf(a.TokenValue()); err == nil && me != nil && me.HasPassword {
+				t.IncSkipped(st.UID, "上游账号已有密码，未覆盖")
+				continue
+			}
+			pw := GeneratePassword()
+			if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), "", pw); err != nil {
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: passwordErrText(err)})
+				continue
+			}
+			a.SetPassword(pw)
+			a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
+			if err := a.SaveAtomic(); err != nil {
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: "上游已设置但本地保存失败: " + err.Error()})
+				continue
+			}
+			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: "已设置随机密码：" + pw})
+		}
 	})
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(toRun), "kind": "pwd-first-set"})
 }
 
 // accountKeyGet 按需返回本地保存的完整 API Key（面板已鉴权），供「查看 / 复制」。
@@ -2164,46 +2155,16 @@ type batchResult struct {
 	UID      string  `json:"uid"`
 	Nickname string  `json:"nickname,omitempty"`
 	OK       bool    `json:"ok"`
+	Skipped  bool    `json:"skipped,omitempty"`
 	Message  string  `json:"message,omitempty"`
 	Amount   int64   `json:"amount,omitempty"`
 	Count    int     `json:"count,omitempty"`
 	Reward   float64 `json:"reward,omitempty"`
 }
 
-// runBatch 对全账号执行 fn，返回汇总 + 每账号明细。
-func (p *Panel) runBatch(w http.ResponseWriter, fn func(a *auth.Auth, st pool.Status) batchResult) {
-	rows := make([]batchResult, 0)
-	okCnt, errCnt := 0, 0
-	var sumAmount int64
-	var sumReward float64
-	for _, st := range p.cfg.Pool.List() {
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
-			continue
-		}
-		r := fn(a, st)
-		r.UID = st.UID
-		r.Nickname = st.Nickname
-		rows = append(rows, r)
-		if r.OK {
-			okCnt++
-		} else {
-			errCnt++
-		}
-		sumAmount += r.Amount
-		sumReward += r.Reward
-	}
-	p.invalidateInviteCache()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok": okCnt, "failed": errCnt, "total": len(rows),
-		"amount": sumAmount, "reward": sumReward,
-		"results": rows,
-	})
-}
-
-// checkinDoAll 全部账号今日签到（已签到的跳过，不计失败）。
+// checkinDoAll 全部账号今日签到（已签到的跳过，不计失败）——异步 + 进度轮询。
 func (p *Panel) checkinDoAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-do", "全部账号今日签到", func(a *auth.Auth, st pool.Status) batchResult {
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2261,9 +2222,9 @@ func asFloatAny(v any) (float64, bool) {
 	return 0, false
 }
 
-// checkinClaimAll 全部账号领取可领取的每日任务奖励。
+// checkinClaimAll 全部账号领取可领取的每日任务奖励——异步 + 进度轮询。
 func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-claim", "全部账号领取可领任务", func(a *auth.Auth, st pool.Status) batchResult {
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2289,9 +2250,9 @@ func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// checkinWithdrawAll 全部账号 Token 提现到余额（无可提现的跳过）。
+// checkinWithdrawAll 全部账号 Token 提现到余额（无可提现的跳过）——异步 + 进度轮询。
 func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-withdraw", "全部账号 Token 提现", func(a *auth.Auth, st pool.Status) batchResult {
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2320,7 +2281,7 @@ func (p *Panel) rewardExchangeAll(w http.ResponseWriter, r *http.Request) {
 	if in.Type == "prepaid-card" {
 		typ = "exchange-to-prepaid-card"
 	}
-	p.runBatch(w, func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "reward-exchange", "全部账号奖励金兑换", func(a *auth.Auth, st pool.Status) batchResult {
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2624,28 +2585,9 @@ func (p *Panel) refreshBalance(a *auth.Auth) (*sophnet.Balance, error) {
 	return b, nil
 }
 
+// balanceAll 批量刷新余额：改为异步任务 + 进度轮询（POST 立即返回 task_id，前端轮询 /panel/api/batch/progress）。
 func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
-	if p.cfg.Scheduler != nil {
-		run := p.cfg.Scheduler.RunRefreshNow()
-		writeJSON(w, http.StatusOK, run)
-		return
-	}
-	var out []map[string]any
-	for _, st := range p.cfg.Pool.List() {
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
-			continue
-		}
-		b, err := p.refreshBalance(a)
-		item := map[string]any{"uid": st.UID}
-		if err != nil {
-			item["error"] = err.Error()
-		} else {
-			item["balance"] = b
-		}
-		out = append(out, item)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+	p.balanceAllAsync(w, r)
 }
 
 // dashboard 汇总各账号的资源看板（账户侧 billing_board）。
