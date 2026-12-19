@@ -254,6 +254,8 @@ type accountRow struct {
 	BalanceAlert bool `json:"balance_alert,omitempty"`
 	// HasPassword 是否在本地保存了账号登录密码（不返回明文）。
 	HasPassword bool `json:"has_password,omitempty"`
+	// PasswordSetAt 最近一次通过面板设置/修改密码的时间（RFC3339）。
+	PasswordSetAt string `json:"password_set_at,omitempty"`
 }
 
 // maskKey 把 Key 打码成「前 4 + **** + 后 4」；太短整串打码，绝不回显完整值。
@@ -327,6 +329,7 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 			row.CreatedAt = d.CreatedAt
 			row.Note = d.Note
 			row.HasPassword = strings.TrimSpace(d.Password) != ""
+			row.PasswordSetAt = d.PasswordSetAt
 			if d.APIKey != "" {
 				row.KeyState = "ready"
 			}
