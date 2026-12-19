@@ -93,54 +93,95 @@ function toast(msg, kind) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 3600);
 }
 
-/* ── 批量任务进度条（全局，轮询 /panel/api/batch/progress） ────────── */
+/* ── 批量任务进度区（页面内、表格上方；轮询 /panel/api/batch/progress） ── */
 let __batchTimer = null;
+let __batchState = null;
+
+function batchHost() {
+  const vr = $('viewRoot');
+  if (!vr) return null;
+  const boxes = vr.querySelectorAll('.box');
+  for (const b of boxes) {
+    if (b.querySelector('.toolbar') || b.querySelector('#accTable, #balTable, #invTable, .tbl-wrap')) return b;
+  }
+  return boxes[0] || null;
+}
+function batchRender() {
+  const st = __batchState;
+  if (!st) return;
+  const host = batchHost();
+  if (!host) return;
+  let el = host.querySelector('.batch-panel');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'batch-panel';
+    el.id = 'batchPanel';
+    const anchor = host.querySelector('.toolbar');
+    if (anchor && anchor.parentElement === host) anchor.insertAdjacentElement('afterend', el);
+    else {
+      const hdr = host.querySelector(':scope > header');
+      if (hdr) hdr.insertAdjacentElement('afterend', el); else host.prepend(el);
+    }
+  }
+  const pct = st.total > 0 ? Math.min(100, Math.round((st.done || 0) * 100 / st.total)) : (st.finished ? 100 : 0);
+  el.className = 'batch-panel' + (st.error ? ' err' : (st.finished ? (st.failed ? ' err' : ' done') : ''));
+  const parts = [];
+  if (st.ok) parts.push('成功 ' + st.ok);
+  if (st.failed) parts.push('失败 ' + st.failed);
+  if (st.skipped) parts.push('跳过 ' + st.skipped);
+  if (st.elapsed_ms) parts.push((st.elapsed_ms / 1000).toFixed(1) + 's');
+  const results = st.results || [];
+  const rows = results.slice(-200).reverse().map(x => {
+    const tag = x.skipped ? '<span class="tag">跳过</span>' : (x.ok ? '<span class="tag ok">成功</span>' : '<span class="tag bad">失败</span>');
+    const nm = x.nickname && x.nickname !== x.uid ? x.nickname + '（' + x.uid + '）' : (x.uid || '');
+    return `<div class="bp-row">${tag}<span class="mono">${esc(nm)}</span><span class="bp-msg">${esc(x.message || '')}</span></div>`;
+  }).join('');
+  el.innerHTML = `
+    <div class="bp-head">
+      ${st.finished ? '' : '<span class="spin"></span>'}
+      <span class="bp-label">${esc(st.label || '批量任务')}${st.finished ? ' · 完成' : ''}</span>
+      <span class="mono">${st.done || 0} / ${st.total || 0}</span>
+      <span class="grow"></span>
+      <span class="hint">${esc(parts.join(' · '))}</span>
+      <button class="btn ghost sm" data-act="batch-hide">收起</button>
+    </div>
+    <div class="bp-track"><div class="bp-fill" style="width:${pct}%"></div></div>
+    ${rows ? `<div class="bp-results">${rows}</div>` : ''}`;
+}
+function batchHide() {
+  __batchState = null;
+  clearInterval(__batchTimer); __batchTimer = null;
+  const el = $('batchPanel');
+  if (el) el.remove();
+}
 function batchShow(label, total) {
-  const bar = $('batchBar'); if (!bar) return;
-  bar.hidden = false;
-  $('batchLabel').textContent = label || '批量任务';
-  $('batchCount').textContent = '0 / ' + (total || 0);
-  $('batchFill').style.width = '0%';
-  $('batchSub').textContent = '准备中…';
-  const sp = $('batchSpin'); if (sp) sp.style.display = '';
+  __batchState = { label: label || '批量任务', total: total || 0, done: 0, ok: 0, failed: 0, skipped: 0, elapsed_ms: 0, finished: false, results: [] };
+  batchRender();
 }
 function batchUpdate(pv) {
-  const bar = $('batchBar'); if (!bar || bar.hidden) return;
-  const pct = pv.total > 0 ? Math.min(100, Math.round((pv.done || 0) * 100 / pv.total)) : 0;
-  $('batchFill').style.width = pct + '%';
-  $('batchCount').textContent = (pv.done || 0) + ' / ' + (pv.total || 0);
-  const parts = [];
-  if (pv.ok) parts.push('成功 ' + pv.ok);
-  if (pv.failed) parts.push('失败 ' + pv.failed);
-  if (pv.skipped) parts.push('跳过 ' + pv.skipped);
-  if (pv.elapsed_ms) parts.push((pv.elapsed_ms / 1000).toFixed(1) + 's');
-  $('batchSub').textContent = parts.join(' · ') || '';
-  const sp = $('batchSpin'); if (sp) sp.style.display = pv.finished ? 'none' : '';
-  if (pv.finished) {
-    const cur = $('batchLabel').textContent.replace(/ · 完成$/, '');
-    $('batchLabel').textContent = (pv.label || cur || '批量任务') + ' · 完成';
-    clearInterval(__batchTimer); __batchTimer = null;
-    setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 4000);
-  }
+  if (!__batchState) __batchState = { label: pv.label || '批量任务', total: pv.total || 0 };
+  __batchState = Object.assign(__batchState, {
+    label: __batchState.label || pv.label || '批量任务',
+    total: pv.total || __batchState.total || 0,
+    done: pv.done || 0, ok: pv.ok || 0, failed: pv.failed || 0, skipped: pv.skipped || 0,
+    elapsed_ms: pv.elapsed_ms || 0, finished: !!pv.finished, results: pv.results || __batchState.results || [],
+  });
+  batchRender();
+  if (pv.finished) { clearInterval(__batchTimer); __batchTimer = null; }
 }
 function batchError(msg) {
-  const bar = $('batchBar'); if (!bar) return;
-  bar.hidden = false;
-  $('batchLabel').textContent = msg || '批量任务失败';
-  $('batchFill').style.width = '0%';
-  $('batchCount').textContent = '';
-  const sp = $('batchSpin'); if (sp) sp.style.display = 'none';
+  __batchState = { label: msg || '批量任务失败', total: 0, done: 0, finished: true, error: true, results: [] };
+  batchRender();
   clearInterval(__batchTimer); __batchTimer = null;
-  setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 5000);
 }
-// runBatchTask：触发异步批量接口（POST）→ 轮询进度条直到完成，返回最终进度快照。
-// 响应 {task_id,total,kind} 走进度；若服务端回 {busy:true} 提示并返回 null。
+// runBatchTask：触发异步批量接口（POST）→ 轮询进度区直到完成，返回最终进度快照。
 async function runBatchTask(path, body, label, total) {
   batchShow(label, total || 0);
   const start = await api(path, { method: 'POST', body: body || '{}' });
   if (start && start.busy) { batchError(start.message || '同一类批量任务还在进行中'); toast(start.message || '批量任务还在进行中', 'warn'); return null; }
   if (!start || !start.task_id) { batchError('批量任务启动失败'); return null; }
-  batchShow(label, start.total || total || 0);
+  if (!__batchState) batchShow(label, start.total || total || 0);
+  __batchState.total = start.total || total || 0;
   const id = start.task_id;
   return new Promise(resolve => {
     clearInterval(__batchTimer);
@@ -468,6 +509,7 @@ function renderNav() {
 function switchView(v) {
   if (!VIEW_TITLES[v]) v = 'overview';
   currentView = v;
+  batchHide();
   closeOverlay(); drawerUid = null;
   renderNav();
   $('vtitle').textContent = VIEW_TITLES[v];
@@ -484,6 +526,8 @@ async function loadView(v) {
     if (e.message === 'unauthorized') return;
     root.innerHTML = `<div class="box"><div class="empty">${S().alert}<span>${esc(e.message || String(e))}</span></div></div>`;
   }
+  // 视图重渲染后，若还有批量任务/结果，把进度区重新挂回表格上方
+  if (__batchState) batchRender();
 }
 
 /* ── 视图：概览 ───────────────────────────────────────── */
@@ -2345,24 +2389,10 @@ async function runInviteBatch(op) {
     if (op === 'exchange' && reward > 0) msg += '，兑换 ¥' + Number(reward).toFixed(2);
     else if ((op === 'do' || op === 'claim' || op === 'withdraw') && amount > 0) msg += '，+' + fmtNum(amount) + ' Tokens';
     toast(msg, fail ? 'err' : 'ok');
-    showBatchResult({ ok: pv.ok || 0, failed: pv.failed || 0, total: pv.total || rows.length, results: rows, reward, amount }, label);
     await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }));
   } catch (e) {
     toast(e.message || '批量操作失败', 'err');
   }
-}
-function showBatchResult(r, label) {
-  const rows = r.results || [];
-  const body = `
-    <div class="notice ${r.failed ? 'warn' : 'ok'}" style="margin-bottom:12px">${r.failed ? S().alert : S().check}<div>${esc(label)}：成功 <b>${r.ok || 0}</b> / 失败 <b>${r.failed || 0}</b> / 共 ${r.total || rows.length}</div></div>
-    <div class="tbl-wrap"><table><thead><tr><th>账号</th><th>结果</th><th>说明</th><th class="right">变更</th></tr></thead><tbody>
-      ${rows.map(x => `<tr>
-        <td><b>${esc(x.nickname && x.nickname !== x.uid ? x.nickname : x.uid)}</b><div class="hint mono">UID ${esc(x.uid)}</div></td>
-        <td>${x.ok ? '<span class="tag ok">成功</span>' : '<span class="tag bad">失败</span>'}</td>
-        <td class="hint">${esc(x.message || '—')}</td>
-        <td class="mono right">${x.reward ? '¥' + Number(x.reward).toFixed(2) : (x.amount ? '+' + fmtNum(x.amount) + ' Tokens' : '—')}</td>
-      </tr>`).join('')}</tbody></table></div>`;
-  openModalWide('批量操作结果 · ' + label, body, null, 'inv-modal');
 }
 function statusTag(s) {
   if (!s) return '<span class="hint">—</span>';
@@ -2779,6 +2809,7 @@ function setPagerSize(size) {
 }
 
 async function dispatchAct(act, btn, uid) {
+  if (act === 'batch-hide') { batchHide(); return; }
   if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
   if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }), true); } return; }
   if (act === 'inv-batch') { await runInviteBatch(btn && btn.dataset.op); return; }
@@ -2796,7 +2827,6 @@ async function dispatchAct(act, btn, uid) {
           try { await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/checkin/task/claim?taskKey=' + encodeURIComponent(t.taskKey), { method: 'POST', body: '{}' }); n++; add += t.rewardTokens || 0; } catch (e) {}
         }
         batchUpdate({ label: '领取任务（' + uid + '）', total: tasks.length, done: tasks.length, ok: n, failed: tasks.length - n, finished: true });
-        setTimeout(() => { const b = $('batchBar'); if (b) b.hidden = true; }, 4000);
         toast(n ? ('已领取 ' + n + ' 个任务，+' + fmtNum(add) + ' Tokens') : '领取失败', n ? 'ok' : 'err');
       }
     } catch (e) { toast(e.message || '领取失败', 'err'); }
@@ -2946,7 +2976,6 @@ function initEvents() {
   $('btnRefresh').addEventListener('click', () => reloadCurrent());
   $('btnLogout').addEventListener('click', () => { clearKey(); closeOverlay(); showGate(''); });
   $('btnTheme').addEventListener('click', cycleTheme);
-  const bc = $('batchClose'); if (bc) bc.addEventListener('click', () => { const b = $('batchBar'); if (b) b.hidden = true; });
   $('gateGo').addEventListener('click', tryGate);
   $('gateKey').addEventListener('keydown', e => { if (e.key === 'Enter') tryGate(); });
 }
