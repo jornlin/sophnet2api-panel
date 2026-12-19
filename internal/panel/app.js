@@ -559,6 +559,7 @@ async function viewAccounts(root) {
       const extra = [a.phone, a.email].filter(Boolean).map(x => hl(x, kw)).join(' · ');
       return `<div><b>${hl(nm || a.uid, kw)}</b></div><div class="hint mono">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div>`;
     } },
+    { key: 'created_at', label: '入库时间', sortable: true, sortVal: a => a.created_at || '', render: a => a.created_at ? `<span class="mono hint">${esc(fmtTime(a.created_at))}</span>` : '—' },
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
     { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
@@ -773,7 +774,7 @@ function accountDrawerHTML(a) {
       ${statCard('可用余额', bal ? fmtMoney(usable) : '—', (a.balance_alert ? 'bad' : (bal ? 'accent' : '')), bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} + 赠送 ${fmtMoney(bal.currentGiftBalance)} + 信控 ${fmtMoney(bal.creditLimit)} − 欠费 ${fmtMoney(bal.currentDebt)} · 阈值 ${fmtMoney(bal.balanceThreshold)}` : '未刷新', 'money')}
       ${statCard('累计用量', a.usage ? fmtNum(a.usage.requests) + ' 次' : '—', '', a.usage ? fmtNum(a.usage.total_tokens) + ' tokens' : '无记录', 'chart')}
       ${statCard('会话剩余', a.expires ? fmtDur(a.expires) : '—', (a.token_state === 'expired' ? 'bad' : a.token_state === 'expiring' ? 'warn' : 'ok'), a.expires ? '到期 ' + fmtTime(a.expires) : '', 'clock')}
-      ${statCard('创建时间', a.created_at ? fmtDate(a.created_at) : '—', '', a.created_at ? fmtTime(a.created_at).slice(11) + ' 注册' : '', 'user')}
+      ${statCard('入库时间', a.created_at ? fmtDate(a.created_at) : '—', '', a.created_at ? fmtTime(a.created_at).slice(11) + ' 入库' : '', 'user')}
     </div>
     <div class="acc-card">
       <div class="t">${S().user}账号信息</div>

@@ -735,9 +735,12 @@ func (p *Panel) accountImport(w http.ResponseWriter, r *http.Request) {
 				acct.ProjectID, acct.ProjectUUID = ex.ProjectID, ex.ProjectUUID
 			}
 		}
-		if acct.CreatedAt == "" {
+		if ex.CreatedAt != "" {
 			acct.CreatedAt = ex.CreatedAt
 		}
+	}
+	if strings.TrimSpace(acct.CreatedAt) == "" {
+		acct.CreatedAt = time.Now().Format(time.RFC3339)
 	}
 	acct.FilePath = filepath.Join(p.cfg.AuthDir, auth.FileNameFor(acct.UID))
 	if err := acct.SaveAtomic(); err != nil {
