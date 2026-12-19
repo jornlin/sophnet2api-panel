@@ -304,6 +304,9 @@ func TestAccountCreateKeyDeleteAndCreateFailFallsBack(t *testing.T) {
 	if deleteTried != 1 || createTried != 1 {
 		t.Fatalf("tried delete=%d create=%d", deleteTried, createTried)
 	}
+	if !strings.Contains(rec.Body.String(), `"reused":true`) {
+		t.Fatalf("fallback should mark reused: %s", rec.Body.String())
+	}
 	a := accts.AuthByUID("100001")
 	if a.APIKeyValue() != "scak-old-key-0000000000" {
 		t.Fatalf("fallback key = %q", a.APIKeyValue())

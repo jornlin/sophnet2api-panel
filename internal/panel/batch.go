@@ -8,33 +8,32 @@ import (
 
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
+	"github.com/jornlin/sophnet2api-panel/internal/scheduler"
 )
 
 // 批量任务进度：后台执行、前端轮询。所有批量操作共用同一套进度结构。
 //
 // 设计：
-//   - StartBatch(kind, total) 建任务并返回 taskID；任务体按账号逐个 Execute 递增进度；
+//   - Start(kind, label, total) 建任务并返回 taskID；任务体按账号逐个 Inc 递增进度；
 //   - GET /panel/api/batch/progress?id=<taskID> 返回 {done,total,done?,ok,failed,finished,elapsed_ms,results?}；
 //   - 任务结束（finished）后保留 5 分钟，过期清理；同时只允许同 kind 一个任务（避免重复触发）。
 
 // BatchProgress 批量任务进度快照。
 type BatchProgress struct {
-	ID         string         `json:"id"`
-	Kind       string         `json:"kind"`
-	Label      string         `json:"label,omitempty"`
-	Total      int            `json:"total"`
-	Done       int            `json:"done"`
-	OK         int            `json:"ok"`
-	Failed     int            `json:"failed"`
-	Skipped    int            `json:"skipped,omitempty"`
-	Current    string         `json:"current,omitempty"`
-	Finished   bool           `json:"finished"`
-	Canceled   bool           `json:"canceled,omitempty"`
-	ElapsedMs  int64          `json:"elapsed_ms"`
-	StartedAt  string         `json:"started_at"`
-	FinishedAt string         `json:"finished_at,omitempty"`
-	Results    []batchResult  `json:"results,omitempty"`
-	Extra      map[string]any `json:"extra,omitempty"`
+	ID         string        `json:"id"`
+	Kind       string        `json:"kind"`
+	Label      string        `json:"label,omitempty"`
+	Total      int           `json:"total"`
+	Done       int           `json:"done"`
+	OK         int           `json:"ok"`
+	Failed     int           `json:"failed"`
+	Skipped    int           `json:"skipped,omitempty"`
+	Current    string        `json:"current,omitempty"`
+	Finished   bool          `json:"finished"`
+	ElapsedMs  int64         `json:"elapsed_ms"`
+	StartedAt  string        `json:"started_at"`
+	FinishedAt string        `json:"finished_at,omitempty"`
+	Results    []batchResult `json:"results,omitempty"`
 }
 
 // batchTask 运行中的任务。
@@ -132,15 +131,12 @@ func (t *batchTask) IncSkipped(uid, msg string) {
 }
 
 // Finish 标记完成。
-func (t *batchTask) Finish(extra map[string]any) {
+func (t *batchTask) Finish() {
 	t.mu.Lock()
 	t.progress.Finished = true
 	t.progress.ElapsedMs = time.Since(t.start).Milliseconds()
 	t.progress.FinishedAt = time.Now().Format(time.RFC3339)
 	t.progress.Current = ""
-	if extra != nil {
-		t.progress.Extra = extra
-	}
 	t.mu.Unlock()
 }
 
@@ -171,16 +167,16 @@ func (p *Panel) startBatch(kind, label string, total int, run func(t *batchTask)
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
-				t.Finish(map[string]any{"panic": fmt.Sprintf("%v", rec)})
+				t.Inc(batchResult{OK: false, Message: fmt.Sprintf("内部错误: %v", rec)})
 			}
+			t.Finish()
 		}()
 		run(t)
-		t.Finish(nil)
 	}()
 	return id, nil
 }
 
-// batchTaskFunc 单账号批量函数签名（与 runBatch 一致）。
+// batchFn 单账号批量函数签名。
 type batchFn func(a *auth.Auth, st pool.Status) batchResult
 
 // runBatchAsync 通用批量执行器：对池中所有账号执行 fn，逐账号更新进度。
@@ -208,10 +204,20 @@ func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batc
 }
 
 // balanceAllAsync 批量刷新余额（进度版）：逐账号 refreshBalance 并 Inc。
+// 沿用调度器的节奏（并发/间隔）在账号间留 gap，避免连续请求触发上游风控。
 func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 	uidList := p.cfg.Pool.List()
+	var pace scheduler.Pace
+	if p.cfg.Scheduler != nil {
+		pace = p.cfg.Scheduler.Pace().Normalize()
+	}
 	id, err := p.startBatch("balance", "刷新全部余额", len(uidList), func(t *batchTask) {
-		for _, st := range uidList {
+		for i, st := range uidList {
+			if i > 0 {
+				if d := pace.Gap(); d > 0 {
+					time.Sleep(d)
+				}
+			}
 			a := p.cfg.Pool.AuthByUID(st.UID)
 			if a == nil {
 				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
@@ -228,7 +234,7 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 				msg = "已刷新（余额低于阈值）"
 			}
 			if b != nil {
-				msg = fmt.Sprintf("可用 %s（阈值 %s）", fmtUSD(b.CurrentBalance), fmtUSD(b.BalanceThreshold))
+				msg = fmt.Sprintf("可用 ¥%.2f（阈值 ¥%.2f）", b.CurrentBalance, b.BalanceThreshold)
 			}
 			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
 		}
@@ -240,5 +246,3 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": "balance"})
 }
-
-func fmtUSD(v float64) string { return fmt.Sprintf("¥%.2f", v) }

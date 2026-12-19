@@ -10,7 +10,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,15 +66,6 @@ func (p Pace) Gap() time.Duration {
 	return p.GapMin + time.Duration(time.Now().UnixNano()%int64(span))
 }
 
-var (
-	// ErrRoundBusy 上一轮还没跑完。
-	ErrRoundBusy = errors.New("上一轮刷新还在跑，稍等几秒再试")
-	// ErrNotFound 账号不存在。
-	ErrNotFound = errors.New("账号不存在")
-	// ErrDisabled 已禁用。
-	ErrDisabled = errors.New("已禁用")
-)
-
 // Scheduler 后台任务驱动器。
 type Scheduler struct {
 	cfg    Config
@@ -83,8 +73,7 @@ type Scheduler struct {
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
 	// refreshLock 余额刷新单飞（周期与面板手动刷新互斥）。
-	refreshLock  sync.Mutex
-	balanceEpoch atomic.Uint64
+	refreshLock sync.Mutex
 	// lastBalanceAt 记录最近一次余额刷新时刻（面板展示）。
 	lastBalanceAt atomic.Int64
 }
@@ -111,13 +100,9 @@ func (s *Scheduler) broadcast() {
 // ApplySchedule 热替换周期（面板保存配置后调用）。
 func (s *Scheduler) ApplySchedule(balanceInterval time.Duration, pace Pace) {
 	s.mu.Lock()
-	changed := s.cfg.BalanceRefreshInterval != balanceInterval
 	s.cfg.BalanceRefreshInterval = balanceInterval
 	s.cfg.BalancePace = pace
 	s.mu.Unlock()
-	if changed {
-		s.balanceEpoch.Add(1)
-	}
 	s.broadcast()
 }
 
@@ -295,11 +280,6 @@ func (s *Scheduler) SetOnBalance(fn func(uid string, b *sophnet.Balance)) {
 	s.mu.Lock()
 	s.cfg.OnBalance = fn
 	s.mu.Unlock()
-}
-
-// RunRefreshNow 面板「立即刷新」。
-func (s *Scheduler) RunRefreshNow() BalanceRun {
-	return s.RunBalanceRefresh()
 }
 
 func (s *Scheduler) accountUIDs() []string {

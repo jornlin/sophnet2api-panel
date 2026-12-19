@@ -856,16 +856,18 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账号不存在")
 		return
 	}
-	key, deleted, failed, err := p.rebuildAccountKey(a)
+	key, deleted, failed, reused, err := p.rebuildAccountKey(a)
 	if err != nil {
 		writeKeyRebuildErr(w, err, "需要二次验证：先到官方控制台「验证身份」，或完成 re-auth 验证后再创建 Key")
 		return
 	}
 	msg := "已删除旧 Key " + strconv.Itoa(deleted) + " 把，新 Key 已创建并写入账号文件"
-	if failed > 0 {
+	if reused {
+		msg = "新 Key 创建失败，已复用本地旧 Key（仍可用）；已删除旧 Key " + strconv.Itoa(deleted) + " 把"
+	} else if failed > 0 {
 		msg = "旧 Key 删除失败 " + strconv.Itoa(failed) + " 把（已保留），新 Key 已创建并写入账号文件"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "delete_failed": failed, "api_key": key, "message": msg})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "delete_failed": failed, "reused": reused, "api_key": key, "message": msg})
 }
 
 // writeKeyRebuildErr 统一输出重建 Key 的错误：SUDO 转 202 引导重验证，带状态码错误按码输出，其余 502。
@@ -902,20 +904,21 @@ func (e *keyRebuildError) Error() string { return e.msg }
 // 删除不是强依赖：某把旧 Key 删不掉（如上游 HTTP 400 / 正被占用 / 二次验证）时，
 // 不中断主流程——记录失败、保留本地已有明文（复用旧 Key 保底），再尝试创建新 Key；
 // 最终必须拿到一把可用 Key（新创建优先，创建失败则回退到旧本地 Key）。
-// 返回：最终绑定的 Key、删除成功的旧 Key 数、删除失败的旧 Key 数、是否存在需要二次验证的情况。
-func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, error) {
+// 返回：最终绑定的 Key、删除成功的旧 Key 数、删除失败的旧 Key 数、
+// reused（true = 新 Key 创建失败，回退了本地旧 Key）、error。
+func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, bool, error) {
 	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, false, err
 	}
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, false, err
 	}
 	if a.ProjectID == "" {
-		return "", 0, 0, &keyRebuildError{status: http.StatusBadRequest, msg: "账号没有项目上下文"}
+		return "", 0, 0, false, &keyRebuildError{status: http.StatusBadRequest, msg: "账号没有项目上下文"}
 	}
 	list, err := p.cfg.Upstream.KeyList(a.TokenValue(), a.ProjectID)
 	if err != nil {
-		return "", 0, 0, err
+		return "", 0, 0, false, err
 	}
 	deleted, failed := 0, 0
 	sudoRequired := false
@@ -953,7 +956,7 @@ func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, error) {
 			}
 		}
 		if err := a.SaveAtomic(); err != nil {
-			return "", deleted, failed, &keyRebuildError{status: http.StatusInternalServerError, msg: "旧 Key 已删除但本地解绑保存失败: " + err.Error()}
+			return "", deleted, failed, false, &keyRebuildError{status: http.StatusInternalServerError, msg: "旧 Key 已删除但本地解绑保存失败: " + err.Error()}
 		}
 		time.Sleep(keyCreateDelay)
 	}
@@ -966,18 +969,18 @@ func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, int, error) {
 		}
 		// 创建失败：若本地还有可用的旧 Key（明文本地保存、上游未删成功），回退复用它保证流程不中断。
 		if oldLocal != "" && a.APIKeyValue() == oldLocal {
-			return oldLocal, deleted, failed, nil
+			return oldLocal, deleted, failed, true, nil
 		}
 		if sudoRequired {
-			return "", deleted, failed, errKeyRebuildSudo
+			return "", deleted, failed, false, errKeyRebuildSudo
 		}
-		return "", deleted, failed, err
+		return "", deleted, failed, false, err
 	}
 	a.SetAPIKey(key)
 	if err := a.SaveAtomic(); err != nil {
-		return "", deleted, failed, &keyRebuildError{status: http.StatusInternalServerError, msg: "Key 已创建但落盘失败（未保存，请重试）: " + err.Error()}
+		return "", deleted, failed, false, &keyRebuildError{status: http.StatusInternalServerError, msg: "Key 已创建但落盘失败（未保存，请重试）: " + err.Error()}
 	}
-	return key, deleted, failed, nil
+	return key, deleted, failed, false, nil
 }
 
 // accountCreateKeyWithReauth 二次验证 + 创建/绑定 API Key 一步完成。
@@ -1014,17 +1017,19 @@ func (p *Panel) accountCreateKeyWithReauth(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
-	key, deleted, failed, err := p.rebuildAccountKey(a)
+	key, deleted, failed, reused, err := p.rebuildAccountKey(a)
 	if err != nil {
 		// 极少数情况：verify 已通过但删/建 Key 仍要重验证，提示用户重试。
 		writeKeyRebuildErr(w, err, "验证已提交，但仍需重新验证，请再试一次或换一种验证方式")
 		return
 	}
 	msg := "验证通过，已删除旧 Key " + strconv.Itoa(deleted) + " 把并创建新 Key"
-	if failed > 0 {
+	if reused {
+		msg = "验证通过，新 Key 创建失败，已复用本地旧 Key（仍可用）"
+	} else if failed > 0 {
 		msg = "验证通过，旧 Key 删除失败 " + strconv.Itoa(failed) + " 把（已保留），新 Key 已创建并绑定"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "delete_failed": failed, "api_key": key, "message": msg})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "delete_failed": failed, "reused": reused, "api_key": key, "message": msg})
 }
 
 // accountSetKey 粘贴录入已有的完整 Key（官方控制台创建的 Key 明文只在创建时展示一次）。
