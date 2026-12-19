@@ -42,6 +42,7 @@ const S = () => ({
   dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 10a5 5 0 0 0-9.7-1.5A4 4 0 0 0 6 16h11a3.5 3.5 0 0 0 1-6z"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
 });
@@ -568,14 +569,14 @@ async function viewAccounts(root) {
       return `<div><b>${hl(nm || a.uid, kw)}</b></div><div class="hint mono">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div>`;
     } },
     { key: 'created_at', label: '入库时间', sortable: true, sortVal: a => a.created_at || '', render: a => a.created_at ? `<span class="mono hint">${esc(fmtTime(a.created_at))}</span>` : '—' },
-    { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
-      ? `<span class="tag ok"><span class="p"></span>已设置</span>${a.password_set_at ? `<div class="hint mono">${esc(fmtTime(a.password_set_at))}</div>` : ''}`
-      : '<span class="tag">未设置</span>' },
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
     { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
     { key: 'balance', label: '可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? fmtMoney(usableBalance(a.balance)) : '—' },
     { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
+    { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
+      ? `<button class="icon-btn pwd-eye" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button>`
+      : `<button class="icon-btn pwd-set" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button>` },
     { key: 'ops', label: '操作', right: true, render: a => `<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap">
       <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
       <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
@@ -1159,6 +1160,28 @@ async function accountAction(act, uid, btn) {
       if (!r.ok) { toast(r.error || '修改密码失败', 'err'); await refreshDrawer(uid); return; }
       toast('密码已修改并保存到账号文件', 'ok');
       await refreshDrawer(uid);
+      return;
+    }
+    case 'pwd-eye': {
+      // 已设置 → 点 eye 查看密码（明文短暂展示在 toast 并复制到剪贴板）；再次点击不重复弹（toast 自动消失）。
+      const r = await api(base + '/password');
+      if (!r.password) { toast('本地未保存密码明文（上游已设置但非面板写入）', 'err'); return; }
+      const copied = await copyText(r.password);
+      toast((copied ? '已复制到剪贴板：' : '密码：') + r.password, 'ok');
+      return;
+    }
+    case 'pwd-set-random': {
+      // 未设置 → 一键调上游首次设置随机密码并保存
+      const ok = await confirmModal('设置随机密码', '将为该账号调上游「首次设置登录密码」：自动生成随机密码并写入账号文件。是否继续？', '设置', true);
+      if (!ok) return;
+      toast('正在设置随机密码…', '');
+      const r = await api('/panel/api/password/first-set-all', { method: 'POST', body: JSON.stringify({ uids: [uid] }) });
+      const row = (r.results || [])[0] || {};
+      if (row.skipped) { toast('跳过：' + (row.note || '已有密码'), 'warn'); }
+      else if (row.ok) { toast('已设置随机密码并保存：' + (row.password || ''), 'ok'); }
+      else { toast('失败：' + (row.error || '未知错误'), 'err'); }
+      await refreshDrawer(uid);
+      reloadCurrent();
       return;
     }
     case 'pwd-first-set-all': {
