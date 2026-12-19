@@ -3,7 +3,7 @@
 把 [SophNet](https://www.sophnet.com) 的账号会话与 API Key 池，包成本地 **OpenAI / Anthropic 兼容反代网关**，附 Web 管理面板。
 
 - **三协议入站**：`/v1/chat/completions`（OpenAI）、`/v1/messages`（Anthropic）、`/v1/responses`（Codex），另有 `/v1/messages/count_tokens`、`/v1/images/*`（生图）、`/v1/videos`（视频生成）与 `/v1/audio/*`（语音合成/转写）
-- **账号生命周期**：设备授权登录 / 短信验证码登录 / 密码登录 / token 文件导入 / 续期 / 注销恢复（当前上游对短信、密码登录强制阿里云智能人机验证，面板侧可用的是**设备授权**与 JSON 导入）
+- **账号生命周期**：设备授权登录 / token 文件导入 / 续期 / 注销恢复（上游对短信、密码登录强制阿里云智能人机验证，面板只保留设备授权与 JSON 导入）
 - **API Key 池**：多账号 Key 负载均衡、失效隔离、额度告警
 - **额度可观测**：组织余额（充值/赠送/信控/欠费/阈值）、数据看板、模型目录与定价、用量台账、请求记录、月度账单
 - 单二进制、内嵌面板（`/panel/`）、零第三方依赖
@@ -40,7 +40,7 @@
 
 - **账号会话 token** 只能用于账户侧接口（`sophnet.com/api/...`）；**推理 API 只接受 API Key**（`scak-` 前缀，以 `Bearer` 发送）——会话 token 打 `api.sophnet.com` 会得到 `授权信息不正确`。
 - API Key 创建走账户侧 `POST /api/projects/{projectId}/sophcode-apikey`；**首次会返回 SUDO_REQUIRED（HTTP 403 + `status:46001`）**，需要在官方控制台「验证身份」或完成二次验证（`/api/sys/re-auth/*`）后再创建。面板会弹窗引导：可「打开官网获取验证码」（官网发码需阿里云人机验证）回填，或支持登录密码方式；验证通过后自动创建 Key 并绑定。
-- **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key」→ 自动写入 `accounts/<uid>.json` 的 `api_key`（幂等：已有可用 Key 时直接复用不再新建）；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
+- **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key 并绑定」→ 先删除上游项目下所有旧 Key（删/建之间留有延迟避免风控），再创建一把新 Key 并自动写入 `accounts/<uid>.json` 的 `api_key`；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
 - 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`（当前在用）、`api_keys`（历史全部明文）、`password`（账号登录密码）。
 - 没有 API Key 的账号不能推理：`/v1/chat/completions` 会返回 `503 no_api_key` 并给出指引。
 
@@ -81,9 +81,9 @@ docker compose up -d --build
 ## 账号导入
 
 1. **设备授权登录（推荐）**：面板「账号与Key → 添加账号 → 设备授权」点「开始设备授权」→ 打开 `https://sophnet.com/authorize.html` → 输入显示的验证码并确认 → 自动完成登录并落盘 `accounts/<uid>.json`；也可 `POST /panel/api/login/device/start` → 在官方端批准 → `POST /panel/api/login/device/poll` 换 token。
-2. **短信验证码登录**：调 `/api/sys/login/code`。⚠️ 当前上游发码接口（`/api/sys/code`）强制阿里云智能人机验证，且登录接口需要发码产生的会话 id，面板拿官网发的码会返回「缺少会话 id」，暂不可用。
-3. **token 文件导入**：粘贴账号 JSON（含 `token`/`refreshToken`/`uid`）或放文件到 `accounts/` 目录（启动自动扫描）。
-4. **密码登录**：调 `/api/sys/login/password`。⚠️ 当前上游对该接口同样强制阿里云智能人机验证，服务端无法通过，暂不可用。
+2. **token 文件导入**：粘贴账号 JSON（含 `token`/`refreshToken`/`uid`）或放文件到 `accounts/` 目录（启动自动扫描）。
+
+> 短信验证码登录与密码登录已从面板移除：上游发码/登录接口强制阿里云智能人机验证（`/api/sys/code` 还需发码会话 id），服务端无法通过。
 
 一个账号一个文件，**其他脚本可直接读 `accounts/<uid>.json` 取 `token` / `api_key`**。
 
@@ -142,10 +142,10 @@ docker compose up -d --build
 - **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量多维筛选、排序、分页），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
   - 概览：可用余额（含信控/欠费构成）/累计用量/会话剩余/创建时间，账号信息与操作（续期、刷新余额、启停、清冷却、注销、恢复、删除、邀请奖励）
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
-  - **Key 与项目**：创建新 Key（幂等复用已有可用 Key；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
+  - **Key 与项目**：创建新 Key 并绑定（先删除上游项目下所有旧 Key，再新建并绑定，删除/创建之间留有延迟；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动删除旧 Key 并创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
   - **资料**：账号密码（保存/查看/复制/清除）、用户中心资料与导出账号 JSON
-  - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入 / 短信登录（暂不可用） / 密码登录（暂不可用）
+  - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）
 - **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，弹出每账号结果明细）；服务端 60s 缓存（`?refresh=1` 强制刷新），前端切页先渲染旧数据；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
@@ -162,9 +162,7 @@ docker compose up -d --build
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/panel/api/overview` | 总览（账号/状态/调度） |
-| POST | `/panel/api/login/code` | 短信验证码登录（`{phoneNumber,code}`；上游需发码会话 id，当前暂不可用） |
-| POST | `/panel/api/login/password` | 密码登录（上游需人机验证，当前暂不可用） |
-| POST | `/panel/api/login/device/start` / `poll` | 设备授权登录（当前可用） |
+| POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |
 | GET | `/panel/api/accounts/{uid}/key?hint=` | 查看本地保存的完整 Key（缺省为网关当前在用；按打码值 hint 指定某把） |
@@ -174,7 +172,7 @@ docker compose up -d --build
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间、配额/额度、权限） |
 | POST | `/panel/api/accounts/{uid}/key/test?hint=` | 测指定/在用 API Key 连通性 |
 | POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
-| POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 创建 Key 一步完成（`{method, channel, code, password}`） |
+| POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 重建 Key 一步完成（验证后同样先删除旧 Key 再创建，`{method, channel, code, password}`） |
 | GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
 | GET | `/panel/api/accounts/{uid}/checkin` | 签到福利（签到状态/日历/任务/Token 汇总） |
 | POST | `/panel/api/accounts/{uid}/checkin/do` | 今日签到 |
@@ -193,7 +191,7 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
 | POST | `/panel/api/accounts/{uid}/disable` / `enable` / `remove` / `clear-cooldown` | 账号操作 |
 | GET/POST | `/panel/api/accounts/{uid}/balance` | 刷新余额 |
-| POST | `/panel/api/accounts/{uid}/key` | 创建/复用账户 API Key（已有可用 Key 时复用；`?force=1` 强制新建；SUDO_REQUIRED 时返回 202 + `sudu_required`） |
+| POST | `/panel/api/accounts/{uid}/key` | 重建账户 API Key：先删除上游项目下全部旧 Key（留延迟防风控），再新建一把并绑定；SUDO_REQUIRED 时返回 202 + `sudu_required` |
 | PUT | `/panel/api/accounts/{uid}/key` | 粘贴绑定已有完整 Key（`{api_key}`，先验证再落盘） |
 | DELETE | `/panel/api/accounts/{uid}/key` | 解除网关绑定（不删上游 Key） |
 | POST | `/panel/api/accounts/{uid}/key/use?hint=` | 切换网关使用的本地保存 Key（按打码值 hint） |
@@ -202,7 +200,6 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/keys/{id}/with-reauth` | 二次验证后一步删除 API Key（`{method,channel,code,password}`） |
 | GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除账号登录密码 |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
-| POST | `/panel/api/accounts/{uid}/reauth/verify` | 提交二次验证（OTP/密码） |
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
 | POST | `/panel/api/balance` | 刷新全池余额 |
 | GET | `/panel/api/balance` | 余额快照 |

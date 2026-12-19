@@ -1050,12 +1050,18 @@ async function accountAction(act, uid, btn) {
       return;
     }
     case 'key-create': {
-      const r = await api(base + '/key', { method: 'POST' });
+      // 重建会删光旧 Key，需二次确认；请求期间禁用按钮防重复触发。
+      if (!(await confirmModal('重建 API Key', '确认重建该账号的 API Key？会先删除上游项目下所有旧 Key，再创建一把新 Key 并绑定，期间网关暂不可用。', '重建', true))) return;
+      if (btn) btn.disabled = true;
+      let r;
+      try { r = await api(base + '/key', { method: 'POST' }); }
+      finally { if (btn) btn.disabled = false; }
       if (r && r.sudu_required) { showReauth(uid, r.message); return; }
       if (r && r.api_key) {
         let copied = false;
         copied = await copyText(r.api_key);
-        toast(r.reused ? '已复用网关现有的可用 Key（未重复创建）' : (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
+        const d = r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
+        toast(d + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
       }
       await refreshDrawer(uid);
       return;
@@ -1224,7 +1230,7 @@ async function reauthLoadOptions(uid, msg) {
       : '';
     const notes = [];
     if (hasOtp) notes.push(`<div class="notice" style="margin-top:12px">${S().info}<div><b>验证码怎么获取：</b>点下方「打开官网获取验证码」→ 在官网弹出的「验证身份」里点获取验证码（需完成人机验证），收到短信/邮件后回到这里填入。<br>验证码 5 分钟内有效，请不要重复点击获取。</div></div>`);
-    const afterText = ra.action === 'delete-key' ? '验证通过后会自动从上游删除该 Key。' : '验证通过后会自动创建新 Key 并绑定到该账号。';
+    const afterText = ra.action === 'delete-key' ? '验证通过后会自动从上游删除该 Key。' : '验证通过后会先删除该账号下所有旧 Key，再创建新 Key 并绑定到该账号。';
     body.innerHTML = `
       <div class="notice warn">${S().alert}<div>${esc(msg || 'SophNet 要求先验证身份才能创建 API Key')}。${afterText}</div></div>
       ${modeSel}
@@ -1274,7 +1280,8 @@ async function reauthVerify(uid) {
       toast('验证通过，API Key 已从上游删除', 'ok');
     } else if (r && r.api_key) {
       const copied = await copyText(r.api_key);
-      toast(copied ? '验证通过，Key 已创建并绑定，明文已复制到剪贴板' : '验证通过，Key 已创建并绑定', 'ok');
+      const d = r && r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
+      toast('验证通过，' + d + (copied ? '新 Key 已创建并绑定，明文已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
     }
     window.__reauthModes = null;
     window.__reauthAction = null;
@@ -1282,7 +1289,9 @@ async function reauthVerify(uid) {
     // 回到账号详情并刷新（refreshDrawer 会保持当前 tab）
     await refreshDrawer(drawerUid || uid);
   } catch (e) {
+    // 删了部分旧 Key 后出错时，同步账号详情状态（网关绑定可能已被解除）。
     toast(e.message || '验证失败', 'err');
+    if (ra.action !== 'delete-key') await refreshDrawer(drawerUid || uid);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = label || '验证并创建 Key'; }
   }
@@ -1293,28 +1302,11 @@ function openAddAccount() {
   const tabs = [
     ['device', '设备授权'],
     ['import', '导入 JSON'],
-    ['sms', '短信登录'],
-    ['pwd', '密码登录'],
   ];
   window.__addTab = { tab: 'device' };
   const render = () => {
     const t = (window.__addTab && window.__addTab.tab) || 'device';
-    const body = t === 'sms' ? `
-      <div class="notice warn">${S().alert}<div><b>短信登录当前不可用</b>：SophNet 发码接口（<code>/api/sys/code</code>）强制要求阿里云智能人机验证，且登录接口需要发码时产生的会话 id；面板拿官网发的码来登录会被上游回「缺少会话 id」。请改用<b>设备授权</b>或<b>导入 JSON</b>。</div></div>
-      <div class="mfrow">
-        <div class="field"><label>手机号</label><input id="smsPhone" placeholder="13800000000" type="text" inputmode="numeric"></div>
-        <div class="field"><label>验证码</label><input id="smsCode" placeholder="6 位数字" type="text" inputmode="numeric"></div>
-      </div>
-      <details class="field" style="margin-bottom:12px"><summary class="hint" style="cursor:pointer">高级：business 参数</summary>
-        <input id="smsBiz" placeholder="business" value="0" type="text">
-      </details>
-      <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-sms">登录并保存</button></div>`
-    : t === 'pwd' ? `
-      <div class="notice warn">${S().alert}<div><b>密码登录当前不可用</b>：SophNet 密码登录接口同样要求阿里云智能人机验证（<code>verifyIntelligentCaptchaRequest</code>），服务器侧无法通过。请改用<b>设备授权</b>或<b>导入 JSON</b>。</div></div>
-      <div class="field"><label>账号</label><input id="pwdAccount" placeholder="手机号或邮箱" type="text"></div>
-      <div class="field"><label>密码</label><input id="pwdPass" placeholder="登录密码" type="password"></div>
-      <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-pwd">登录并保存</button></div>`
-    : t === 'import' ? `
+    const body = t === 'import' ? `
       <div class="field"><label>账号 JSON</label><textarea id="importJson" placeholder='粘贴账号 JSON（含 token / refreshToken / uid，可选 api_key）或 {"json":"..."}'></textarea></div>
       <div class="hint" style="margin-bottom:10px">一个账号一个文件：<code>accounts/&lt;uid&gt;.json</code></div>
       <div class="acts"><button class="btn sec" data-ovl-close>取消</button><button class="btn" data-act="add-import">导入并保存</button></div>`
@@ -1332,24 +1324,14 @@ function openAddAccount() {
           ${body}
         </div>
       </div></div>`;
-    const focusEl = t === 'sms' ? $('smsPhone') : t === 'pwd' ? $('pwdAccount') : t === 'import' ? $('importJson') : null;
+    const focusEl = t === 'import' ? $('importJson') : null;
     if (focusEl) setTimeout(() => focusEl.focus(), 30);
   };
   render();
   window.__addRender = render;
 }
 async function addAccountAction(act) {
-  if (act === 'add-sms') {
-    const phoneNumber = $('smsPhone').value.trim(), code = $('smsCode').value.trim();
-    if (!phoneNumber || !code) { toast('请填手机号和验证码', 'err'); return; }
-    const r = await api('/panel/api/login/code', { method: 'POST', body: JSON.stringify({ phoneNumber, code, business: ($('smsBiz') && $('smsBiz').value.trim()) || '0', client: '1' }) });
-    toast('登录成功：' + (r.nickname || r.uid), 'ok'); closeOverlay(); await loadView(currentView);
-  } else if (act === 'add-pwd') {
-    const account = $('pwdAccount').value.trim(), password = $('pwdPass').value;
-    if (!account || !password) { toast('请填账号和密码', 'err'); return; }
-    const r = await api('/panel/api/login/password', { method: 'POST', body: JSON.stringify({ account, password, client: '1' }) });
-    toast('登录成功：' + (r.nickname || r.uid), 'ok'); closeOverlay(); await loadView(currentView);
-  } else if (act === 'add-import') {
+  if (act === 'add-import') {
     const raw = $('importJson').value.trim();
     if (!raw) { toast('请粘贴账号 JSON', 'err'); return; }
     const r = await api('/panel/api/accounts/import', { method: 'POST', body: raw });

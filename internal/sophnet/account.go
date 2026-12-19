@@ -244,7 +244,7 @@ func ftext(m map[string]any, keys ...string) float64 {
 	return 0
 }
 
-// --- 登录 / 短信 / 密码 ---
+// --- 登录（设备授权） ---
 
 // LoginResult 是登录响应 result 的结构。
 type LoginResult struct {
@@ -255,46 +255,6 @@ type LoginResult struct {
 	SecureMode     bool           `json:"secureMode"`
 	UserInfo       map[string]any `json:"userInfo"`
 	IsFirstLogin   bool           `json:"isFirstLogin"`
-}
-
-// LoginWithCode 短信验证码登录（POST /api/sys/login/code）。
-// body: {phoneNumber, code, business:"0", client:"1"}（实测：无需图形验证码）。
-func (c *Client) LoginWithCode(phoneNumber, code, business, clientID string) (*LoginResult, error) {
-	if business == "" {
-		business = "0"
-	}
-	if clientID == "" {
-		clientID = "1"
-	}
-	body, _ := json.Marshal(map[string]any{
-		"phoneNumber": phoneNumber, "code": code, "business": business, "client": clientID,
-	})
-	obj, status, raw, err := c.accountJSON(http.MethodPost, "/api/sys/login/code", body, "")
-	return handleLoginResp(obj, status, raw, err, "/api/sys/login/code")
-}
-
-// LoginWithPassword 密码登录（POST /api/sys/login/password）。
-func (c *Client) LoginWithPassword(account, password, business, clientID string) (*LoginResult, error) {
-	if clientID == "" {
-		clientID = "1"
-	}
-	m := map[string]any{"password": password, "client": clientID}
-	if strings.Contains(account, "@") {
-		m["email"] = account
-		if business == "" {
-			business = "2"
-		}
-		m["business"] = business
-	} else {
-		m["phoneNumber"] = account
-		if business == "" {
-			business = "0"
-		}
-		m["business"] = business
-	}
-	body, _ := json.Marshal(m)
-	obj, status, raw, err := c.accountJSON(http.MethodPost, "/api/sys/login/password", body, "")
-	return handleLoginResp(obj, status, raw, err, "/api/sys/login/password")
 }
 
 // loginEnvelope 解析登录响应 (status:0 + result)。
@@ -319,29 +279,6 @@ func loginEnvelope(obj map[string]any) *LoginResult {
 func boolVal(v any) bool {
 	b, _ := v.(bool)
 	return b
-}
-
-// handleLoginResp 把 accountJSON 的结果转成 LoginResult 或错误。
-func handleLoginResp(obj map[string]any, status int, raw []byte, err error, path string) (*LoginResult, error) {
-	if err != nil {
-		return nil, err
-	}
-	if status >= 400 {
-		kind := Classify(status, string(raw))
-		msg := errorText(raw)
-		if msg == "" {
-			msg = "登录失败"
-		}
-		return nil, &Error{Kind: kind, Status: status, Msg: msg}
-	}
-	if obj == nil {
-		return nil, &Error{Kind: ErrServer, Status: 502, Msg: "登录响应为空"}
-	}
-	lr := loginEnvelope(obj)
-	if lr == nil || lr.Token == "" {
-		return nil, &Error{Kind: ErrServer, Status: 502, Msg: "登录响应缺少 token"}
-	}
-	return lr, nil
 }
 
 // DeviceAuthStart 设备授权第一步（POST /auth/device）。
