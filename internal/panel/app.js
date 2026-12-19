@@ -1078,7 +1078,8 @@ async function accountAction(act, uid, btn) {
         let copied = false;
         copied = await copyText(r.api_key);
         const d = r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
-        toast(d + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
+        const f = r.delete_failed ? '旧 Key 删除失败 ' + r.delete_failed + ' 把（已保留），' : '';
+        toast(d + f + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
       }
       await refreshDrawer(uid);
       return;
@@ -1343,7 +1344,8 @@ async function reauthVerify(uid) {
     } else if (r && r.api_key) {
       const copied = await copyText(r.api_key);
       const d = r && r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
-      toast('验证通过，' + d + (copied ? '新 Key 已创建并绑定，明文已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
+      const f = r && r.delete_failed ? '旧 Key 删除失败 ' + r.delete_failed + ' 把（已保留），' : '';
+      toast('验证通过，' + d + f + (copied ? '新 Key 已创建并绑定，明文已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
     }
     window.__reauthModes = null;
     window.__reauthAction = null;
