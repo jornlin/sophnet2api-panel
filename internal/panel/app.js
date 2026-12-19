@@ -96,6 +96,7 @@ function toast(msg, kind) {
 /* ── 批量任务进度区（页面内、表格上方；轮询 /panel/api/batch/progress） ── */
 let __batchTimer = null;
 let __batchState = null;
+let __batchResolve = null;
 
 function batchHost() {
   const vr = $('viewRoot');
@@ -153,6 +154,7 @@ function batchHide() {
   clearInterval(__batchTimer); __batchTimer = null;
   const el = $('batchPanel');
   if (el) el.remove();
+  if (__batchResolve) { const r = __batchResolve; __batchResolve = null; r(null); }
 }
 function batchShow(label, total) {
   __batchState = { label: label || '批量任务', total: total || 0, done: 0, ok: 0, failed: 0, skipped: 0, elapsed_ms: 0, finished: false, results: [] };
@@ -175,23 +177,38 @@ function batchError(msg) {
   clearInterval(__batchTimer); __batchTimer = null;
 }
 // runBatchTask：触发异步批量接口（POST）→ 轮询进度区直到完成，返回最终进度快照。
+// 用户中途「收起」或切换视图（batchHide）时立即解套返回 null，不会留下悬挂 Promise / 误画到新视图。
 async function runBatchTask(path, body, label, total) {
   batchShow(label, total || 0);
-  const start = await api(path, { method: 'POST', body: body || '{}' });
+  const myState = __batchState;
+  const alive = () => __batchState === myState;
+  let start;
+  try { start = await api(path, { method: 'POST', body: body || '{}' }); }
+  catch (e) { if (alive()) batchError(e.message || '批量任务启动失败'); return null; }
+  if (!alive()) return null;
   if (start && start.busy) { batchError(start.message || '同一类批量任务还在进行中'); toast(start.message || '批量任务还在进行中', 'warn'); return null; }
   if (!start || !start.task_id) { batchError('批量任务启动失败'); return null; }
-  if (!__batchState) batchShow(label, start.total || total || 0);
   __batchState.total = start.total || total || 0;
   const id = start.task_id;
   return new Promise(resolve => {
+    let done = false;
+    const finish = v => {
+      if (done) return; done = true;
+      if (__batchResolve === finish) __batchResolve = null;
+      clearInterval(__batchTimer); __batchTimer = null;
+      resolve(v);
+    };
+    __batchResolve = finish;
     clearInterval(__batchTimer);
     const poll = async () => {
+      if (done) return;
       try {
         const pv = await api('/panel/api/batch/progress?id=' + encodeURIComponent(id));
-        if (!pv || pv.missing) { clearInterval(__batchTimer); __batchTimer = null; resolve(null); return; }
+        if (done || !alive()) { finish(null); return; }
+        if (!pv || pv.missing) { finish(null); return; }
         batchUpdate(pv);
-        if (pv.finished) { clearInterval(__batchTimer); __batchTimer = null; resolve(pv); }
-      } catch (e) { clearInterval(__batchTimer); __batchTimer = null; resolve(null); }
+        if (pv.finished) finish(pv);
+      } catch (e) { finish(null); }
     };
     poll();
     __batchTimer = setInterval(poll, 700);
@@ -1187,7 +1204,8 @@ async function accountAction(act, uid, btn) {
         copied = await copyText(r.api_key);
         const d = r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
         const f = r.delete_failed ? '旧 Key 删除失败 ' + r.delete_failed + ' 把（已保留），' : '';
-        toast(d + f + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
+        if (r.reused) toast(d + '新 Key 创建失败，已复用本地旧 Key（' + (copied ? '已复制到剪贴板' : '仍可用') + '）', 'warn');
+        else toast(d + f + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
       }
       await refreshDrawer(uid);
       return;
@@ -1284,7 +1302,8 @@ async function accountAction(act, uid, btn) {
       const ok = await confirmModal('设置随机密码', '将为该账号调上游「首次设置登录密码」：自动生成随机密码并写入账号文件。是否继续？', '设置', true);
       if (!ok) return;
       const pv = await runBatchTask('/panel/api/password/first-set-all', JSON.stringify({ uids: [uid] }), '设置随机密码');
-      const row = ((pv && pv.results) || [])[0] || {};
+      if (!pv) return; // 取消/收起/失败：进度区已展示错误
+      const row = (pv.results || [])[0] || {};
       if (row.skipped) { toast('跳过：' + (row.message || '已有密码'), 'warn'); }
       else if (row.ok) { toast('已设置随机密码并保存：' + (row.message || ''), 'ok'); }
       else { toast('失败：' + (row.message || '未知错误'), 'err'); }
@@ -1296,7 +1315,8 @@ async function accountAction(act, uid, btn) {
       const ok = await confirmModal('批量首次设置密码', '将为池中尚未设置密码的账号自动生成随机密码并调上游「首次设置密码」，成功后写入账号文件；已有密码的账号自动跳过。是否继续？', '开始', false);
       if (!ok) return;
       const pv = await runBatchTask('/panel/api/password/first-set-all', '{}', '批量首次设置密码');
-      if (pv) toast('完成：成功 ' + (pv.ok ?? 0) + ' / 跳过 ' + (pv.skipped ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'warn' : 'ok'));
+      if (!pv) return;
+      toast('完成：成功 ' + (pv.ok ?? 0) + ' / 跳过 ' + (pv.skipped ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'warn' : 'ok'));
       reloadCurrent();
       return;
     }
@@ -1451,7 +1471,8 @@ async function reauthVerify(uid) {
       const copied = await copyText(r.api_key);
       const d = r && r.deleted ? '已删除旧 Key ' + r.deleted + ' 把，' : '';
       const f = r && r.delete_failed ? '旧 Key 删除失败 ' + r.delete_failed + ' 把（已保留），' : '';
-      toast('验证通过，' + d + f + (copied ? '新 Key 已创建并绑定，明文已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
+      if (r && r.reused) toast('验证通过，' + d + '新 Key 创建失败，已复用本地旧 Key', 'warn');
+      else toast('验证通过，' + d + f + (copied ? '新 Key 已创建并绑定，明文已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
     }
     window.__reauthModes = null;
     window.__reauthAction = null;
@@ -2380,7 +2401,7 @@ async function runInviteBatch(op) {
   if (!path) return;
   try {
     const pv = await runBatchTask(path, body || '{}', label);
-    if (!pv) { toast('批量操作失败', 'err'); return; }
+    if (!pv) return; // 取消/收起/失败：进度区已展示错误
     const rows = pv.results || [];
     let amount = 0, reward = 0;
     for (const x of rows) { amount += x.amount || 0; reward += x.reward || 0; }
@@ -2858,7 +2879,8 @@ async function dispatchAct(act, btn, uid) {
     if (act === 'acc-reload') { reloadCurrent(); return; }
     if (act === 'acc-refresh-all') {
       const pv = await runBatchTask('/panel/api/balance', '{}', '刷新全部余额');
-      if (pv) toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
+      if (!pv) return;
+      toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
       reloadCurrent(); return;
     }
     if (act === 'reauth-options') { openReauthModal(uid, '需要二次验证'); return; }
@@ -2890,7 +2912,8 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'bal-reload') { __balData = null; __balForce = true; reloadCurrent(); return; }
   if (act === 'bal-refresh') {
     const pv = await runBatchTask('/panel/api/balance', '{}', '刷新全部余额');
-    if (pv) toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
+    if (!pv) return;
+    toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
     __balData = null; __balForce = true; reloadCurrent(); return;
   }
   if (act === 'bal-threshold') {

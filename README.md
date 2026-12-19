@@ -41,7 +41,7 @@
 - **账号会话 token** 只能用于账户侧接口（`sophnet.com/api/...`）；**推理 API 只接受 API Key**（`scak-` 前缀，以 `Bearer` 发送）——会话 token 打 `api.sophnet.com` 会得到 `授权信息不正确`。
 - API Key 创建走账户侧 `POST /api/projects/{projectId}/sophcode-apikey`；**首次会返回 SUDO_REQUIRED（HTTP 403 + `status:46001`）**，需要在官方控制台「验证身份」或完成二次验证（`/api/sys/re-auth/*`）后再创建。面板会弹窗引导：可「打开官网获取验证码」（官网发码需阿里云人机验证）回填，或支持登录密码方式；验证通过后自动创建 Key 并绑定。
 - **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key 并绑定」→ 先删除上游项目下所有旧 Key（删/建之间留有延迟避免风控），再创建一把新 Key 并自动写入 `accounts/<uid>.json` 的 `api_key`；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
-- 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`（当前在用）、`api_keys`（历史全部明文）、`password`（账号登录密码）与 `created_at`（入库时间：首次导入/登录落盘时写入，老文件启动时用文件 mtime 补齐，之后不被重新导入覆盖）。
+- 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`（当前在用）、`api_keys`（历史全部明文）、`password` + `password_set_at`（本地保存的登录密码与最近一次通过面板设置/修改的时间）、`created_at`（入库时间：首次导入/登录落盘时写入，老文件启动时用文件 mtime 补齐，之后不被重新导入覆盖）。
 - 没有 API Key 的账号不能推理：`/v1/chat/completions` 会返回 `503 no_api_key` 并给出指引。
 
 ---
@@ -138,16 +138,18 @@ docker compose up -d --build
 
 面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页，全部事件委托、无外部依赖。账号详情与添加账号均为居中弹窗。
 
+批量操作（刷新全部余额、邀请签到/领取/提现/兑换、批量首次设置密码、单账号设随机密码、一键领取任务）均为异步任务：POST 返回 `task_id`，前端轮询 `/panel/api/batch/progress`，在**当前列表页表格上方**显示进度区（标签、done/total、成功/失败/跳过、耗时、进度条、逐账号结果），完成后保留，可点「收起」；不弹窗。
+
 - **概览**：账号数 / 可用 Key / 总可用余额（含信控）/ 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
-- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量多维筛选、排序、分页，含「入库时间」列可排序），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
+- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量/密码多维筛选、排序、分页，含「入库时间」与「密码」列；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
   - 概览：可用余额（含信控/欠费构成）/累计用量/会话剩余/入库时间，账号信息与操作（续期、刷新余额、启停、清冷却、注销、恢复、删除、邀请奖励）
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
   - **Key 与项目**：创建新 Key 并绑定（先删除上游项目下所有旧 Key，再新建并绑定，删除/创建之间留有延迟；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动删除旧 Key 并创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
-  - **资料**：账号密码（保存/查看/复制/清除）、用户中心资料与导出账号 JSON
+  - **资料**：账号密码（保存/查看/复制/清除/修改密码——调上游 `/api/sys/user/me/password` 并保存新密码）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）
-- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，弹出每账号结果明细）；服务端 60s 缓存（`?refresh=1` 强制刷新），前端切页先渲染旧数据；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
+- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；服务端 60s 缓存（`?refresh=1` 强制刷新），前端切页先渲染旧数据；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
@@ -181,10 +183,11 @@ docker compose up -d --build
 | GET | `/panel/api/accounts/{uid}/checkin/transactions?page=&size=` | Token 流水 |
 | POST | `/panel/api/accounts/{uid}/reward/exchange` | 奖励金兑换（`{amount, type:balance|prepaid-card}`） |
 | GET | `/panel/api/invite` | 全账号邀请 + 签到汇总（每账号行的邀请统计/签到状态/可提现 Token/可领取任务/可兑换奖励金 + 顶层合计）；带 60s 缓存，`?refresh=1` 强制刷新 |
-| POST | `/panel/api/checkin/do-all` | 批量签到（已签到账号跳过；返回成功/失败与每账号结果） |
-| POST | `/panel/api/checkin/task/claim-all` | 批量领取可领取的每日任务奖励 |
-| POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（无可提现账号跳过） |
-| POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；无可兑换账号跳过） |
+| POST | `/panel/api/checkin/do-all` | 批量签到（已签到账号跳过；异步：返回 `{ok,task_id,total,kind}`） |
+| POST | `/panel/api/checkin/task/claim-all` | 批量领取可领取的每日任务奖励（异步：返回 `{ok,task_id,total,kind}`） |
+| POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（无可提现账号跳过；异步同上） |
+| POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；无可兑换账号跳过；异步同上） |
+| GET | `/panel/api/batch/progress?id=` | 批量任务进度（`done/total/ok/failed/skipped/elapsed_ms/finished/results`）；同 kind 并发返回 `{busy:true}` |
 | POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 日序列 + 顶层合计） |
@@ -200,10 +203,10 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/keys/{id}/with-reauth` | 二次验证后一步删除 API Key（`{method,channel,code,password}`） |
 | GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除本地保存的账号登录密码（仅本地记录，不调上游） |
 | POST | `/panel/api/accounts/{uid}/password/change` | 调上游改密码 / 首次设置登录密码（`POST /api/sys/user/me/password`；`{old_password?, new_password}`，新密码 8–20 位字母+数字；成功后写入账号文件 `password` + `password_set_at`） |
-| POST | `/panel/api/password/first-set-all` | 批量首次设置密码：为本地无密码且上游 `hasPassword=false` 的账号自动生成随机密码、调上游首次设置并保存；`{uids?:[]}` 可限定账号 |
+| POST | `/panel/api/password/first-set-all` | 批量首次设置密码（异步）：为本地无密码且上游 `hasPassword=false` 的账号自动生成随机密码、调上游首次设置并保存；`{uids?:[]}` 可限定账号；进度查 `/panel/api/batch/progress?id=` |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
-| POST | `/panel/api/balance` | 刷新全池余额 |
+| POST | `/panel/api/balance` | 刷新全池余额（异步任务，返回 `{ok,task_id,total,kind}`；进度查 `/panel/api/batch/progress?id=`） |
 | GET | `/panel/api/balance` | 余额快照 |
 | GET | `/panel/api/dashboard` | 账户侧数据看板（各账号 `billing_board`，带 60s 缓存，`?refresh=1` 强制刷新） |
 | GET | `/panel/api/models` | 模型目录（自动刷新） |
