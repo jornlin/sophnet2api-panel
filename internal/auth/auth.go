@@ -74,7 +74,8 @@ type Data struct {
 	APIKeys []string `json:"api_keys,omitempty"`
 	// Password 可选：用户选择在此保存账号登录密码（明文，仅本地面板查看/使用）。
 	// 空 = 未保存。
-	Password    string `json:"password,omitempty"`
+	Password string `json:"password,omitempty"`
+	// CreatedAt 账号首次入库时间（面板落盘时写入；没有上游「注册时间」来源）。
 	CreatedAt   string `json:"created_at,omitempty"`
 	LastRefresh string `json:"last_refresh,omitempty"`
 	// Exhausted / Disabled：Key/账号额度或权限异常时的面板标记（不参与登录逻辑）。
@@ -528,6 +529,13 @@ func LoadDir(dir string) ([]*Auth, error) {
 			continue
 		}
 		a.FilePath = path
+		// 老账号文件没有 created_at：用文件 mtime 补齐并回写，之后不再变动。
+		if strings.TrimSpace(a.CreatedAt) == "" {
+			if fi, err := os.Stat(path); err == nil {
+				a.CreatedAt = fi.ModTime().Format(time.RFC3339)
+				_ = a.SaveAtomic()
+			}
+		}
 		out = append(out, a)
 	}
 	return out, nil

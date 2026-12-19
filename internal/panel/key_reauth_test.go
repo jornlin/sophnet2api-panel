@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 )
@@ -155,5 +159,49 @@ func TestAccountCreateKeyDeletesOldFirst(t *testing.T) {
 	a := accts.AuthByUID("100001")
 	if a.APIKeyValue() != "scak-new-key-9999999999" || len(a.APIKeysSnapshot()) != 1 {
 		t.Fatalf("local keys=%v active=%q", a.APIKeysSnapshot(), a.APIKeyValue())
+	}
+}
+
+// 入库时间：导入写入 created_at、重新导入不覆盖；LoadDir 对缺失 created_at 用文件 mtime 补齐。
+func TestAccountCreatedAt(t *testing.T) {
+	dir := t.TempDir()
+	accts := pool.New(dir)
+	up := sophnet.New()
+	p := New(Config{Pool: accts, Upstream: up, AuthDir: dir, Version: "test"})
+	raw := `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwiZXhwIjo0MTAyNDQ0ODAwfQ.x","refreshToken":"rt","uid":"100001","org_id":"200001","project_id":"300001"}`
+	if rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+	}
+	a := accts.AuthByUID("100001")
+	if a == nil || a.Snapshot().CreatedAt == "" {
+		t.Fatalf("created_at not set: %+v", a)
+	}
+	first := a.Snapshot().CreatedAt
+	// 重新导入：不覆盖首次入库时间。
+	if rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("reimport: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := accts.AuthByUID("100001").Snapshot().CreatedAt; got != first {
+		t.Fatalf("created_at overwritten: %q -> %q", first, got)
+	}
+	// 老文件没有 created_at：LoadDir 用 mtime 补齐并回写。
+	oldDir := t.TempDir()
+	path := filepath.Join(oldDir, "200002.json")
+	old := `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjIwMDAwMiwiZXhwIjo0MTAyNDQ0ODAwfQ.x","refreshToken":"rt","uid":"200002"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mt := time.Date(2026, 12, 18, 10, 0, 0, 0, time.Local)
+	_ = os.Chtimes(path, mt, mt)
+	auths, err := auth.LoadDir(oldDir)
+	if err != nil || len(auths) != 1 {
+		t.Fatalf("LoadDir: %v %v", auths, err)
+	}
+	if !strings.HasPrefix(auths[0].CreatedAt, "2026-12-18T10:00:00") {
+		t.Fatalf("created_at from mtime = %q", auths[0].CreatedAt)
+	}
+	raw2, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw2), `"created_at"`) {
+		t.Fatalf("created_at not persisted: %s", raw2)
 	}
 }
