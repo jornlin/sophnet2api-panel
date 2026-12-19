@@ -75,6 +75,8 @@ type Data struct {
 	// Password 可选：用户选择在此保存账号登录密码（明文，仅本地面板查看/使用）。
 	// 空 = 未保存。
 	Password string `json:"password,omitempty"`
+	// PasswordSetAt 最近一次通过面板「首次设置/修改密码」成功的时间（RFC3339）；空 = 未记录。
+	PasswordSetAt string `json:"password_set_at,omitempty"`
 	// CreatedAt 账号首次入库时间（面板落盘时写入；没有上游「注册时间」来源）。
 	CreatedAt   string `json:"created_at,omitempty"`
 	LastRefresh string `json:"last_refresh,omitempty"`
@@ -145,6 +147,13 @@ func (a *Auth) PasswordValue() string {
 func (a *Auth) SetPassword(pw string) {
 	a.mu.Lock()
 	a.Password = strings.TrimSpace(pw)
+	a.mu.Unlock()
+}
+
+// SetPasswordSetAt 记录密码最近一次设置/修改成功的时间。
+func (a *Auth) SetPasswordSetAt(t string) {
+	a.mu.Lock()
+	a.PasswordSetAt = t
 	a.mu.Unlock()
 }
 

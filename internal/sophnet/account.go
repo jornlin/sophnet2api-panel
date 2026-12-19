@@ -591,6 +591,61 @@ func (c *Client) UserMeOf(token string) (*UserMe, error) {
 	}, nil
 }
 
+// ChangePassword 修改/首次设置登录密码（POST /api/sys/user/me/password，会话 token）。
+// oldPassword 为空 = 首次设置密码（账号尚未设置过密码时用）；newPassword 需 8-20 位且含字母+数字。
+// 上游业务码：10012/10026/10027/10208 = 旧密码错误（10208=未设置密码），10028 = 新密码格式不对，
+// 10025 = 未登录/会话失效。
+func (c *Client) ChangePassword(token, oldPassword, newPassword string) error {
+	if token == "" {
+		return &Error{Kind: ErrSessionDead, Status: 401, Msg: "缺少会话 token"}
+	}
+	m := map[string]any{"newPassword": newPassword}
+	if oldPassword != "" {
+		m["oldPassword"] = oldPassword
+	}
+	body, _ := json.Marshal(m)
+	_, status, raw, err := c.accountJSON(http.MethodPost, "/api/sys/user/me/password", body, token)
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return &BusinessError{Code: intOfOrZero(raw), Message: errorText(raw)}
+	}
+	return nil
+}
+
+// ResetPassword 忘记密码用短信验证码重置（POST /api/sys/change-password，无需 token）。
+// body: {phoneNumber, code, newPassword}。
+func (c *Client) ResetPassword(phone, code, newPassword string) error {
+	body, _ := json.Marshal(map[string]any{"phoneNumber": phone, "code": code, "newPassword": newPassword})
+	_, status, raw, err := c.accountJSON(http.MethodPost, "/api/sys/change-password", body, "")
+	if err != nil {
+		return err
+	}
+	if status >= 400 {
+		return &BusinessError{Code: intOfOrZero(raw), Message: errorText(raw)}
+	}
+	return nil
+}
+
+// intOfOrZero 从 {"status":10012,...} 取业务码，取不到返回 0。
+func intOfOrZero(raw []byte) int {
+	var top map[string]any
+	if json.Unmarshal(raw, &top) != nil {
+		return 0
+	}
+	if n, ok := top["status"]; ok {
+		switch v := n.(type) {
+		case float64:
+			return int(v)
+		case string:
+			i, _ := strconv.Atoi(v)
+			return i
+		}
+	}
+	return 0
+}
+
 // BalanceChange 是余额流水一行（/api/orgs/{org}/balance/details）。
 // changeType: user-recharge / deduction / system-gift / system-adjust / prepaid-card-recharge 等。
 type BalanceChange struct {

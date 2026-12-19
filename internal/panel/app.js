@@ -588,6 +588,7 @@ async function viewAccounts(root) {
         <button class="btn sm" data-act="acc-new">${S().plus}添加账号</button>
         <button class="btn sec sm" data-act="acc-reload">${S().refresh}刷新</button>
         <button class="btn sec sm" data-act="acc-refresh-all">${S().refresh}刷新全部余额</button>
+        <button class="btn sec sm" data-act="pwd-first-set-all" title="为尚无密码的账号自动设置随机密码并保存">${S().key}批量首次设置密码</button>
       </header>
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 邮箱 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
@@ -849,8 +850,9 @@ function accountDrawerHTML(a) {
         <button class="btn sec sm" data-act="pwd-copy" data-uid="${uid}">${S().copy}复制</button>
       </div>
       <div class="row" style="margin-top:8px">
-        <input class="grow" id="accPwdInput" type="password" placeholder="输入账号登录密码后保存" autocomplete="new-password">
+        <input class="grow" id="accPwdInput" type="password" placeholder="输入账号登录密码后保存（仅本地记录）" autocomplete="new-password">
         <button class="btn sm" data-act="pwd-save" data-uid="${uid}">保存密码</button>
+        <button class="btn sec sm" data-act="pwd-change" data-uid="${uid}" title="调上游修改/首次设置登录密码">修改密码</button>
         ${a.has_password ? `<button class="btn ghost sm" data-act="pwd-clear" data-uid="${uid}">清除</button>` : ''}
       </div>
       <div class="hint" style="margin-top:6px">密码明文保存在服务器 <code>accounts/${uid}.json</code> 的 <code>password</code> 字段，仅本面板可查看；请妥善保管。</div>
@@ -1130,6 +1132,29 @@ async function accountAction(act, uid, btn) {
       await api(base + '/password', { method: 'PUT', body: JSON.stringify({ password: v }) });
       toast('密码已保存', 'ok');
       await refreshDrawer(uid);
+      return;
+    }
+    case 'pwd-change': {
+      const ok = await confirmModal('修改登录密码', '将调用上游修改该账号的登录密码；「旧密码」填账号当前密码，首次设置（账号尚无密码）请留空。修改成功后新密码会写入账号文件。', '继续', true);
+      if (!ok) { await refreshDrawer(uid); return; }
+      const oldPw = await promptModal('修改登录密码', '请输入旧密码（首次设置/账号尚无密码时留空即可）', '旧密码（可留空）', '');
+      if (oldPw === null) { await refreshDrawer(uid); return; }
+      const newPw = await promptModal('设置新密码', '8–20 位，且同时包含字母和数字', '新密码', '');
+      if (!newPw) { await refreshDrawer(uid); return; }
+      if (!/^(?=.*[A-Za-z])(?=.*\d).{8,20}$/.test(newPw.trim())) { toast('新密码需为 8–20 位，且同时包含字母和数字', 'err'); await refreshDrawer(uid); return; }
+      const r = await api(base + '/password/change', { method: 'POST', body: JSON.stringify({ old_password: (oldPw || '').trim(), new_password: newPw.trim() }) });
+      if (!r.ok) { toast(r.error || '修改密码失败', 'err'); await refreshDrawer(uid); return; }
+      toast('密码已修改并保存到账号文件', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
+    case 'pwd-first-set-all': {
+      const ok = await confirmModal('批量首次设置密码', '将为池中尚未设置密码的账号自动生成随机密码并调上游「首次设置密码」，成功后写入账号文件；已有密码的账号自动跳过。是否继续？', '开始', false);
+      if (!ok) return;
+      toast('正在批量设置首次密码…', '');
+      const r = await api('/panel/api/password/first-set-all', { method: 'POST', body: '{}' });
+      toast('完成：成功 ' + (r.ok ?? 0) + ' / 跳过 ' + (r.skipped ?? 0) + ' / 失败 ' + (r.failed ?? 0), (r.failed ? 'warn' : 'ok'));
+      reloadCurrent();
       return;
     }
     case 'pwd-clear': {
