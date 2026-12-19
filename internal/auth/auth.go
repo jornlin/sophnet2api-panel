@@ -415,6 +415,7 @@ func Parse(raw []byte) (*Auth, error) {
 		APIKey         string         `json:"api_key"`
 		APIKeys        []string       `json:"api_keys"`
 		Password       string         `json:"password"`
+		PasswordSetAt  string         `json:"password_set_at"`
 		CreatedAt      string         `json:"created_at"`
 		LastRefresh    string         `json:"last_refresh"`
 		Note           string         `json:"note"`
@@ -475,6 +476,7 @@ func Parse(raw []byte) (*Auth, error) {
 		APIKey:         strings.TrimSpace(in.APIKey),
 		APIKeys:        in.APIKeys,
 		Password:       strings.TrimSpace(in.Password),
+		PasswordSetAt:  in.PasswordSetAt,
 		CreatedAt:      in.CreatedAt,
 		LastRefresh:    in.LastRefresh,
 		Note:           in.Note,
