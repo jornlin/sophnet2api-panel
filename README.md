@@ -198,7 +198,9 @@ docker compose up -d --build
 | DELETE | `/panel/api/accounts/{uid}/key/record?hint=` | 移除本地保存的 Key 记录（不删上游 Key） |
 | DELETE | `/panel/api/accounts/{uid}/keys/{id}` | 从上游删除项目 API Key（`DELETE /api/projects/apikey/{id}`）并清理本地记录；网关在用 Key 拒绝删除；上游要求二次验证时返回 202 + `sudu_required` |
 | POST | `/panel/api/accounts/{uid}/keys/{id}/with-reauth` | 二次验证后一步删除 API Key（`{method,channel,code,password}`） |
-| GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除账号登录密码 |
+| GET/PUT/DELETE | `/panel/api/accounts/{uid}/password` | 读取 / 保存 / 清除本地保存的账号登录密码（仅本地记录，不调上游） |
+| POST | `/panel/api/accounts/{uid}/password/change` | 调上游改密码 / 首次设置登录密码（`POST /api/sys/user/me/password`；`{old_password?, new_password}`，新密码 8–20 位字母+数字；成功后写入账号文件 `password` + `password_set_at`） |
+| POST | `/panel/api/password/first-set-all` | 批量首次设置密码：为本地无密码且上游 `hasPassword=false` 的账号自动生成随机密码、调上游首次设置并保存；`{uids?:[]}` 可限定账号 |
 | GET | `/panel/api/accounts/{uid}/reauth/options` | 二次验证方式 |
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
 | POST | `/panel/api/balance` | 刷新全池余额 |

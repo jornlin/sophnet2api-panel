@@ -3,6 +3,7 @@ package panel
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,6 +104,8 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordGet))
 	p.mux.HandleFunc("PUT /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordSet))
 	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/password", p.withAuth(p.accountPasswordClear))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/password/change", p.withAuth(p.accountPasswordChange))
+	p.mux.HandleFunc("POST /panel/api/password/first-set-all", p.withAuth(p.passwordFirstSetAll))
 	p.mux.HandleFunc("POST /panel/api/accounts/import", p.withAuth(p.accountImport))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/refresh", p.withAuth(p.accountRefresh))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/disable", p.withAuth(p.accountDisable))
@@ -1192,6 +1195,195 @@ func (p *Panel) accountPasswordClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// accountPasswordChange 通过上游改密码 / 首次设置登录密码（POST /api/sys/user/me/password）。
+// body: {old_password, new_password}；old_password 为空 = 首次设置（账号尚无密码时）。
+// 成功即把新密码写入 accounts/<uid>.json 的 password（面板明文保存，便于共用账号）。
+// 上游业务码：10012/10026/10027/10208=旧密码错误，10028=新密码格式不对，10025=未登录/会话失效。
+func (p *Panel) accountPasswordChange(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	a := p.cfg.Pool.AuthByUID(uid)
+	if a == nil {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	var in struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	in.NewPassword = strings.TrimSpace(in.NewPassword)
+	if in.NewPassword == "" {
+		writeErr(w, http.StatusBadRequest, "new_password 必填")
+		return
+	}
+	if !ValidPassword(in.NewPassword) {
+		writeErr(w, http.StatusBadRequest, "新密码需为 8–20 位，且同时包含字母和数字")
+		return
+	}
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		writeErr(w, http.StatusBadGateway, publicErr(err))
+		return
+	}
+	if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), in.OldPassword, in.NewPassword); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok": false, "error": passwordErrText(err),
+		})
+		return
+	}
+	a.SetPassword(in.NewPassword)
+	a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
+	if err := a.SaveAtomic(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "密码已修改但本地保存失败（未保存，请重试）: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "has_password": true, "message": "密码已修改并保存到账号文件"})
+}
+
+// ValidPassword 校验新密码格式：8–20 位且同时包含字母和数字（与上游/前端一致）。
+func ValidPassword(pw string) bool {
+	if len(pw) < 8 || len(pw) > 20 {
+		return false
+	}
+	hasLetter, hasDigit := false, false
+	for _, c := range pw {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			hasLetter = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		}
+	}
+	return hasLetter && hasDigit
+}
+
+// GeneratePassword 生成一个符合上游规则的随机密码（8-20 位，字母+数字）。
+// 返回 12 位，保证至少一个字母 + 一个数字（crypto/rand 加密随机）。
+func GeneratePassword() string {
+	const letters = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ"
+	const digits = "23456789"
+	const all = letters + digits
+	b := make([]byte, 12)
+	b[0] = letters[randInt(len(letters))]
+	b[1] = digits[randInt(len(digits))]
+	for i := 2; i < len(b); i++ {
+		b[i] = all[randInt(len(all))]
+	}
+	// 打乱：把 b[0] 和随机位置交换（含随机位本身，不改变字符集合）
+	j := 2 + randInt(len(b)-2)
+	b[0], b[j] = b[j], b[0]
+	return string(b)
+}
+
+// randInt 返回 [0, n) 的加密随机整数。
+func randInt(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	var buf [4]byte
+	if _, err := cryptorand.Read(buf[:]); err != nil {
+		return int(time.Now().UnixNano() % int64(n))
+	}
+	return int(uint32(buf[0])<<24|uint32(buf[1])<<16|uint32(buf[2])<<8|uint32(buf[3])) % n
+}
+
+// passwordErrText 把上游改密错误转成中文提示。
+func passwordErrText(err error) string {
+	var be *sophnet.BusinessError
+	if errors.As(err, &be) {
+		switch be.Code {
+		case 10012, 10026, 10027, 10208:
+			return "旧密码不正确（未设置过密码请留空旧密码重新设置）"
+		case 10028:
+			return "新密码格式不对：需 8–20 位，且同时包含字母和数字"
+		case 10025:
+			return "登录已过期，请先续期会话后再试"
+		}
+		if be.Message != "" {
+			return be.Message
+		}
+	}
+	return publicErr(err)
+}
+
+// passwordFirstSetAll 为池中尚未设置密码的账号批量执行「首次设置密码」：
+// 对每个账号调 POST /api/sys/user/me/password（不带 oldPassword，新密码随机生成），
+// 成功后写入 accounts/<uid>.json 的 password + password_set_at。
+// body 可选：{uids:[...]} 限定账号；缺省 = 全部「本地无 password 且上游 hasPassword=false」的账号。
+// 返回逐账号结果 {uid, ok, password?, error?}。
+func (p *Panel) passwordFirstSetAll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		UIDs []string `json:"uids"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in)
+	want := map[string]bool{}
+	for _, u := range in.UIDs {
+		want[strings.TrimSpace(u)] = true
+	}
+	type res struct {
+		UID      string `json:"uid"`
+		OK       bool   `json:"ok"`
+		Password string `json:"password,omitempty"`
+		Error    string `json:"error,omitempty"`
+		Skipped  bool   `json:"skipped,omitempty"`
+		Note     string `json:"note,omitempty"`
+	}
+	var out []res
+	for _, st := range p.cfg.Pool.List() {
+		if len(want) > 0 && !want[st.UID] {
+			continue
+		}
+		a := p.cfg.Pool.AuthByUID(st.UID)
+		if a == nil {
+			continue
+		}
+		if strings.TrimSpace(a.PasswordValue()) != "" {
+			out = append(out, res{UID: st.UID, OK: true, Skipped: true, Note: "本地已有密码"})
+			continue
+		}
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			out = append(out, res{UID: st.UID, Error: "续期失败: " + publicErr(err)})
+			continue
+		}
+		// 先确认上游是否真的没有密码（有密码则不能走「首次设置」）。
+		if me, err := p.cfg.Upstream.UserMeOf(a.TokenValue()); err == nil && me != nil && me.HasPassword {
+			out = append(out, res{UID: st.UID, Skipped: true, Note: "上游账号已有密码，未覆盖（如需改密请走修改密码）"})
+			continue
+		}
+		pw := GeneratePassword()
+		if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), "", pw); err != nil {
+			out = append(out, res{UID: st.UID, Error: passwordErrText(err)})
+			continue
+		}
+		a.SetPassword(pw)
+		a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
+		if err := a.SaveAtomic(); err != nil {
+			out = append(out, res{UID: st.UID, Error: "上游已设置但本地保存失败: " + err.Error()})
+			continue
+		}
+		out = append(out, res{UID: st.UID, OK: true, Password: pw})
+	}
+	okCnt, skipCnt, failCnt := 0, 0, 0
+	for _, x := range out {
+		switch {
+		case x.Skipped:
+			skipCnt++
+		case x.OK:
+			okCnt++
+		default:
+			failCnt++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": okCnt, "skipped": skipCnt, "failed": failCnt, "results": out,
+	})
 }
 
 // accountKeyGet 按需返回本地保存的完整 API Key（面板已鉴权），供「查看 / 复制」。
