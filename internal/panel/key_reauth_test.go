@@ -205,3 +205,107 @@ func TestAccountCreatedAt(t *testing.T) {
 		t.Fatalf("created_at not persisted: %s", raw2)
 	}
 }
+
+// 删除旧 Key 失败（HTTP 400）不中断：保留本地旧明文，继续创建新 Key 并绑定。
+func TestAccountCreateKeyDeleteFailsStillCreates(t *testing.T) {
+	old := keyDeleteDelay
+	keyDeleteDelay, keyCreateDelay = 0, 0
+	defer func() { keyDeleteDelay = old; keyCreateDelay = old }()
+
+	var order []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/apikey"):
+			order = append(order, "list")
+			w.Write([]byte(`{"status":0,"result":{"list":[{"id":"11","apikey":"scak****1111"},{"id":"22","apikey":"scak****2222"}]}}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/projects/apikey/"):
+			order = append(order, "del:"+strings.TrimPrefix(r.URL.Path, "/api/projects/apikey/"))
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"status":400,"message":"该 Key 正在被使用，无法删除"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sophcode-apikey"):
+			order = append(order, "create")
+			w.Write([]byte(`{"status":0,"result":{"apikey":"scak-new-key-9999999999"}}`))
+		case strings.HasPrefix(r.URL.Path, "/api/orgs/"):
+			w.Write([]byte(`{"status":0,"result":{"id":"200001"}}`))
+		case strings.HasSuffix(r.URL.Path, "/projects"):
+			w.Write([]byte(`{"status":0,"result":[{"id":"300001"}]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	accts := pool.New(dir)
+	up := sophnet.New()
+	up.SetHosts("", "", srv.URL)
+	p := New(Config{Pool: accts, Upstream: up, AuthDir: dir, Version: "test"})
+	raw := `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwiZXhwIjo0MTAyNDQ0ODAwfQ.x","refreshToken":"rt","uid":"100001","org_id":"200001","project_id":"300001","api_key":"scak-old-key-0000000000"}`
+	doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw)
+	rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/100001/key", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	want := []string{"list", "del:11", "del:22", "create"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("order=%v want=%v", order, want)
+	}
+	a := accts.AuthByUID("100001")
+	if a.APIKeyValue() != "scak-new-key-9999999999" {
+		t.Fatalf("active=%q", a.APIKeyValue())
+	}
+	if !strings.Contains(rec.Body.String(), `"delete_failed":2`) {
+		t.Fatalf("body=%s", rec.Body.String())
+	}
+}
+
+// 删除失败且创建也失败：流程仍不中断，回退复用本地旧 Key（上游未删成功，旧 Key 仍可用）。
+func TestAccountCreateKeyDeleteAndCreateFailFallsBack(t *testing.T) {
+	old := keyDeleteDelay
+	keyDeleteDelay, keyCreateDelay = 0, 0
+	defer func() { keyDeleteDelay = old; keyCreateDelay = old }()
+
+	var deleteTried, createTried int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/apikey"):
+			w.Write([]byte(`{"status":0,"result":{"list":[{"id":"11","apikey":"scak****0000"}]}}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/projects/apikey/"):
+			deleteTried++
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"status":400,"message":"无法删除"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sophcode-apikey"):
+			createTried++
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"status":1,"message":"创建失败"}`))
+		case strings.HasPrefix(r.URL.Path, "/api/orgs/"):
+			w.Write([]byte(`{"status":0,"result":{"id":"200001"}}`))
+		case strings.HasSuffix(r.URL.Path, "/projects"):
+			w.Write([]byte(`{"status":0,"result":[{"id":"300001"}]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	accts := pool.New(dir)
+	up := sophnet.New()
+	up.SetHosts("", "", srv.URL)
+	p := New(Config{Pool: accts, Upstream: up, AuthDir: dir, Version: "test"})
+	raw := `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwiZXhwIjo0MTAyNDQ0ODAwfQ.x","refreshToken":"rt","uid":"100001","org_id":"200001","project_id":"300001","api_key":"scak-old-key-0000000000"}`
+	doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw)
+	rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/100001/key", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if deleteTried != 1 || createTried != 1 {
+		t.Fatalf("tried delete=%d create=%d", deleteTried, createTried)
+	}
+	a := accts.AuthByUID("100001")
+	if a.APIKeyValue() != "scak-old-key-0000000000" {
+		t.Fatalf("fallback key = %q", a.APIKeyValue())
+	}
+}
