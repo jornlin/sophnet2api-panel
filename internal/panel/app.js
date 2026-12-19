@@ -576,7 +576,7 @@ async function viewAccounts(root) {
     { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
     { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
-      : `<span class="pwd-state"><span class="tag">未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
+      : `<span class="pwd-state"><span class="tag tag-plain"><span class="p"></span>未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
     { key: 'ops', label: '操作', right: true, render: a => `<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap">
       <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
       <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
