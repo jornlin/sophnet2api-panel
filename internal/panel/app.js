@@ -505,6 +505,7 @@ const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['m
 const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<5m)'], ['expired', '已过期']];
 const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
 const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
+const ACC_PWD_OPTS = [['all', '全部密码'], ['set', '已保存密码'], ['unset', '未保存密码'], ['changed', '改过密码']];
 // 工具栏统一下拉（options: [[value,label],...]），尺寸默认 w-sm（120px）。
 function sel(attr, opts, cur, cls) {
   return `<select class="${cls || 'w-sm'}" ${attr}>${opts.map(o => `<option value="${esc(o[0])}" ${cur === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
@@ -533,8 +534,14 @@ function accFilter(list, st) {
       if (st.used === 'used' && !(n > 0)) return false;
       if (st.used === 'unused' && n > 0) return false;
     }
+    if (st.pwd && st.pwd !== 'all') {
+      if (st.pwd === 'set' && !a.has_password) return false;
+      if (st.pwd === 'unset' && a.has_password) return false;
+      if (st.pwd === 'changed' && !a.password_set_at) return false;
+    }
     if (k) {
-      const hay = [a.uid, a.nickname, a.phone, a.org_id, a.project_id, a.api_key_hint, a.realm].join(' ').toLowerCase();
+      const pwLabel = a.password_set_at ? '密码已设置' : (a.has_password ? '密码已保存' : '密码未设置');
+      const hay = [a.uid, a.nickname, a.phone, a.org_id, a.project_id, a.api_key_hint, a.realm, pwLabel].join(' ').toLowerCase();
       if (!hay.includes(k)) return false;
     }
     return true;
@@ -544,13 +551,14 @@ function accFilter(list, st) {
 async function viewAccounts(root) {
   const d = await api('/panel/api/overview');
   lastOverview = d;
-  const st = qs('accounts', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '', state: 'all', token: 'all', bal: 'all', used: 'all' });
+  const st = qs('accounts', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '', state: 'all', token: 'all', bal: 'all', used: 'all', pwd: 'all' });
   const all = (d.accounts || []).slice();
   // stats
   const ready = all.filter(a => a.key_state === 'ready').length;
   const tokExpired = all.filter(a => a.token_state === 'expired').length;
   const tokExpiring = all.filter(a => a.token_state === 'expiring').length;
   const alertCnt = all.filter(a => a.balance_alert).length;
+  const pwdSet = all.filter(a => a.has_password).length;
   const kw = (st.q || '').trim().toLowerCase();
   const rows = accFilter(all, st);
   const cols = [
@@ -560,6 +568,9 @@ async function viewAccounts(root) {
       return `<div><b>${hl(nm || a.uid, kw)}</b></div><div class="hint mono">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div>`;
     } },
     { key: 'created_at', label: '入库时间', sortable: true, sortVal: a => a.created_at || '', render: a => a.created_at ? `<span class="mono hint">${esc(fmtTime(a.created_at))}</span>` : '—' },
+    { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
+      ? `<span class="tag ok"><span class="p"></span>已设置</span>${a.password_set_at ? `<div class="hint mono">${esc(fmtTime(a.password_set_at))}</div>` : ''}`
+      : '<span class="tag">未设置</span>' },
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
     { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
@@ -578,6 +589,7 @@ async function viewAccounts(root) {
       ${statCard('账号', all.length, '', '共 ' + all.length + ' 个', 'user')}
       ${statCard('Key 已绑定', ready, ready === all.length && all.length ? 'ok' : (ready === 0 && all.length ? 'bad' : ''), '网关可调用', 'key')}
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
+      ${statCard('已设置密码', pwdSet, pwdSet < all.length ? 'accent' : 'ok', all.length ? (all.length - pwdSet) + ' 个未设置' : '—', 'key')}
       ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 5 分钟内到期' : '无即将过期'), 'clock')}
       ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 < 阈值' : '全部正常', 'money')}
     </div>
@@ -591,11 +603,12 @@ async function viewAccounts(root) {
         <button class="btn sec sm" data-act="pwd-first-set-all" title="为尚无密码的账号自动设置随机密码并保存">${S().key}批量首次设置密码</button>
       </header>
       <div class="toolbar">
-        <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 邮箱 / 组织 / Key 尾号" value="${esc(st.q || '')}"></div>
+        <div class="search w-lg">${S().search}<input type="text" data-acc-q placeholder="搜索 uid / 昵称 / 手机 / 邮箱 / 组织 / Key 尾号 / 密码状态" value="${esc(st.q || '')}"></div>
         ${sel('data-acc-state', ACC_STATE_OPTS, st.state)}
         ${sel('data-acc-token', ACC_TOKEN_OPTS, st.token)}
         ${sel('data-acc-bal', ACC_BAL_OPTS, st.bal)}
         ${sel('data-acc-used', ACC_USAGE_OPTS, st.used)}
+        ${sel('data-acc-pwd', ACC_PWD_OPTS, st.pwd)}
         <span class="grow"></span>
         <span class="hint" id="accCount">共 ${rows.length} / ${all.length} 个</span>
         <button class="btn ghost sm" data-act="acc-clear-filters">清空筛选</button>
@@ -618,7 +631,7 @@ async function viewAccounts(root) {
     const c = root.querySelector('#accCount'); if (c) c.textContent = '共 ' + accFilter(all, st).length + ' / ' + all.length + ' 个';
   };
   root._accClear = () => {
-    st.q = ''; st.state = 'all'; st.token = 'all'; st.bal = 'all'; st.used = 'all'; st.page = 1;
+    st.q = ''; st.state = 'all'; st.token = 'all'; st.bal = 'all'; st.used = 'all'; st.pwd = 'all'; st.page = 1;
     viewAccounts(root);
   };
 }
@@ -2787,6 +2800,7 @@ function handleChange(e) {
   if (v === 'accounts' && t.matches('[data-acc-token]')) { const st = QS.accounts; st.token = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-bal]')) { const st = QS.accounts; st.bal = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-used]')) { const st = QS.accounts; st.used = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  if (v === 'accounts' && t.matches('[data-acc-pwd]')) { const st = QS.accounts; st.pwd = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   // 账号自检：切换类型 / 模型
   if (t.matches('[data-st-kind]')) {
     const st = (window.__selfTest = window.__selfTest || { kind: 'text', model: '' });
