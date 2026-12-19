@@ -7,9 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"os"
+
+	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 )
+
+func writeFile(path, content string) error { return os.WriteFile(path, []byte(content), 0o600) }
 
 // 改密：调上游 /api/sys/user/me/password，成功后写入账号文件 password + password_set_at。
 func TestAccountPasswordChange(t *testing.T) {
@@ -159,4 +164,21 @@ func TestPasswordFirstSetAll(t *testing.T) {
 func tokOf(r *http.Request) string {
 	t := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return t
+}
+
+// 账号文件重新加载后 password_set_at 仍保留（auth.Parse 不能丢该字段）。
+func TestPasswordSetAtSurvivesReload(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"token":"eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjEwMDAwMSwiZXhwIjo0MTAyNDQ0ODAwfQ.x","refreshToken":"rt","uid":"100001","password":"Abc12345678","password_set_at":"2026-12-19T22:37:10+08:00"}`
+	path := dir + "/100001.json"
+	if err := writeFile(path, raw); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := auth.LoadDir(dir)
+	if err != nil || len(auths) != 1 {
+		t.Fatalf("LoadDir: %v %v", auths, err)
+	}
+	if got := auths[0].Snapshot().PasswordSetAt; got != "2026-12-19T22:37:10+08:00" {
+		t.Fatalf("password_set_at lost on parse: %q", got)
+	}
 }
