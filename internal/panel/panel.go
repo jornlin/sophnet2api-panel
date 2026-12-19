@@ -55,9 +55,6 @@ type Panel struct {
 	keyMu  sync.RWMutex
 	apiKey string
 
-	smsMu       sync.Mutex
-	smsAttempts map[string][]time.Time
-
 	balanceMu   sync.Mutex
 	lastBalance map[string]*sophnet.Balance
 	balanceAt   map[string]time.Time
@@ -82,7 +79,7 @@ func New(cfg Config) *Panel {
 	}
 	p := &Panel{
 		cfg: cfg, mux: http.NewServeMux(), started: time.Now(), logs: cfg.Logs,
-		apiKey: cfg.APIKey, smsAttempts: map[string][]time.Time{},
+		apiKey:      cfg.APIKey,
 		lastBalance: map[string]*sophnet.Balance{}, balanceAt: map[string]time.Time{},
 		balanceAlert: map[string]bool{},
 		profileAt:    map[string]time.Time{},
@@ -99,8 +96,6 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/request_logs", p.withAuth(p.requestLogs))
 
 	// 账号（会话）生命周期
-	p.mux.HandleFunc("POST /panel/api/login/code", p.withAuth(p.loginCode))
-	p.mux.HandleFunc("POST /panel/api/login/password", p.withAuth(p.loginPassword))
 	p.mux.HandleFunc("POST /panel/api/login/device/start", p.withAuth(p.deviceStart))
 	p.mux.HandleFunc("POST /panel/api/login/device/poll", p.withAuth(p.devicePoll))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/json", p.withAuth(p.accountCredential))
@@ -123,7 +118,6 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/use", p.withAuth(p.accountKeyUse))
 	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/key/record", p.withAuth(p.accountKeyRecordDelete))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/reauth/options", p.withAuth(p.accountReauthOptions))
-	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/reauth/verify", p.withAuth(p.accountReauthVerify))
 
 	// 余额 / 用量 / 模型
 	p.mux.HandleFunc("POST /panel/api/balance", p.withAuth(p.balanceAll))
@@ -575,63 +569,7 @@ func (p *Panel) logsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------------------
-// 账号 —— 短信验证码登录
-
-// loginCode 完成短信验证码登录（POST /panel/api/login/code）。
-// body: {phoneNumber, code, business?, client?}. 发码需人工在官方页面/客户端完成。
-func (p *Panel) loginCode(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		PhoneNumber string `json:"phoneNumber"`
-		Code        string `json:"code"`
-		Business    string `json:"business"`
-		Client      string `json:"client"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
-		return
-	}
-	in.PhoneNumber = strings.TrimSpace(in.PhoneNumber)
-	in.Code = strings.TrimSpace(in.Code)
-	if in.PhoneNumber == "" || in.Code == "" {
-		writeErr(w, http.StatusBadRequest, "phoneNumber 与 code 必填")
-		return
-	}
-	// 本地限流：按手机号限制尝试频率。
-	if !p.allowSms(in.PhoneNumber) {
-		writeErr(w, http.StatusTooManyRequests, "尝试过于频繁，请稍后重试")
-		return
-	}
-	lr, err := p.cfg.Upstream.LoginWithCode(in.PhoneNumber, in.Code, in.Business, in.Client)
-	if err != nil {
-		p.noteSms(in.PhoneNumber)
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
-	}
-	p.finishLogin(w, lr)
-}
-
-func (p *Panel) loginPassword(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Account  string `json:"account"`
-		Password string `json:"password"`
-		Business string `json:"business"`
-		Client   string `json:"client"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
-		return
-	}
-	if strings.TrimSpace(in.Account) == "" || in.Password == "" {
-		writeErr(w, http.StatusBadRequest, "account 与 password 必填")
-		return
-	}
-	lr, err := p.cfg.Upstream.LoginWithPassword(in.Account, in.Password, in.Business, in.Client)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
-	}
-	p.finishLogin(w, lr)
-}
+// 账号 —— 设备授权登录（短信/密码登录上游强制人机验证，已移除）
 
 func (p *Panel) deviceStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -891,12 +829,10 @@ func (p *Panel) accountBalance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"uid": uid, "balance": b})
 }
 
-// accountCreateKey 为账号建立网关可用的 API Key。
-// 上游列表接口只回打码串、拿不到明文，所以闭环只有两条路：
-//  1. 池里已有账号的 api_key 时先验证它还能用 → 直接复用（幂等，不会重复建 Key）；
-//  2. 没有可用的才调上游创建（明文只回这一次，立即落盘 accounts/<uid>.json 的 api_key）。
-//
-// 上游返回 SUDO_REQUIRED 时回 202 + sudu_required，前端引导走二次验证。
+// accountCreateKey 为账号重建 API Key：先删掉项目下全部旧 Key，稍等后再创建新 Key 并绑定。
+// 上游列表接口只回打码串、拿不到明文，新建前先清空可避免项目里越堆越多失效 Key；
+// 每次删/建之间留一点延迟，避免触发上游风控。新明文只回这一次，立即落盘 accounts/<uid>.json。
+// 上游返回 SUDO_REQUIRED（删 Key 为 46001，建 Key 为 460）时回 202 + sudu_required，前端引导走二次验证。
 func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 	uid, ok := p.uidFrom(w, r)
 	if !ok {
@@ -907,49 +843,98 @@ func (p *Panel) accountCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "账号不存在")
 		return
 	}
-	// 幂等：已有 Key 且上游验证可用 → 复用，不再新建。
-	if cur := a.APIKeyValue(); cur != "" && strings.TrimSpace(r.URL.Query().Get("force")) != "1" {
-		if status, _ := p.cfg.Upstream.TestAPIKey(cur); status == http.StatusOK {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok": true, "reused": true, "api_key": cur,
-				"message": "网关已有可用 Key，已复用（未重复创建）",
-			})
-			return
-		}
-	}
-	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
-		writeErr(w, http.StatusBadGateway, publicErr(err))
+	key, deleted, err := p.rebuildAccountKey(a)
+	if err != nil {
+		writeKeyRebuildErr(w, err, "需要二次验证：先到官方控制台「验证身份」，或完成 re-auth 验证后再创建 Key")
 		return
+	}
+	msg := "已删除旧 Key " + strconv.Itoa(deleted) + " 把，新 Key 已创建并写入账号文件"
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "api_key": key, "message": msg})
+}
+
+// writeKeyRebuildErr 统一输出重建 Key 的错误：SUDO 转 202 引导重验证，带状态码错误按码输出，其余 502。
+func writeKeyRebuildErr(w http.ResponseWriter, err error, sudoMsg string) {
+	if errors.Is(err, errKeyRebuildSudo) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"sudu_required": true, "message": sudoMsg})
+		return
+	}
+	var ke *keyRebuildError
+	if errors.As(err, &ke) {
+		writeErr(w, ke.status, ke.msg)
+		return
+	}
+	writeErr(w, http.StatusBadGateway, publicErr(err))
+}
+
+// 删/建 Key 之间的延迟，避免连续写操作触发上游风控；测试里可调小。
+var (
+	keyDeleteDelay = 800 * time.Millisecond
+	keyCreateDelay = 1500 * time.Millisecond
+)
+
+var errKeyRebuildSudo = errors.New("SUDO_REQUIRED")
+
+// keyRebuildError 携带 HTTP 状态码（如 400/500），由 writeErr 输出。
+type keyRebuildError struct {
+	status int
+	msg    string
+}
+
+func (e *keyRebuildError) Error() string { return e.msg }
+
+// rebuildAccountKey 清空项目下全部旧 Key 后新建一把并落盘。返回新 Key 与删除的旧 Key 数。
+func (p *Panel) rebuildAccountKey(a *auth.Auth) (string, int, error) {
+	if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+		return "", 0, err
 	}
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
+		return "", 0, err
 	}
 	if a.ProjectID == "" {
-		writeErr(w, http.StatusBadRequest, "账号没有项目上下文")
-		return
+		return "", 0, &keyRebuildError{status: http.StatusBadRequest, msg: "账号没有项目上下文"}
 	}
-	// 走到这里说明本地没有可用 Key（或在 force=1 下强制重建）。上游列表只给打码串，
-	// 无法识别哪一行是本地这把，所以会新建一把；新明文只回这一次，立即落盘。
+	list, err := p.cfg.Upstream.KeyList(a.TokenValue(), a.ProjectID)
+	if err != nil {
+		return "", 0, err
+	}
+	deleted := 0
+	for i := range list {
+		if i > 0 {
+			time.Sleep(keyDeleteDelay)
+		}
+		if err := p.cfg.Upstream.DeleteAccountKey(a.TokenValue(), list[i].ID); err != nil {
+			var be *sophnet.BusinessError
+			if errors.As(err, &be) && be.Code == 46001 {
+				return "", deleted, errKeyRebuildSudo
+			}
+			return "", deleted, err
+		}
+		deleted++
+	}
+	if deleted > 0 {
+		// 本地已存的明文对应的上游 Key 已删除，清空避免网关继续用失效 Key。
+		a.SetAPIKey("")
+		for _, k := range a.APIKeysSnapshot() {
+			a.RemoveAPIKey(k)
+		}
+		if err := a.SaveAtomic(); err != nil {
+			return "", deleted, &keyRebuildError{status: http.StatusInternalServerError, msg: "旧 Key 已删除但本地解绑保存失败: " + err.Error()}
+		}
+		time.Sleep(keyCreateDelay)
+	}
 	key, err := p.cfg.Upstream.CreateAccountKey(a.TokenValue(), a.ProjectID)
 	if err != nil {
 		var be *sophnet.BusinessError
 		if errors.As(err, &be) && be.Code == 460 {
-			writeJSON(w, http.StatusAccepted, map[string]any{
-				"sudu_required": true,
-				"message":       "需要二次验证：先到官方控制台「验证身份」，或完成 re-auth 验证后再创建 Key",
-			})
-			return
+			return "", deleted, errKeyRebuildSudo
 		}
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
+		return "", deleted, err
 	}
 	a.SetAPIKey(key)
 	if err := a.SaveAtomic(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Key 已创建但落盘失败（未保存，请重试）: "+err.Error())
-		return
+		return "", deleted, &keyRebuildError{status: http.StatusInternalServerError, msg: "Key 已创建但落盘失败（未保存，请重试）: " + err.Error()}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reused": false, "api_key": key, "message": "Key 已创建并写入账号文件"})
+	return key, deleted, nil
 }
 
 // accountCreateKeyWithReauth 二次验证 + 创建/绑定 API Key 一步完成。
@@ -986,34 +971,13 @@ func (p *Panel) accountCreateKeyWithReauth(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
-	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
-	}
-	if a.ProjectID == "" {
-		writeErr(w, http.StatusBadRequest, "账号没有项目上下文")
-		return
-	}
-	key, err := p.cfg.Upstream.CreateAccountKey(a.TokenValue(), a.ProjectID)
+	key, deleted, err := p.rebuildAccountKey(a)
 	if err != nil {
-		var be *sophnet.BusinessError
-		if errors.As(err, &be) && be.Code == 460 {
-			// 极少数情况：verify 已通过但建 Key 仍要重验证，提示用户重试。
-			writeJSON(w, http.StatusAccepted, map[string]any{
-				"sudu_required": true,
-				"message":       "验证已提交，但创建仍需重新验证，请再试一次或换一种验证方式",
-			})
-			return
-		}
-		writeErr(w, http.StatusBadGateway, publicErr(err))
+		// 极少数情况：verify 已通过但删/建 Key 仍要重验证，提示用户重试。
+		writeKeyRebuildErr(w, err, "验证已提交，但仍需重新验证，请再试一次或换一种验证方式")
 		return
 	}
-	a.SetAPIKey(key)
-	if err := a.SaveAtomic(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "Key 已创建但落盘失败（未保存，请重试）: "+err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reused": false, "api_key": key, "message": "验证通过，Key 已创建并写入账号文件"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "api_key": key, "message": "验证通过，已删除旧 Key " + strconv.Itoa(deleted) + " 把并创建新 Key"})
 }
 
 // accountSetKey 粘贴录入已有的完整 Key（官方控制台创建的 Key 明文只在创建时展示一次）。
@@ -1094,36 +1058,6 @@ func (p *Panel) accountReauthOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, opt)
-}
-
-func (p *Panel) accountReauthVerify(w http.ResponseWriter, r *http.Request) {
-	uid, ok := p.uidFrom(w, r)
-	if !ok {
-		return
-	}
-	a := p.cfg.Pool.AuthByUID(uid)
-	if a == nil {
-		writeErr(w, http.StatusNotFound, "账号不存在")
-		return
-	}
-	var in struct {
-		Method   string `json:"method"`
-		Channel  string `json:"channel"`
-		Code     string `json:"code"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
-		return
-	}
-	if in.Method == "" {
-		in.Method = "OTP"
-	}
-	if err := p.cfg.Upstream.ReAuthVerify(a.TokenValue(), "API_KEY", in.Method, in.Channel, in.Code, in.Password); err != nil {
-		writeErr(w, http.StatusBadGateway, publicErr(err))
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // accountDeactivate 注销账号（30 天内可恢复）。危险操作：body 需 {confirm:true}。
@@ -2682,28 +2616,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
-}
-
-func (p *Panel) allowSms(phone string) bool {
-	p.smsMu.Lock()
-	defer p.smsMu.Unlock()
-	now := time.Now()
-	window := now.Add(-10 * time.Minute)
-	list := p.smsAttempts[phone]
-	keep := list[:0]
-	for _, t := range list {
-		if t.After(window) {
-			keep = append(keep, t)
-		}
-	}
-	p.smsAttempts[phone] = keep
-	return len(keep) < 10
-}
-
-func (p *Panel) noteSms(phone string) {
-	p.smsMu.Lock()
-	p.smsAttempts[phone] = append(p.smsAttempts[phone], time.Now())
-	p.smsMu.Unlock()
 }
 
 func userInfoName(ui map[string]any) string {
