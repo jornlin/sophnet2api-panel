@@ -2097,13 +2097,14 @@ function showReqDetail(key) {
 
 /* ── 视图：月度账单 ───────────────────────────────────── */
 async function viewBilling(root) {
-  const st = qs('billing', { begin: '', end: '', q: '', page: 1, size: 20, sort: 'cost', dir: 'desc' });
+  const st = qs('billing', { begin: '', end: '', q: '', page: 1, size: 20, sort: 'cost', dir: 'desc', force: false });
   const now = new Date();
   const ymEnd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
   if (!st.begin) st.begin = ymEnd.slice(0, 8) + '01';
   if (!st.end) st.end = ymEnd;
+  const force = !!st.force; st.force = false;
   const [d, ov] = await Promise.all([
-    api('/panel/api/billing?begin=' + encodeURIComponent(st.begin) + '&end=' + encodeURIComponent(st.end)),
+    api('/panel/api/billing?begin=' + encodeURIComponent(st.begin) + '&end=' + encodeURIComponent(st.end) + (force ? '&refresh=1' : '')),
     api('/panel/api/overview').catch(() => null),
   ]);
   if (ov) lastOverview = ov;
@@ -2133,7 +2134,8 @@ async function viewBilling(root) {
     </div>
     <div class="box">
       <header><h3>${S().bill}账号账单</h3><span class="grow"></span>
-        <button class="btn sec sm" data-act="bill-reload">${S().refresh}刷新</button>
+        <span class="hint" id="billMeta">${d.cached_at ? (d.cached ? '缓存 ' : '更新于 ') + esc(fmtTime(d.cached_at).slice(11, 16)) : ''}</span>
+        <button class="btn sec sm" data-act="bill-reload" title="强制刷新（跳过 5 分钟缓存，重新向上游拉取全部账号账单）">${S().refresh}刷新</button>
       </header>
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-bill-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
@@ -3127,7 +3129,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
-  if (act === 'bill-reload') { toast('正在刷新账单…', ''); reloadCurrent(); return; }
+  if (act === 'bill-reload') { QS.billing.force = true; toast('正在刷新账单（跳过缓存）…', ''); reloadCurrent(); return; }
   if (act === 'bal-open') { openBalanceDetail(uid); return; }
   if (act === 'bal-threshold-set') {
     const inp = $('balThrInput');

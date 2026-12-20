@@ -70,9 +70,11 @@ type Panel struct {
 
 	// 全账号聚合接口的内存缓存（TTL + single-flight），避免每次切页都全量拉上游。
 	// inviteCache：邀请/签到汇总（签到/领取/提现/兑换后失效）；
-	// dashCache：各账号 billing_board 看板（余额刷新后失效）。
-	inviteCache panelResourceCache
-	dashCache   panelResourceCache
+	// dashCache：各账号 billing_board 看板（余额刷新后失效）；
+	// billingCache：全账号区间账单（按 begin|end 分键；TTL 内命中，?refresh=1 强制刷新）。
+	inviteCache  panelResourceCache
+	dashCache    panelResourceCache
+	billingCache panelResourceCache
 
 	batch *BatchManager
 }
@@ -2384,8 +2386,14 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// billingCacheTTL 全账号区间账单缓存有效期（账单变化慢，5 分钟足够）。
+// 命中即秒开；?refresh=1 强制刷新（前端「刷新」按钮）。
+const billingCacheTTL = 5 * time.Minute
+
 // billingAll 全账号区间账单汇总：?begin=&end=（缺省上月初~今天）。
 // 每个账号一条（cost/tokens/projects/days 日序列），顶层合计给页面顶部汇总卡。
+// 带内存缓存（TTL 5 分钟，按 begin|end 分键替换）+ 账号并发（sem=4）；
+// ?refresh=1 强制刷新。首次未命中时 47 个号并发约 1~2s（原来串行要 ~5s）。
 func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 	begin := r.URL.Query().Get("begin")
 	end := r.URL.Query().Get("end")
@@ -2394,74 +2402,100 @@ func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 		end = now.Format("2006-01-02")
 		begin = now.AddDate(0, -1, 0).Format("2006-01-02")
 	}
-	type dayRow struct {
-		Date   string  `json:"date"`
-		Cost   float64 `json:"cost"`
-		Tokens int64   `json:"tokens"`
+	force := r.URL.Query().Get("refresh") == "1"
+	sig := p.invitePoolSig() + "|" + begin + "|" + end
+	data, at, cached := p.billingCache.get(sig, force, billingCacheTTL, func() map[string]any {
+		return p.fetchBillingAll(begin, end)
+	})
+	writeCachedJSON(w, data, at, cached)
+}
+
+// fetchBillingAll 并发拉全账号区间账单（sem=4，与 dashboard 同一并发度）。
+func (p *Panel) fetchBillingAll(begin, end string) map[string]any {
+	type ref struct {
+		uid      string
+		nickname string
+		a        *auth.Auth
 	}
-	type acctRow struct {
-		UID      string   `json:"uid"`
-		Nickname string   `json:"nickname,omitempty"`
-		Cost     float64  `json:"cost"`
-		Estimate float64  `json:"estimate"`
-		Tokens   int64    `json:"tokens"`
-		Projects int      `json:"projects"`
-		Days     []dayRow `json:"days"`
-		Error    string   `json:"error,omitempty"`
+	refs := make([]ref, 0)
+	for _, st := range p.cfg.Pool.List() {
+		if a := p.cfg.Pool.AuthByUID(st.UID); a != nil {
+			refs = append(refs, ref{uid: st.UID, nickname: st.Nickname, a: a})
+		}
 	}
-	rows := make([]acctRow, 0)
+	type res struct {
+		row map[string]any
+		b   *sophnet.Billing
+	}
+	out := make([]res, len(refs))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, rf := range refs {
+		i, rf := i, rf
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			row := map[string]any{"uid": rf.uid, "nickname": rf.nickname, "cost": 0.0, "estimate": 0.0, "tokens": 0, "projects": 0}
+			if err := p.cfg.Upstream.EnsureContext(rf.a); err != nil {
+				row["error"] = publicErr(err)
+				out[i] = res{row: row}
+				return
+			}
+			b, err := p.cfg.Upstream.BillingOf(rf.a.TokenValue(), rf.a.OrgID, begin, end)
+			if err != nil {
+				row["error"] = publicErr(err)
+				out[i] = res{row: row}
+				return
+			}
+			if b == nil {
+				out[i] = res{row: row}
+				return
+			}
+			row["cost"], row["estimate"], row["projects"] = b.CurrentMonthFee, b.EstimateMonthFee, len(b.Projects)
+			days := make([]map[string]any, 0, len(b.Dates))
+			var tk int64
+			for j, dt := range b.Dates {
+				var c float64
+				if j < len(b.TotalCost) {
+					c = b.TotalCost[j]
+				}
+				var t int64
+				if j < len(b.TotalToken) {
+					t = b.TotalToken[j]
+				}
+				tk += t
+				days = append(days, map[string]any{"date": dt, "cost": c, "tokens": t})
+			}
+			row["tokens"] = tk
+			row["days"] = days
+			out[i] = res{row: row, b: b}
+		}()
+	}
+	wg.Wait()
+
+	rows := make([]map[string]any, 0, len(refs))
 	var totalCost, totalEst float64
 	var totalTokens int64
 	totalProjects := 0
-	// 全部账号共享同一套日期轴（以第一个成功拉到的账号为准）
 	var dates []string
-	for _, st := range p.cfg.Pool.List() {
-		a := p.cfg.Pool.AuthByUID(st.UID)
-		if a == nil {
+	for _, o := range out {
+		rows = append(rows, o.row)
+		if o.b == nil {
 			continue
 		}
-		row := acctRow{UID: st.UID, Nickname: st.Nickname}
-		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
-			row.Error = publicErr(err)
-			rows = append(rows, row)
-			continue
-		}
-		b, err := p.cfg.Upstream.BillingOf(a.TokenValue(), a.OrgID, begin, end)
-		if err != nil {
-			row.Error = publicErr(err)
-			rows = append(rows, row)
-			continue
-		}
-		if b == nil {
-			rows = append(rows, row)
-			continue
-		}
-		row.Cost = b.CurrentMonthFee
-		row.Estimate = b.EstimateMonthFee
-		row.Projects = len(b.Projects)
 		if dates == nil {
-			dates = b.Dates
+			dates = o.b.Dates
 		}
-		row.Days = make([]dayRow, 0, len(b.Dates))
-		for i, dt := range b.Dates {
-			var c float64
-			if i < len(b.TotalCost) {
-				c = b.TotalCost[i]
-			}
-			var tk int64
-			if i < len(b.TotalToken) {
-				tk = b.TotalToken[i]
-			}
-			row.Tokens += tk
-			row.Days = append(row.Days, dayRow{Date: dt, Cost: c, Tokens: tk})
+		totalCost += o.b.CurrentMonthFee
+		totalEst += o.b.EstimateMonthFee
+		totalProjects += len(o.b.Projects)
+		if tk, ok := o.row["tokens"].(int64); ok {
+			totalTokens += tk
 		}
-		totalCost += row.Cost
-		totalEst += row.Estimate
-		totalTokens += row.Tokens
-		totalProjects += row.Projects
-		rows = append(rows, row)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"begin": begin, "end": end,
 		"dates":    dates,
 		"accounts": rows,
@@ -2469,7 +2503,7 @@ func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 			"accounts": len(rows), "cost": totalCost, "estimate": totalEst,
 			"tokens": totalTokens, "projects": totalProjects,
 		},
-	})
+	}
 }
 
 // billingProjects 把月度账单按项目拆成行，每行带日费用/日 token 序列（供前端图表与表格）。
