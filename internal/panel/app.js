@@ -690,7 +690,11 @@ let lastOverview = null;
 function acctStatusTag(a) {
   const prio = a.priority ? '<span class="tag accent" title="优先消耗额度：新请求优先打到这些账号">优先</span> ' : '';
   if (a.disabled) return prio + '<span class="tag bad"><span class="p"></span>禁用</span>';
-  if (a.cooling) return prio + `<span class="tag warn"><span class="p"></span>冷却</span>`;
+  if (a.cooling) {
+    const left = a.until ? fmtDur(a.until) : '';
+    const tip = (a.reason || '冷却中') + (a.until ? ' · 至 ' + fmtTime(a.until) : '');
+    return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却${left && left !== '已过期' ? ' ' + esc(left) : ''}</span>`;
+  }
   return prio + '<span class="tag ok"><span class="p"></span>可用</span>';
 }
 function tokenTag(a) {
@@ -835,13 +839,11 @@ function accRecentCell(a) {
   return `<span class="mono hint ago" title="${esc(title)}">${esc(fmtAgo(t))}</span>`;
 }
 /* 状态列：主状态标签 + 次级徽章（优先 / 冷却倒计时 / 连续错误），减少列占用。 */
+/* 状态列副徽章：只放主标签（优先/可用/冷却/禁用）放不下的补充信息（连续错误）。
+   冷却倒计时已并入「冷却」标签本身，不再重复占一行。 */
 function accBadges(a) {
   const out = [];
   if (a.err_count > 0) out.push(`<span class="badge-mute" title="连续错误计数，成功一次清零">连续错 ${a.err_count}</span>`);
-  if (a.cooling && a.until) {
-    const left = fmtDur(a.until);
-    if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
-  }
   return out.length ? `<div class="subbadges">${out.join('')}</div>` : '';
 }
 

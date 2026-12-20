@@ -196,19 +196,20 @@ td.right, th.right { text-align: right; }
 #accTable td.right, #accTable th.right { white-space: nowrap; }
 
 /* 列宽：账号列自适应（吃掉剩余宽度），其余固定宽度让数值列排成整齐的右对齐组 */
-#accTable .c-account { width: 204px; }
-#accTable .c-status { width: 122px; }
-#accTable .c-key { width: 156px; }
+#accTable .c-account { width: 192px; }
+#accTable .c-status { width: 134px; }
+#accTable .c-key { width: 202px; }
 #accTable .c-balance { width: 112px; }
-#accTable .c-usage { width: 206px; }
+#accTable .c-usage { width: 202px; }
 #accTable .c-ok { width: 114px; }
 #accTable .c-last { width: 80px; }
 #accTable .c-password { width: 104px; }
-#accTable .c-ops { width: 196px; }
-#accTable .st-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+#accTable .c-ops { width: 170px; }
+#accTable .st-cell { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
+#accTable .st-cell .subbadges { flex-basis: 100%; }
 #accTable td.c-ops, #accTable th.c-ops { text-align: right; }
 @media (max-width: 1360px) {
-  #accTable .c-account { width: 176px; }
+  #accTable .c-account { width: 192px; }
   #accTable .c-key { width: 128px; }
   #accTable .c-usage { width: 190px; }
   #accTable .c-ops { width: 168px; }
@@ -232,11 +233,11 @@ td.right, th.right { text-align: right; }
 .acc-tbl .bal-num.bal-ok { color: var(--ink); }
 .acc-tbl .bal-flag { display: inline-flex; margin-left: 4px; font-size: 10px; line-height: 1.5; color: var(--warn); background: var(--warn-soft); border-radius: 999px; padding: 1px 5px; white-space: nowrap; }
 .acc-tbl .dim { color: var(--ink-3); }
-.acc-tbl .kvstack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.acc-tbl .kvstack { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 5px; }
 .acc-tbl .kvstack > div:last-child { opacity: .85; }
 .acc-tbl .kv-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
 .acc-tbl .kv-row .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 2px; white-space: nowrap; font: 600 11px var(--mono); font-variant-numeric: tabular-nums; }
 .acc-tbl .us-line em { font: 400 9.5px var(--sans); font-style: normal; color: var(--ink-3); margin-right: 2px; }
 .acc-tbl .us-line .c-cnt { color: var(--accent); }
 .acc-tbl .us-line .c-tok { color: var(--ink-2); }
