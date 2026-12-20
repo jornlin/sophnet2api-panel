@@ -187,37 +187,71 @@ td.right, th.right { text-align: right; }
 .tag .p { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .tag .tag-plain .p { background: var(--ink-3); }
 
-/* 账号池：紧凑观测列（累计用量一行式 / 成功·失败 / 最近成功 / 状态副徽章） */
-.acc-tbl .tbl-wrap { padding: 0 4px; }
-.acc-tbl table { font-size: 12.5px; }
-.acc-tbl th, .acc-tbl td { padding-left: 8px; padding-right: 8px; }
-.acc-tbl th { font-size: 11px; }
-.acc-tbl td.right, .acc-tbl th.right { white-space: nowrap; }
-.acc-tbl .ops { display: inline-flex; gap: 1px; justify-content: flex-end; flex-wrap: nowrap; }
-.acc-tbl .ops .btn.sm { padding: 3px 5px; font-size: 11px; border-radius: 5px; letter-spacing: -.02em; }
-.acc-tbl .ago { white-space: nowrap; }
+/* 账号池账号表：固定列宽、右对齐数字列成组、余额按等级着色（余额/阈值） */
+#accTable .tbl-wrap { padding: 0 4px; }
+#accTable table { font-size: 12.5px; table-layout: fixed; width: 100%; }
+#accTable th, #accTable td { padding-left: 10px; padding-right: 10px; vertical-align: middle; }
+#accTable td { padding-top: 10px; padding-bottom: 10px; }
+#accTable th { font-size: 11px; white-space: nowrap; }
+#accTable td.right, #accTable th.right { white-space: nowrap; }
+
+/* 列宽：账号列自适应（吃掉剩余宽度），其余固定宽度让数值列排成整齐的右对齐组 */
+#accTable .c-account { width: 204px; }
+#accTable .c-status { width: 122px; }
+#accTable .c-key { width: 156px; }
+#accTable .c-balance { width: 112px; }
+#accTable .c-usage { width: 206px; }
+#accTable .c-ok { width: 114px; }
+#accTable .c-last { width: 80px; }
+#accTable .c-password { width: 104px; }
+#accTable .c-ops { width: 196px; }
+#accTable .st-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+#accTable td.c-ops, #accTable th.c-ops { text-align: right; }
 @media (max-width: 1360px) {
-  .acc-tbl .ops .btn.opt { display: none; }
+  #accTable .ops .btn.opt { display: none; }
+  #accTable .c-account { width: 176px; }
+  #accTable .c-key { width: 128px; }
+  #accTable .c-usage { width: 190px; }
+  #accTable .c-ops { width: 74px; }
+  #accTable .kv-row .mono { display: none; }
 }
-.acc-tbl .acc-who .uid-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
-.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap;
-  font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) {
+  #accTable table { table-layout: auto; }
+  #accTable th:not(.c-account), #accTable td:not(.c-account) { white-space: nowrap; }
+  #accTable col { width: auto !important; }
+}
+
+/* 账号池单元格组件（账号表与概览「账号状态」表共用） */
+.acc-tbl .acc-who { min-width: 0; line-height: 1.35; }
+.acc-tbl .acc-who b { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-tbl .acc-who .uid-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; margin-top: 2px; }
+.acc-tbl .subbadges { display: flex; flex-wrap: wrap; gap: 3px; }
+.acc-tbl .badge-mute { display: inline-flex; align-items: center; font-size: 10.5px; line-height: 1.5; color: var(--ink-3); background: var(--surface-2); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+.acc-tbl .bal-num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.acc-tbl .bal-num.bal-bad { color: var(--bad); }
+.acc-tbl .bal-num.bal-warn { color: var(--warn); }
+.acc-tbl .bal-num.bal-ok { color: var(--ink); }
+.acc-tbl .bal-flag { display: inline-flex; margin-left: 4px; font-size: 10px; line-height: 1.5; color: var(--warn); background: var(--warn-soft); border-radius: 999px; padding: 1px 5px; white-space: nowrap; }
+.acc-tbl .dim { color: var(--ink-3); }
+.acc-tbl .kvstack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.acc-tbl .kvstack > div:last-child { opacity: .85; }
+.acc-tbl .kv-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.acc-tbl .kv-row .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap; font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; }
 .acc-tbl .us-line em { font: 400 9.5px var(--sans); font-style: normal; color: var(--ink-3); margin-right: 2px; }
 .acc-tbl .us-line .c-cnt { color: var(--accent); }
 .acc-tbl .us-line .c-tok { color: var(--ink-2); }
 .acc-tbl .us-line .c-lat { color: var(--warn); }
 .acc-tbl .us-line .c-rate { color: var(--ok); }
-.acc-tbl .us-none, .acc-tbl .dim { color: var(--ink-3); }
+.acc-tbl .us-none { color: var(--ink-3); }
 .acc-tbl .okfail { display: inline-flex; align-items: baseline; gap: 3px; font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .acc-tbl .okfail .ok { color: var(--ok); }
 .acc-tbl .okfail .fail { color: var(--bad); }
 .acc-tbl .okfail .dim { color: var(--ink-3); }
 .acc-tbl .okfail i { font-style: normal; font-weight: 400; color: var(--ink-3); font-size: 10px; }
-.acc-tbl .kvstack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.acc-tbl .acc-who b { font-weight: 600; }
-.acc-tbl .subbadges { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
-.acc-tbl .badge-mute { display: inline-flex; align-items: center; font-size: 10.5px; line-height: 1.4; color: var(--ink-3); background: var(--surface-2); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
-.acc-tbl td { padding-top: 10px; padding-bottom: 10px; }
+.acc-tbl .ops { display: inline-flex; gap: 1px; justify-content: flex-end; flex-wrap: nowrap; }
+.acc-tbl .ops .btn.sm { padding: 3px 5px; font-size: 11px; border-radius: 5px; letter-spacing: -.02em; }
+.acc-tbl .ago { white-space: nowrap; }
 
 /* 弹层 / 抽屉 */
 .overlay { position: fixed; inset: 0; background: rgba(5,7,12,.55); backdrop-filter: blur(2px); z-index: 40; display: flex; justify-content: flex-end; }

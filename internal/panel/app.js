@@ -417,11 +417,14 @@ function clientTable(rows, columns, st, kw, opts) {
   if (st.page > pages) st.page = pages;
   if (st.page < 1) st.page = 1;
   const paged = list.slice((st.page - 1) * size, st.page * size);
+  const colCls = c => 'c-' + String(c.key || '').replace(/[^a-z0-9_-]/gi, '');
   let head = columns.map(c => {
-    if (!c.sortable) return `<th class="${c.right ? 'right' : ''}">${esc(c.label)}</th>`;
+    if (!c.sortable) return `<th class="${c.right ? 'right' : ''} ${colCls(c)}">${esc(c.label)}</th>`;
     const on = st.sort === c.key;
-    return `<th class="sortable ${on ? 'on ' + (st.dir || 'asc') : ''} ${c.right ? 'right' : ''}" data-tsort="${esc(c.key)}">${esc(c.label)}<span class="arr">▲</span></th>`;
+    return `<th class="sortable ${on ? 'on ' + (st.dir || 'asc') : ''} ${c.right ? 'right' : ''} ${colCls(c)}" data-tsort="${esc(c.key)}">${esc(c.label)}<span class="arr">▲</span></th>`;
   }).join('');
+  // opts.colgroup: 为表格输出 <colgroup>（固定列宽，表格列宽受控、不随内容抖动）
+  const group = opts.colgroup ? '<colgroup>' + columns.map(c => `<col class="${colCls(c)}">`).join('') + '</colgroup>' : '';
   let body = '';
   if (!paged.length) {
     body = `<tr><td colspan="${columns.length}"><div class="empty">${S().empty}<span>${esc(opts.empty || '暂无数据')}</span></div></td></tr>`;
@@ -429,7 +432,7 @@ function clientTable(rows, columns, st, kw, opts) {
     body = paged.map(r => {
       const cls = opts.rowClick ? 'clickable' : '';
       const rid = opts.rowClick ? ` data-trow="${esc(opts.rowKey ? r[opts.rowKey] : '')}"` : '';
-      return `<tr class="${cls}"${rid}>` + columns.map(c => `<td class="${c.mono ? 'mono' : ''} ${c.right ? 'right' : ''}">${c.render ? c.render(r) : hl(r[c.key] == null ? '' : r[c.key], kw)}</td>`).join('') + '</tr>';
+      return `<tr class="${cls}"${rid}>` + columns.map(c => `<td class="${c.mono ? 'mono' : ''} ${c.right ? 'right' : ''} ${colCls(c)}">${c.render ? c.render(r) : hl(r[c.key] == null ? '' : r[c.key], kw)}</td>`).join('') + '</tr>';
     }).join('');
   }
   let pager = '';
@@ -447,7 +450,7 @@ function clientTable(rows, columns, st, kw, opts) {
     pager = `<div class="pager"><span>共 <b class="mono">${total}</b> 条${st.sort ? ' · 排序 ' + esc(st.sort) + ' ' + (st.dir === 'desc' ? '↓' : '↑') : ''}</span><span class="grow"></span>
       <select data-tsize>${PAGE_SIZES.map(s => `<option value="${s}" ${s === size ? 'selected' : ''}>${s} 条/页</option>`).join('')}</select>${btns.join('')}</div>`;
   }
-  return `<div class="tbl-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${pager}`;
+  return `<div class="tbl-wrap"><table>${group}<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${pager}`;
 }
 
 /* ── 弹层 ─────────────────────────────────────────────── */
@@ -668,11 +671,11 @@ async function viewOverview(root) {
     </div>
     <div class="box">
       <header><h3>${S().user}账号状态</h3><span class="grow"></span><button class="btn sec sm" data-go="accounts">管理账号</button></header>
-      <div class="tbl-wrap acc-tbl">${accs.length ? `<table><thead><tr><th>账号</th><th>网关 Key</th><th>状态</th><th class="right">余额</th><th class="right">累计用量</th><th class="right">成功 / 失败</th><th class="right">最近成功</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
+      <div class="tbl-wrap acc-tbl">${accs.length ? `<table><thead><tr><th>账号</th><th>Key / 会话</th><th>状态</th><th class="right">余额</th><th class="right">累计用量</th><th class="right">成功 / 失败</th><th class="right">最近成功</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
         <td><div class="acc-who"><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></div></td>
-        <td>${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>就绪</span> <span class="mono hint">${esc(a.api_key_hint || '')}</span>` : `<span class="tag bad"><span class="p"></span>未绑定</span>`}</td>
-        <td>${a.disabled ? '<span class="tag bad">禁用</span>' : a.cooling ? `<span class="tag warn">冷却 ${esc(a.reason || '')}</span>` : '<span class="tag ok">可用</span>'}${accBadges(a)}</td>
-        <td class="right mono">${a.balance ? fmtMoney(usableBalance(a.balance)) : '—'}</td>
+        <td><div class="kvstack"><div class="kv-row">${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>已绑定</span><span class="mono hint">${esc(a.api_key_hint || '')}</span>` : '<span class="tag bad"><span class="p"></span>未绑定</span>'}</div><div>${tokenTag(a)}</div></div></td>
+        <td><div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div></td>
+        <td class="right mono">${balCell(a)}</td>
         <td class="right mono">${accUsageCell(a)}</td>
         <td class="right mono">${accOkCell(a)}</td>
         <td class="right mono">${accRecentCell(a)}</td>
@@ -685,10 +688,9 @@ async function viewOverview(root) {
 let lastOverview = null;
 
 function acctStatusTag(a) {
-  const prio = a.priority ? '<span class="tag accent" title="优先消耗额度">优先</span> ' : '';
+  const prio = a.priority ? '<span class="tag accent" title="优先消耗额度：新请求优先打到这些账号">优先</span> ' : '';
   if (a.disabled) return prio + '<span class="tag bad"><span class="p"></span>禁用</span>';
   if (a.cooling) return prio + `<span class="tag warn"><span class="p"></span>冷却</span>`;
-  if (a.balance_alert) return prio + '<span class="tag warn"><span class="p"></span>余额预警</span>';
   return prio + '<span class="tag ok"><span class="p"></span>可用</span>';
 }
 function tokenTag(a) {
@@ -753,6 +755,27 @@ function accFilter(list, st) {
     }
     return true;
   });
+}
+
+/* 余额分级：负值(欠费)红 / 低于预警阈值黄 / 正常灰。返回 {cls, txt}；
+   余额未刷新（无 balance）返回 null，由单元格显示 —。
+   阈值来自 balance.balanceThreshold（面板可改，默认 10）；0/缺失按 10 算。 */
+function balanceTier(b) {
+  const v = usableBalance(b);
+  if (v == null) return null;
+  const thr = (+b.balanceThreshold || 0) > 0 ? +b.balanceThreshold : 10;
+  if (v < 0) return { cls: 'bal-bad', txt: fmtMoney(v), v };
+  if (v < thr) return { cls: 'bal-warn', txt: fmtMoney(v), v };
+  return { cls: 'bal-ok', txt: fmtMoney(v), v };
+}
+
+/* 余额单元格：数字按等级着色（红=欠费/负值、黄=低于预警阈值、正常色），
+   低于阈值时追加「预警」小标；悬停给完整构成。无余额数据返回 —。 */
+function balCell(a) {
+  const t = balanceTier(a.balance);
+  if (!t) return '<span class="dim">—</span>';
+  const extra = (a.balance_alert ? '<span class="bal-flag" title="低于预警阈值 ' + esc(fmtMoney(a.balance.balanceThreshold)) + '">预警</span>' : '');
+  return `<span class="bal-num ${t.cls}" title="${esc(balanceBreakdownText(a.balance))}">${esc(t.txt)}</span>${extra}`;
 }
 
 /* 账号池「用量」单元格：799 次 184.8M tok 3.38s 64.9/s，一行紧凑排布。
@@ -843,14 +866,19 @@ async function viewAccounts(root) {
   const cols = [
     { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => {
       const nm = a.nickname && a.nickname !== a.uid ? a.nickname : '';
-      const extraRaw = [a.phone, a.email].filter(Boolean).join(' · ');
-      const extra = [a.phone, a.email].filter(Boolean).map(x => hl(x, kw)).join(' · ');
+      const extraRaw = [a.uid ? 'UID ' + a.uid : '', a.phone || ''].filter(Boolean).join(' · ');
+      const extra = [a.uid ? 'UID ' + hl(a.uid, kw) : '', a.phone ? hl(a.phone, kw) : ''].filter(Boolean).join(' · ');
       return `<div class="acc-who"><b>${hl(nm || a.uid, kw)}</b>${a.realm && a.realm !== 'cn' ? ' <span class="tag mute">国际</span>' : ''}
-        <div class="hint mono uid-line" title="UID ${esc(a.uid)}${extraRaw ? ' · ' + esc(extraRaw) : ''}">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div></div>`;
+        <div class="hint mono uid-line" title="${esc(extraRaw)}">${extra}</div></div>`;
     } },
-    { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `${acctStatusTag(a)}${accBadges(a)}` },
-    { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => `<div class="kvstack">${keyTag(a)}<div>${tokenTag(a)}</div></div>` },
-    { key: 'balance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? `<span title="${esc(balanceBreakdownText(a.balance))}">${fmtMoney(usableBalance(a.balance))}</span>` : '<span class="dim">—</span>' },
+    { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `<div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div>` },
+    { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => {
+      const kt = a.key_state === 'ready'
+        ? `<span class="tag ok"><span class="p"></span>已绑定</span><span class="mono hint">${esc(a.api_key_hint || '')}</span>`
+        : '<span class="tag bad"><span class="p"></span>未绑定</span>';
+      return `<div class="kvstack"><div class="kv-row">${kt}</div><div>${tokenTag(a)}</div></div>`;
+    } },
+    { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; } /* 未刷新余额排最前（升序最危险） */, render: a => balCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
     { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
     { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
@@ -898,7 +926,7 @@ async function viewAccounts(root) {
         <span class="hint" id="accCount">共 ${rows.length} / ${all.length} 个</span>
         <button class="btn ghost sm" data-act="acc-clear-filters">清空筛选</button>
       </div>
-      <div id="accTable" class="acc-tbl">${clientTable(rows, cols, st, kw, { empty: all.length ? '没有匹配的账号' : '还没有账号，点击「添加账号」登录或导入', rowClick: true, rowKey: 'uid' })}</div>
+      <div id="accTable" class="acc-tbl">${clientTable(rows, cols, st, kw, { empty: all.length ? '没有匹配的账号' : '还没有账号，点击「添加账号」登录或导入', rowClick: true, rowKey: 'uid', colgroup: true })}</div>
     </div>
     <div class="notice">${S().info}<div>说明：外层列表接口只返回<code>打码后的 Key</code>（如 <code>scak****zRfA</code>），拿不到完整明文；完整 Key 只在<strong>创建那一次</strong>返回。所以本面板在账号详情里提供两条闭环路径：①「创建新 Key」自动写入账号文件；②把官方控制台创建 Key 时保存的明文「粘贴绑定」进来，验证通过后立即写入。</div></div>`;
 
@@ -912,7 +940,7 @@ async function viewAccounts(root) {
   }
   root._accFilter = () => {
     const ti = root.querySelector('#accTable');
-    if (ti) ti.innerHTML = clientTable(accFilter(all, st), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid' });
+    if (ti) ti.innerHTML = clientTable(accFilter(all, st), cols, st, (st.q || '').toLowerCase(), { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid', colgroup: true });
     const c = root.querySelector('#accCount'); if (c) c.textContent = '共 ' + accFilter(all, st).length + ' / ' + all.length + ' 个';
   };
   root._accClear = () => {
