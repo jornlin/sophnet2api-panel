@@ -160,3 +160,47 @@ func TestConcurrentFlushKeepsFileValid(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// 最近一次成功样本：后一次成功覆盖前一次；失败不覆盖样本，但要记 last_fail 时间。
+func TestLastSampleAndFail(t *testing.T) {
+	r := New("")
+	t1 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	t2 := t1.Add(time.Hour)
+	d1 := Delta{PromptTokens: 100, HasPromptTokens: true, TotalTokens: 140, HasTotal: true, LatencyMs: 2000, HasLatency: true, TokensPerSecond: 20, HasTPS: true}
+	d2 := Delta{PromptTokens: 500, HasPromptTokens: true, TotalTokens: 800, HasTotal: true, LatencyMs: 3400, HasLatency: true, TokensPerSecond: 64.9, HasTPS: true}
+	r.Add(t1, "u1", "m", d1, true)
+	r.Add(t2, "u1", "m", d2, true)
+	r.Add(t2.Add(time.Minute), "u2", "m", d2, true)
+	r.Add(t2.Add(2*time.Minute), "u2", "m", Delta{}, false)
+
+	rows := map[string]KeyedAgg{}
+	for _, a := range r.Snapshot(0, nil).ByAccount {
+		rows[a.Key] = a
+	}
+	u1 := rows["u1"]
+	if u1.LastLatMs != 3400 || u1.LastTPS != 64.9 {
+		t.Fatalf("u1 最近样本 = lat %d tps %v", u1.LastLatMs, u1.LastTPS)
+	}
+	if !u1.LastFail.IsZero() {
+		t.Fatalf("u1 没有失败过却有 LastFail=%v", u1.LastFail)
+	}
+	u2 := rows["u2"]
+	if u2.LastLatMs != 3400 || u2.LastTPS != 64.9 {
+		t.Fatalf("失败不该覆盖最近成功样本: %d %v", u2.LastLatMs, u2.LastTPS)
+	}
+	if u2.LastFail.IsZero() || u2.LastFail.Before(u2.LastOK) {
+		t.Fatalf("u2 LastFail=%v 应晚于 LastOK=%v", u2.LastFail, u2.LastOK)
+	}
+	if u2.Life == nil || u2.Life.Requests != 2 || u2.Life.Errors != 1 {
+		t.Fatalf("u2 累计 = %+v", u2.Life)
+	}
+	// 折叠后样本不丢。
+	old := t2.Add(-200 * 24 * time.Hour)
+	r.Add(old, "u3", "m", d1, true)
+	r.Rollup(t2)
+	for _, a := range r.Snapshot(0, nil).ByAccount {
+		if a.Key == "u3" && (a.LastLatMs != 2000 || a.LastTPS != 20) {
+			t.Fatalf("折叠后 u3 样本 = %d %v", a.LastLatMs, a.LastTPS)
+		}
+	}
+}

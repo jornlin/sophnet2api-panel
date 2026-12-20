@@ -348,6 +348,35 @@ function fmtUptime(sec) {
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
   return (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + (m ? m + 'm ' : '') + (s + 's');
 }
+/* ── 紧凑数字（账号池用量列）─────────────────────────────
+   799次 184.8M tok 3.38s 64.9/s 这种一行式：k / M / B 自动进位，不带千分位。 */
+function fmtShortTok(v) {
+  v = Number(v || 0);
+  if (v >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+  if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (v >= 1e3) return (v / 1e3).toFixed(v >= 1e4 ? 0 : 1).replace(/\.0$/, '') + 'k';
+  return String(Math.round(v));
+}
+function fmtMs(ms) {
+  ms = Number(ms || 0);
+  if (!ms) return '—';
+  if (ms >= 1000) return (ms / 1000).toFixed(2) + 's';
+  return Math.round(ms) + 'ms';
+}
+function fmtRate(v) { return v > 0 ? (v >= 100 ? Math.round(v) : v.toFixed(1)) + '/s' : '—'; }
+/* 相对时间（「最近成功」列）：刚刚 / N 分钟前 / N 小时前 / N 天前。零值时间按没记录处理。 */
+function fmtAgo(t) {
+  if (!t) return '—';
+  const d = new Date(t);
+  if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '—';
+  const s = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (s < 60) return '刚刚';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' 分钟前';
+  const h = Math.floor(m / 60);
+  return h < 24 ? h + ' 小时前' : Math.floor(h / 24) + ' 天前';
+}
+
 function hl(text, kw) {
   const e = esc(text);
   if (!kw) return e;
@@ -638,12 +667,14 @@ async function viewOverview(root) {
     </div>
     <div class="box">
       <header><h3>${S().user}账号状态</h3><span class="grow"></span><button class="btn sec sm" data-go="accounts">管理账号</button></header>
-      <div class="tbl-wrap">${accs.length ? `<table><thead><tr><th>账号</th><th>网关 Key</th><th>状态</th><th class="right">余额</th><th class="right">累计 Token</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
-        <td><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></td>
+      <div class="tbl-wrap acc-tbl">${accs.length ? `<table><thead><tr><th>账号</th><th>网关 Key</th><th>状态</th><th class="right">余额</th><th class="right">累计用量</th><th class="right">成功 / 失败</th><th class="right">最近成功</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
+        <td><div class="acc-who"><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></div></td>
         <td>${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>就绪</span> <span class="mono hint">${esc(a.api_key_hint || '')}</span>` : `<span class="tag bad"><span class="p"></span>未绑定</span>`}</td>
-        <td>${a.disabled ? '<span class="tag bad">禁用</span>' : a.cooling ? `<span class="tag warn">冷却 ${esc(a.reason || '')}</span>` : '<span class="tag ok">可用</span>'}</td>
+        <td>${a.disabled ? '<span class="tag bad">禁用</span>' : a.cooling ? `<span class="tag warn">冷却 ${esc(a.reason || '')}</span>` : '<span class="tag ok">可用</span>'}${accBadges(a)}</td>
         <td class="right mono">${a.balance ? fmtMoney(usableBalance(a.balance)) : '—'}</td>
-        <td class="right mono">${a.usage ? fmtNum(a.usage.total_tokens || 0) : '—'}</td>
+        <td class="right mono">${accUsageCell(a)}</td>
+        <td class="right mono">${accOkCell(a)}</td>
+        <td class="right mono">${accRecentCell(a)}</td>
         <td><button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">详情</button></td>
       </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().user}<span>还没有账号，到「账号与Key」页添加</span></div>`}</div>
     </div>`;
@@ -675,6 +706,7 @@ const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['m
 const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<5m)'], ['expired', '已过期']];
 const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
 const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
+const ACC_ACTIVITY_OPTS = [['all', '全部运行态'], ['inflight', '有在途'], ['failing', '有失败']];
 const ACC_PWD_OPTS = [['all', '全部密码'], ['set', '已保存密码'], ['unset', '未保存密码'], ['changed', '改过密码']];
 // 工具栏统一下拉（options: [[value,label],...]），尺寸默认 w-sm（120px）。
 function sel(attr, opts, cur, cls) {
@@ -704,6 +736,10 @@ function accFilter(list, st) {
       if (st.used === 'used' && !(n > 0)) return false;
       if (st.used === 'unused' && n > 0) return false;
     }
+    if (st.act && st.act !== 'all') {
+      if (st.act === 'inflight' && !(a.in_flight > 0)) return false;
+      if (st.act === 'failing' && !(a.fail_total > 0)) return false;
+    }
     if (st.pwd && st.pwd !== 'all') {
       if (st.pwd === 'set' && !a.has_password) return false;
       if (st.pwd === 'unset' && a.has_password) return false;
@@ -718,10 +754,69 @@ function accFilter(list, st) {
   });
 }
 
+/* 账号池「用量」单元格：799 次 184.8M tok 3.38s 64.9/s，一行紧凑排布。
+   口径 = 该账号全历史累计（usage 是 usage.Recorder 的 Life 口径，窗口不滑动）。
+   3.38s / 64.9/s 取最近一次成功样本（没有样本退回均值）；无调用记录显示 —，不显示假零。 */
+function accUsageCell(a) {
+  const u = a.usage;
+  if (!u || !u.requests) return '<span class="us-none" title="没有调用记录">—</span>';
+  const cnt = fmtNum(u.requests);
+  const tok = u.total_tokens ? fmtShortTok(u.total_tokens) : '—';
+  const lat = a.usage_last_latency_ms || u.avg_latency_ms || 0;
+  const tps = a.usage_last_tokens_per_second || u.avg_tokens_per_second || 0;
+  const title = '全历史：' + cnt + ' 次调用（失败 ' + fmtNum(u.errors || 0) + '）' +
+    ' · ' + (u.total_tokens || 0).toLocaleString('en-US') + ' tok' +
+    ' · 入 ' + (u.prompt_tokens || 0).toLocaleString('en-US') + ' / 出 ' + (u.completion_tokens || 0).toLocaleString('en-US') +
+    ' · 最近一次成功 ' + (a.usage_last_latency_ms ? fmtMs(a.usage_last_latency_ms) : '—') +
+    (a.usage_last_tokens_per_second ? ' @ ' + fmtRate(a.usage_last_tokens_per_second) : '') +
+    ' · 平均 ' + fmtMs(u.avg_latency_ms) + ' @ ' + fmtRate(u.avg_tokens_per_second);
+  return `<span class="us-line" title="${esc(title)}">` +
+    `<b class="c-cnt">${esc(cnt)}</b><em>次</em>` +
+    `<b class="c-tok">${esc(tok)}</b><em>tok</em>` +
+    `<b class="c-lat">${esc(fmtMs(lat))}</b>` +
+    `<b class="c-rate">${esc(fmtRate(tps))}</b></span>`;
+}
+/* 账号池「成功 / 失败」列：累计成功 / 累计失败（pool 的只增计数器）。失败为 0 时弱化显示。 */
+function accOkCell(a) {
+  const ok = a.success_count || 0;
+  const fail = a.fail_total || 0;
+  const total = ok + fail;
+  const rate = total ? ok / total : 0;
+  const title = '累计成功 ' + ok.toLocaleString('en-US') + ' / 失败 ' + fail.toLocaleString('en-US') +
+    (total ? ' · 成功率 ' + (rate * 100).toFixed(1) + '%' : '') +
+    (a.err_count ? ' · 连续失败 ' + a.err_count : '');
+  const failHtml = fail ? `<span class="fail">${fmtNum(fail)}</span>` : '<span class="dim">0</span>';
+  return `<span class="okfail" title="${esc(title)}"><b class="ok">${fmtNum(ok)}</b><i>x</i>${failHtml}</span>`;
+}
+
+/* 账号池「最近成功」列：pool 的 LastSuccessAt 与台账的 last_ok 取较晚者（两者记录点不同）。 */
+function accLastOk(a) {
+  const u = a.usage || null;
+  const t1 = a.last_success_at ? new Date(a.last_success_at).getTime() : 0;
+  const t2 = u && u.last_ok ? new Date(u.last_ok).getTime() : 0;
+  return t1 >= t2 ? (t1 ? a.last_success_at : '') : u.last_ok;
+}
+function accRecentCell(a) {
+  const t = accLastOk(a);
+  if (!t) return '<span class="dim">—</span>';
+  const title = fmtTimeSec(t);
+  return `<span class="mono hint ago" title="${esc(title)}">${esc(fmtAgo(t))}</span>`;
+}
+/* 状态列：主状态标签 + 次级徽章（优先 / 冷却倒计时 / 连续错误），减少列占用。 */
+function accBadges(a) {
+  const out = [];
+  if (a.err_count > 0) out.push(`<span class="badge-mute" title="连续错误计数，成功一次清零">连续错 ${a.err_count}</span>`);
+  if (a.cooling && a.until) {
+    const left = fmtDur(a.until);
+    if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
+  }
+  return out.length ? `<div class="subbadges">${out.join('')}</div>` : '';
+}
+
 async function viewAccounts(root) {
   const d = await api('/panel/api/overview');
   lastOverview = d;
-  const st = qs('accounts', { page: 1, size: 20, sort: 'uid', dir: 'asc', q: '', state: 'all', token: 'all', bal: 'all', used: 'all', pwd: 'all' });
+  const st = qs('accounts', { page: 1, size: 20, sort: 'usage', dir: 'desc', q: '', state: 'all', token: 'all', bal: 'all', used: 'all', act: 'all', pwd: 'all' });
   const all = (d.accounts || []).slice();
   // stats
   const ready = all.filter(a => a.key_state === 'ready').length;
@@ -729,35 +824,44 @@ async function viewAccounts(root) {
   const tokExpiring = all.filter(a => a.token_state === 'expiring').length;
   const alertCnt = all.filter(a => a.balance_alert).length;
   const pwdSet = all.filter(a => a.has_password).length;
+  const inflight = all.reduce((s, a) => s + (a.in_flight || 0), 0);
+  const sumOk = all.reduce((s, a) => s + (a.success_count || 0), 0);
+  const sumFail = all.reduce((s, a) => s + (a.fail_total || 0), 0);
+  const sumTok = all.reduce((s, a) => s + ((a.usage && a.usage.total_tokens) || 0), 0);
+  const successRate = (sumOk + sumFail) ? (sumOk / (sumOk + sumFail) * 100).toFixed(1) + '%' : '—';
   const kw = (st.q || '').trim().toLowerCase();
   const rows = accFilter(all, st);
   const cols = [
     { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => {
       const nm = a.nickname && a.nickname !== a.uid ? a.nickname : '';
+      const extraRaw = [a.phone, a.email].filter(Boolean).join(' · ');
       const extra = [a.phone, a.email].filter(Boolean).map(x => hl(x, kw)).join(' · ');
-      return `<div><b>${hl(nm || a.uid, kw)}</b></div><div class="hint mono">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div>`;
+      return `<div class="acc-who"><b>${hl(nm || a.uid, kw)}</b>${a.realm && a.realm !== 'cn' ? ' <span class="tag mute">国际</span>' : ''}
+        <div class="hint mono uid-line" title="UID ${esc(a.uid)}${extraRaw ? ' · ' + esc(extraRaw) : ''}">UID ${hl(a.uid, kw)}${extra ? ' · ' + extra : ''}</div></div>`;
     } },
-    { key: 'created_at', label: '入库时间', sortable: true, sortVal: a => a.created_at || '', render: a => a.created_at ? `<span class="mono hint">${esc(fmtTime(a.created_at))}</span>` : '—' },
-    { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
-    { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
-    { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
-    { key: 'balance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? fmtMoney(usableBalance(a.balance)) : '—' },
-    { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
+    { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `${acctStatusTag(a)}${accBadges(a)}` },
+    { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => `<div class="kvstack">${keyTag(a)}<div>${tokenTag(a)}</div></div>` },
+    { key: 'balance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? `<span title="${esc(balanceBreakdownText(a.balance))}">${fmtMoney(usableBalance(a.balance))}</span>` : '<span class="dim">—</span>' },
+    { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
+    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
+    { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
     { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
       : `<span class="pwd-state"><span class="tag tag-plain"><span class="p"></span>未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
-    { key: 'ops', label: '操作', right: true, render: a => `<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap">
-      <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
-      <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
-      ${a.cooling ? `<button class="btn ghost sm" data-act="acc-clear" data-uid="${esc(a.uid)}" title="清除冷却">清冷却</button>` : ''}
-      <button class="btn ghost sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优先' : '优先消耗'}</button>
-      <button class="btn ghost sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}">${a.disabled ? '启用' : '禁用'}</button>
+    { key: 'ops', label: '操作', right: true, render: a => `<div class="ops">
+      <button class="btn ghost sm opt" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
+      <button class="btn ghost sm opt" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
+      ${a.cooling ? `<button class="btn ghost sm opt" data-act="acc-clear" data-uid="${esc(a.uid)}" title="清除冷却">清冷却</button>` : ''}
+      <button class="btn ghost sm opt" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优' : '优先'}</button>
+      <button class="btn ghost sm opt" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}" title="${a.disabled ? '启用账号' : '禁用账号'}">${a.disabled ? '启用' : '禁用'}</button>
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
   ];
   root.innerHTML = `
     <div class="stats">
-      ${statCard('账号', all.length, '', '共 ' + all.length + ' 个', 'user')}
+      ${statCard('账号', all.length, '', (inflight ? '在途 ' + inflight + ' 个请求' : '当前无在途请求'), 'user')}
+      ${statCard('累计调用', fmtNum(sumOk + sumFail), '', '成功 ' + fmtNum(sumOk) + ' / 失败 ' + fmtNum(sumFail) + ' · 成功率 ' + successRate, 'pulse')}
+      ${statCard('累计 Token', fmtShortTok(sumTok), 'accent', '全历史合计 · ' + all.length + ' 个账号', 'chart')}
       ${statCard('Key 已绑定', ready, ready === all.length && all.length ? 'ok' : (ready === 0 && all.length ? 'bad' : ''), '网关可调用', 'key')}
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
       ${statCard('已设置密码', pwdSet, pwdSet < all.length ? 'accent' : 'ok', all.length ? (all.length - pwdSet) + ' 个未设置' : '—', 'key')}
@@ -779,12 +883,13 @@ async function viewAccounts(root) {
         ${sel('data-acc-token', ACC_TOKEN_OPTS, st.token)}
         ${sel('data-acc-bal', ACC_BAL_OPTS, st.bal)}
         ${sel('data-acc-used', ACC_USAGE_OPTS, st.used)}
+        ${sel('data-acc-act', ACC_ACTIVITY_OPTS, st.act)}
         ${sel('data-acc-pwd', ACC_PWD_OPTS, st.pwd)}
         <span class="grow"></span>
         <span class="hint" id="accCount">共 ${rows.length} / ${all.length} 个</span>
         <button class="btn ghost sm" data-act="acc-clear-filters">清空筛选</button>
       </div>
-      <div id="accTable">${clientTable(rows, cols, st, kw, { empty: all.length ? '没有匹配的账号' : '还没有账号，点击「添加账号」登录或导入', rowClick: true, rowKey: 'uid' })}</div>
+      <div id="accTable" class="acc-tbl">${clientTable(rows, cols, st, kw, { empty: all.length ? '没有匹配的账号' : '还没有账号，点击「添加账号」登录或导入', rowClick: true, rowKey: 'uid' })}</div>
     </div>
     <div class="notice">${S().info}<div>说明：外层列表接口只返回<code>打码后的 Key</code>（如 <code>scak****zRfA</code>），拿不到完整明文；完整 Key 只在<strong>创建那一次</strong>返回。所以本面板在账号详情里提供两条闭环路径：①「创建新 Key」自动写入账号文件；②把官方控制台创建 Key 时保存的明文「粘贴绑定」进来，验证通过后立即写入。</div></div>`;
 
@@ -802,7 +907,7 @@ async function viewAccounts(root) {
     const c = root.querySelector('#accCount'); if (c) c.textContent = '共 ' + accFilter(all, st).length + ' / ' + all.length + ' 个';
   };
   root._accClear = () => {
-    st.q = ''; st.state = 'all'; st.token = 'all'; st.bal = 'all'; st.used = 'all'; st.pwd = 'all'; st.page = 1;
+    st.q = ''; st.state = 'all'; st.token = 'all'; st.bal = 'all'; st.used = 'all'; st.act = 'all'; st.pwd = 'all'; st.page = 1;
     viewAccounts(root);
   };
 }
@@ -957,7 +1062,7 @@ function accountDrawerHTML(a) {
   const overview = `
     <div class="stats" style="margin-bottom:14px">
       ${statCard('API 可用余额', bal ? fmtMoney(usable) : '—', (a.balance_alert ? 'bad' : (bal ? 'accent' : '')), bal ? `${balanceBreakdownText(bal)} · 阈值 ${fmtMoney(bal.balanceThreshold)}` : '未刷新', 'money')}
-      ${statCard('累计用量', a.usage ? fmtNum(a.usage.requests) + ' 次' : '—', '', a.usage ? fmtNum(a.usage.total_tokens) + ' tokens' : '无记录', 'chart')}
+      ${statCard('累计用量', a.usage ? fmtNum(a.usage.requests) + ' 次' : '—', '', a.usage ? fmtShortTok(a.usage.total_tokens) + ' tok' + (a.usage_last_latency_ms ? ' · 最近 ' + fmtMs(a.usage_last_latency_ms) + ' ' + fmtRate(a.usage_last_tokens_per_second) : '') : '无记录', 'chart')}
       ${statCard('会话剩余', a.expires ? fmtDur(a.expires) : '—', (a.token_state === 'expired' ? 'bad' : a.token_state === 'expiring' ? 'warn' : 'ok'), a.expires ? '到期 ' + fmtTime(a.expires) : '', 'clock')}
       ${statCard('入库时间', a.created_at ? fmtDate(a.created_at) : '—', '', a.created_at ? fmtTime(a.created_at).slice(11) + ' 入库' : '', 'user')}
     </div>
@@ -975,6 +1080,8 @@ function accountDrawerHTML(a) {
           <div class="k">续期凭证</div><div class="v mono">${a.refresh_expires ? esc(fmtTime(a.refresh_expires)) + ' <span class="hint">（' + esc(fmtDur(a.refresh_expires)) + ' 后失效）</span>' : '—'}</div>
           <div class="k">余额构成</div><div class="v mono">${bal ? balanceCompositionHTML(bal) : '—'}</div>
           <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
+          <div class="k">最近成功</div><div class="v mono">${accLastOk(a) ? esc(fmtTime(accLastOk(a))) + ' <span class="hint">（' + esc(fmtAgo(accLastOk(a))) + '）</span>' : '—'}</div>
+          <div class="k">成功 / 失败</div><div class="v mono">${accOkCell(a)}${a.in_flight ? ' <span class="tag cyan">在途 ' + a.in_flight + '</span>' : ''}</div>
         </div>
       </div>
     </div>
@@ -3041,6 +3148,7 @@ function handleChange(e) {
   if (v === 'accounts' && t.matches('[data-acc-token]')) { const st = QS.accounts; st.token = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-bal]')) { const st = QS.accounts; st.bal = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-used]')) { const st = QS.accounts; st.used = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
+  if (v === 'accounts' && t.matches('[data-acc-act]')) { const st = QS.accounts; st.act = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-pwd]')) { const st = QS.accounts; st.pwd = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   // 账号自检：切换类型 / 模型
   if (t.matches('[data-st-kind]')) {

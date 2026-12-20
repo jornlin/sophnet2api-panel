@@ -120,19 +120,19 @@ docker compose up -d --build
 |---|---|---|
 | `listen` | `127.0.0.1:7867` | 监听地址（容器内用 `:7867`） |
 | `api_key` | `""` | `/v1/*` 与面板密钥；空 = 不鉴权（仅本机） |
-| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态 |
+| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态；用量台账固定在 `state_file` 同目录的 `usage.json` |
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
 | `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 额度不足硬冷却、限流软冷却基数与封顶 |
-| `pool.*` | 见示例 | 在途上限、熔断/降权阈值 |
+| `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却 `10m`，上限 `2h`）/ `degrade_threshold=5`（冷却 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权 |
 | `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
 | `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
 | `schedule.balance_refresh_enabled` / `balance_refresh_minutes` | `true` / `5` | 周期刷新组织余额 |
 | `schedule.balance_refresh.*` | `concurrency=1`, `gap 1~2s` | 余额刷新节奏（周期与面板刷新共用） |
-| `logging.*` | 见示例 | 请求来源记录 + JSONL 归档 |
+| `logging.*` | `request_client_info=true` / `request_archive_enabled=true` / 保留 `7` 天 / 上限 `64` MB | 请求来源记录 + JSONL 归档（目录默认同 `state_file` 同级的 `requests/`） |
 | `prompt.*` | `mode=passthrough` | 系统提示词改写（`Q2A_PROMPT_MODE` / `Q2A_PROMPT_FILE`） |
-| `session_sticky.*` | 见示例 | 同一会话粘同一账号 |
+| `session_sticky.*` | `enabled=true` / `ttl=30m` / `gc_interval=5m` | 同一会话粘同一账号 |
 
 ---
 
@@ -142,9 +142,9 @@ docker compose up -d --build
 
 批量操作（刷新全部余额、邀请签到/领取/提现/兑换、批量首次设置密码、单账号设随机密码、一键领取任务）均为异步任务：POST 返回 `task_id`，前端轮询 `/panel/api/batch/progress`，在**当前列表页表格上方**显示进度区（标签、done/total、成功/失败/跳过、耗时、进度条、逐账号结果），完成后保留，可点「收起」；不弹窗。
 
-- **概览**：账号数 / 可用 Key / 总可用余额（API 可用）/ 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
-- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量/密码多维筛选、排序、分页，含「入库时间」与「密码」列；状态列对优先级账号带「优先」标签；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
-  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量/会话剩余/入库时间，账号信息与操作（续期、刷新余额、优先消耗、启停、清冷却、注销、恢复、删除、邀请奖励）
+- **概览**：账号数 / 可用 Key / 总可用余额（API 可用）/ 禁用冷却与在途 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态（含累计用量/成功失败/最近成功）、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
+- **账号与 Key**（融合）：账号池列表（搜索 + 状态/会话/余额/用量/运行态/密码多维筛选、排序、分页；列：账号、状态（优先标签 + 冷却倒计时/连续错误副徽章）、Key 与会话、API 可用余额、累计用量、成功 / 失败、最近成功、密码、操作；累计用量一行式 `799 次 184.8M tok 3.38s 64.9/s`，取最近一次成功样本，悬停看全历史明细；成功 / 失败为只增累计值，失败 0 弱化，在途请求数仅在 >0 时挂在同列；默认按累计用量倒序；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
+  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量（含最近一次成功耗时与速率）/会话剩余/入库时间，账号信息与操作（续期、刷新余额、优先消耗、启停、清冷却、注销、恢复、删除、邀请奖励），并展示最近成功时间、成功/失败累计与在途数
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
   - **Key 与项目**：创建新 Key 并绑定（先删除上游项目下所有旧 Key，再新建并绑定，删除/创建之间留有延迟；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动删除旧 Key 并创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
@@ -165,7 +165,7 @@ docker compose up -d --build
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/panel/api/overview` | 总览（账号/状态/调度） |
+| GET | `/panel/api/overview` | 总览（账号含 `in_flight` / `success_count` / `fail_total` / `last_success_at`；`usage` 为全历史累计，`usage_last_*` 为最近一次成功样本；状态/调度器） |
 | POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |

@@ -42,6 +42,11 @@ type Status struct {
 	LastUsedAt  string    `json:"last_used_at,omitempty"`
 	LastErrorAt string    `json:"last_error_at,omitempty"`
 	LastError   string    `json:"last_error,omitempty"`
+	// SuccessTotal / FailTotal 累计成功 / 失败尝试次数（自记录起，落盘保留）。
+	// 与 ErrCount（连续错误熔断计数）不同：那是有状态、成功后清零的；这两个是只增不减的观测值。
+	SuccessTotal  int64     `json:"success_count"`
+	FailTotal     int64     `json:"fail_total"`
+	LastSuccessAt time.Time `json:"last_success_at,omitempty"`
 }
 
 type entry struct {
@@ -49,6 +54,9 @@ type entry struct {
 	disabled     bool
 	disabledWhy  string
 	priority     bool
+	successTotal int64
+	failTotal    int64
+	lastSuccess  time.Time
 	until        time.Time
 	reason       string
 	errCount     int
@@ -89,15 +97,18 @@ func DefaultLimits() Limits {
 }
 
 type stateAccount struct {
-	Disabled    bool      `json:"disabled,omitempty"`
-	Priority    bool      `json:"priority,omitempty"`
-	Reason      string    `json:"reason,omitempty"`
-	Until       time.Time `json:"until,omitempty"`
-	Breaker     int       `json:"breaker_streak,omitempty"`
-	Degrade     int       `json:"degrade_count,omitempty"`
-	SessDead    int       `json:"session_dead_fails,omitempty"`
-	LastError   string    `json:"last_error,omitempty"`
-	LastErrorAt time.Time `json:"last_error_at,omitempty"`
+	Disabled     bool      `json:"disabled,omitempty"`
+	Priority     bool      `json:"priority,omitempty"`
+	Reason       string    `json:"reason,omitempty"`
+	Until        time.Time `json:"until,omitempty"`
+	Breaker      int       `json:"breaker_streak,omitempty"`
+	Degrade      int       `json:"degrade_count,omitempty"`
+	SessDead     int       `json:"session_dead_fails,omitempty"`
+	LastError    string    `json:"last_error,omitempty"`
+	LastErrorAt  time.Time `json:"last_error_at,omitempty"`
+	SuccessTotal int64     `json:"success_count,omitempty"`
+	FailTotal    int64     `json:"fail_total,omitempty"`
+	LastSuccess  time.Time `json:"last_success_at,omitempty"`
 }
 
 type stateFile struct {
@@ -379,7 +390,11 @@ func (p *Pool) NoteSuccess(uid string) {
 		changed = e.errCount != 0 || e.degradeCount != 0 || e.sessionDead != 0
 		e.errCount, e.degradeCount, e.sessionDead = 0, 0, 0
 		e.lastError = ""
-		e.lastUsed = time.Now()
+		now := time.Now()
+		e.lastUsed = now
+		e.successTotal++
+		e.lastSuccess = now
+		changed = true
 	}
 	p.mu.Unlock()
 	if changed {
@@ -394,6 +409,7 @@ func (p *Pool) NoteError(uid string) {
 	if e, ok := p.byUID[uid]; ok {
 		e.errCount++
 		e.lastErrorAt = time.Now()
+		e.failTotal++
 		changed = true
 		if p.lim.BreakerThreshold > 0 && e.errCount >= p.lim.BreakerThreshold {
 			d := p.breakerCooldownLocked(e.errCount)
@@ -631,23 +647,26 @@ func (p *Pool) List() []Status {
 
 func (p *Pool) statusOf(uid string, e *entry) Status {
 	st := Status{
-		UID:         uid,
-		Nickname:    e.a.Nickname,
-		Phone:       e.a.Phone,
-		Email:       e.a.Email,
-		OrgID:       e.a.OrgID,
-		ProjectID:   e.a.ProjectID,
-		HasAPIKey:   e.a.APIKeyValue() != "",
-		Realm:       regionCN,
-		Cooling:     !e.until.IsZero() && time.Now().Before(e.until),
-		Disabled:    e.disabled,
-		Priority:    e.priority,
-		ErrCount:    e.errCount,
-		Degraded:    e.degradeCount,
-		InFlight:    e.inFlight,
-		SessionDead: e.sessionDead,
-		LastError:   e.lastError,
+		UID:          uid,
+		Nickname:     e.a.Nickname,
+		Phone:        e.a.Phone,
+		Email:        e.a.Email,
+		OrgID:        e.a.OrgID,
+		ProjectID:    e.a.ProjectID,
+		HasAPIKey:    e.a.APIKeyValue() != "",
+		Realm:        regionCN,
+		Cooling:      !e.until.IsZero() && time.Now().Before(e.until),
+		Disabled:     e.disabled,
+		Priority:     e.priority,
+		ErrCount:     e.errCount,
+		Degraded:     e.degradeCount,
+		InFlight:     e.inFlight,
+		SessionDead:  e.sessionDead,
+		LastError:    e.lastError,
+		SuccessTotal: e.successTotal,
+		FailTotal:    e.failTotal,
 	}
+	st.LastSuccessAt = e.lastSuccess
 	st.Until = e.until
 	st.Reason = e.reason
 	if st.Disabled && st.Reason == "" {
@@ -687,6 +706,7 @@ func (p *Pool) load() {
 		e.priority = sa.Priority
 		e.errCount, e.degradeCount, e.sessionDead = sa.Breaker, sa.Degrade, sa.SessDead
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
+		e.successTotal, e.failTotal, e.lastSuccess = sa.SuccessTotal, sa.FailTotal, sa.LastSuccess
 	}
 }
 
@@ -705,6 +725,7 @@ func (p *Pool) save() {
 			Disabled: e.disabled, Priority: e.priority, Reason: reasonOf(e), Until: e.until,
 			Breaker: e.errCount, Degrade: e.degradeCount, SessDead: e.sessionDead,
 			LastError: e.lastError, LastErrorAt: e.lastErrorAt,
+			SuccessTotal: e.successTotal, FailTotal: e.failTotal, LastSuccess: e.lastSuccess,
 		}
 	}
 	p.mu.RUnlock()

@@ -64,6 +64,15 @@ type bucket struct {
 	// OKAt 本片最后一次成功的时间（Unix 秒，0 = 本片没成功过）。面板「最近成功」列的
 	// 依据：只有时间戳能回答"这个号最后一次干活是什么时候"，累计数答不了。
 	OKAt int64 `json:"k,omitempty"`
+	// FailAt 本片最后一次失败的时间（Unix 秒）。面板「最近成功」列用它区分
+	// 「刚成功」与「成功后又失败了」。
+	FailAt int64 `json:"f,omitempty"`
+	// 最近一次成功样本（用于账号池「3.38s 64.9/s」这种最近一次表现）：
+	// LastAt 秒级时间戳，LastTok 该次 total_tokens，LastLat 该次耗时(ms)，LastTPS 该次吐字速率。
+	LastAt  int64   `json:"la,omitempty"`
+	LastTok int64   `json:"lt,omitempty"`
+	LastLat int64   `json:"ll,omitempty"`
+	LastTPS float64 `json:"lv,omitempty"`
 }
 
 // file 落盘结构。
@@ -189,8 +198,27 @@ func (r *Recorder) Add(now time.Time, uid, model string, d Delta, ok bool) {
 	b.Req++
 	if !ok {
 		b.Err++
+		b.FailAt = now.Unix()
 	} else {
 		b.OKAt = now.Unix()
+		b.LastAt = b.OKAt
+		b.LastTok = 0
+		b.LastLat = 0
+		b.LastTPS = 0
+		if d.HasTotal {
+			b.LastTok = d.TotalTokens
+		} else if d.HasPromptTokens || d.HasCompletion {
+			b.LastTok = d.PromptTokens + d.CompletionTokens
+		}
+		if d.HasLatency {
+			b.LastLat = d.LatencyMs
+		}
+		if d.HasTPS {
+			b.LastTPS = d.TokensPerSecond
+		} else if b.LastLat > 0 && b.LastTok > 0 {
+			// 上游没给速率时按本次 token/耗时兜底。
+			b.LastTPS = float64(b.LastTok) * 1000 / float64(b.LastLat)
+		}
 	}
 	if d.HasPromptTokens {
 		b.PT += d.PromptTokens
@@ -268,6 +296,12 @@ func (r *Recorder) Rollup(now time.Time) {
 			dst.TPSN += src.TPSN
 			if src.OKAt > dst.OKAt {
 				dst.OKAt = src.OKAt
+			}
+			if src.FailAt > dst.FailAt {
+				dst.FailAt = src.FailAt
+			}
+			if src.LastAt > dst.LastAt {
+				dst.LastAt, dst.LastTok, dst.LastLat, dst.LastTPS = src.LastAt, src.LastTok, src.LastLat, src.LastTPS
 			}
 		}
 		delete(r.buckets, m.from)
@@ -421,6 +455,13 @@ type KeyedAgg struct {
 	// 成过几次"，窗口一滑掉就看不见坏号了。LastOK 同理，是最后一次成功的时间。
 	Life   *Agg      `json:"life,omitempty"`
 	LastOK time.Time `json:"last_ok,omitempty"`
+	// LastFail 最后一次失败的时间；晚于 LastOK 表示「最近一次尝试是失败」。
+	LastFail time.Time `json:"last_fail,omitempty"`
+	// LastLatMs / LastTPS：最近一次成功样本的耗时与吐字速率（ms / tok/s），
+	// 账号池「累计用量」列 799 次 184.8M tok 3.38s 64.9/s 的后两项即取此值，
+	// 而非全部历史的均值。
+	LastLatMs int64   `json:"last_latency_ms,omitempty"`
+	LastTPS   float64 `json:"last_tokens_per_second,omitempty"`
 }
 
 // Point 时序上的一个点。
@@ -467,12 +508,23 @@ func (r *Recorder) Snapshot(hours int, nicks map[string]string) Snapshot {
 		bs = append(bs, *b)
 	}
 	r.mu.Unlock()
+	// 按 LastAt 升序稳定排序（map 迭代序不确定）：同秒多桶时遍历序与写入先后无关，
+	// 稳定排序至少保证同秒内按切片顺序取后者；实际单桶内 LastAt 已由 Add 覆盖。
+	sort.SliceStable(bs, func(i, j int) bool { return bs[i].LastAt < bs[j].LastAt })
 
 	var total aggAcc
 	acctAgg := map[string]*aggAcc{}
 	modelAgg := map[string]*aggAcc{}
 	acctLife := map[string]*aggAcc{} // 按账号全历史（不受窗口影响）
 	acctLastOK := map[string]time.Time{}
+	acctLastFail := map[string]time.Time{}
+	type lastSample struct {
+		at  int64
+		tok int64
+		lat int64
+		tps float64
+	}
+	acctLast := map[string]lastSample{}
 
 	hourSeries := map[string]*aggAcc{}
 	daySeries := map[string]*aggAcc{}
@@ -498,6 +550,14 @@ func (r *Recorder) Snapshot(hours int, nicks map[string]string) Snapshot {
 			if t := time.Unix(b.OKAt, 0); t.After(acctLastOK[b.UID]) {
 				acctLastOK[b.UID] = t
 			}
+		}
+		if b.FailAt > 0 {
+			if t := time.Unix(b.FailAt, 0); t.After(acctLastFail[b.UID]) {
+				acctLastFail[b.UID] = t
+			}
+		}
+		if b.LastAt > 0 && b.LastAt >= acctLast[b.UID].at {
+			acctLast[b.UID] = lastSample{at: b.LastAt, tok: b.LastTok, lat: b.LastLat, tps: b.LastTPS}
 		}
 		if b.Scope < since || since == "" {
 			since = b.Scope
@@ -560,6 +620,11 @@ func (r *Recorder) Snapshot(hours int, nicks map[string]string) Snapshot {
 			snap.ByAccount[i].Life = &life
 		}
 		snap.ByAccount[i].LastOK = acctLastOK[uid]
+		snap.ByAccount[i].LastFail = acctLastFail[uid]
+		if l := acctLast[uid]; l.at > 0 {
+			snap.ByAccount[i].LastLatMs = l.lat
+			snap.ByAccount[i].LastTPS = l.tps
+		}
 	}
 
 	// 日点（升序）+ 小时点（升序）拼成一条连续时序。

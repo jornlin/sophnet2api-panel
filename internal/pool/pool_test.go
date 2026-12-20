@@ -175,3 +175,29 @@ func TestPriorityConsumedFirst(t *testing.T) {
 		t.Fatal("priority should be off")
 	}
 }
+
+// 累计成功/失败与最近成功：只增不减，成功后连续错误清零但不影响累计；落盘后可恢复。
+func TestLifetimeCounters(t *testing.T) {
+	dir := t.TempDir()
+	fp := dir + "/state.json"
+	p := New(fp)
+	p.Add(mk("u1"))
+	p.NoteSuccess("u1")
+	p.NoteError("u1")
+	p.NoteSuccess("u1")
+	st, _ := p.Status("u1")
+	if st.SuccessTotal != 2 || st.FailTotal != 1 || st.LastSuccessAt.IsZero() {
+		t.Fatalf("counters = %+v", st)
+	}
+	p2 := New(fp)
+	p2.Add(mk("u1"))
+	p2.Add(mk("u2"))
+	st2, _ := p2.Status("u1")
+	if st2.SuccessTotal != 2 || st2.FailTotal != 1 || st2.LastSuccessAt.IsZero() {
+		t.Fatalf("reload counters = %+v", st2)
+	}
+	stU2, _ := p2.Status("u2")
+	if stU2.SuccessTotal != 0 || stU2.FailTotal != 0 {
+		t.Fatalf("u2 counters = %+v", stU2)
+	}
+}

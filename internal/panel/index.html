@@ -183,8 +183,41 @@ td.right, th.right { text-align: right; }
 /* 标签 */
 .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 1.5px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; font-weight: 500; border: 1px solid transparent; }
 .tag.ok { background: var(--ok-soft); color: var(--ok); } .tag.warn { background: var(--warn-soft); color: var(--warn); } .tag.bad { background: var(--bad-soft); color: var(--bad); } .tag.accent { background: var(--accent-soft); color: var(--accent); } .tag.cyan { background: var(--cyan-soft); color: var(--cyan); }
+.tag.mute { background: var(--surface-2); color: var(--ink-3); }
 .tag .p { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .tag .tag-plain .p { background: var(--ink-3); }
+
+/* 账号池：紧凑观测列（累计用量一行式 / 成功·失败 / 最近成功 / 状态副徽章） */
+.acc-tbl .tbl-wrap { padding: 0 4px; }
+.acc-tbl table { font-size: 12.5px; }
+.acc-tbl th, .acc-tbl td { padding-left: 8px; padding-right: 8px; }
+.acc-tbl th { font-size: 11px; }
+.acc-tbl td.right, .acc-tbl th.right { white-space: nowrap; }
+.acc-tbl .ops { display: inline-flex; gap: 1px; justify-content: flex-end; flex-wrap: nowrap; }
+.acc-tbl .ops .btn.sm { padding: 3px 5px; font-size: 11px; border-radius: 5px; letter-spacing: -.02em; }
+.acc-tbl .ago { white-space: nowrap; }
+@media (max-width: 1360px) {
+  .acc-tbl .ops .btn.opt { display: none; }
+}
+.acc-tbl .acc-who .uid-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap;
+  font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+.acc-tbl .us-line em { font: 400 9.5px var(--sans); font-style: normal; color: var(--ink-3); margin-right: 2px; }
+.acc-tbl .us-line .c-cnt { color: var(--accent); }
+.acc-tbl .us-line .c-tok { color: var(--ink-2); }
+.acc-tbl .us-line .c-lat { color: var(--warn); }
+.acc-tbl .us-line .c-rate { color: var(--ok); }
+.acc-tbl .us-none, .acc-tbl .dim { color: var(--ink-3); }
+.acc-tbl .okfail { display: inline-flex; align-items: baseline; gap: 3px; font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.acc-tbl .okfail .ok { color: var(--ok); }
+.acc-tbl .okfail .fail { color: var(--bad); }
+.acc-tbl .okfail .dim { color: var(--ink-3); }
+.acc-tbl .okfail i { font-style: normal; font-weight: 400; color: var(--ink-3); font-size: 10px; }
+.acc-tbl .kvstack { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.acc-tbl .acc-who b { font-weight: 600; }
+.acc-tbl .subbadges { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.acc-tbl .badge-mute { display: inline-flex; align-items: center; font-size: 10.5px; line-height: 1.4; color: var(--ink-3); background: var(--surface-2); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.acc-tbl td { padding-top: 10px; padding-bottom: 10px; }
 
 /* 弹层 / 抽屉 */
 .overlay { position: fixed; inset: 0; background: rgba(5,7,12,.55); backdrop-filter: blur(2px); z-index: 40; display: flex; justify-content: flex-end; }

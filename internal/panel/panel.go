@@ -244,9 +244,13 @@ func (p *Panel) withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 type accountRow struct {
 	pool.Status
-	Usage      *usage.Agg       `json:"usage,omitempty"`
-	Balance    *sophnet.Balance `json:"balance,omitempty"`
-	BalancedAt string           `json:"balanced_at,omitempty"`
+	Usage *usage.Agg `json:"usage,omitempty"`
+	// UsageLast* 最近一次成功样本（来自 usage 台账）：耗时 / 吐字速率，
+	// 与 Usage 累计值同屏显示（账号池「799次 184.8M tok 3.38s 64.9/s」的后两项）。
+	UsageLastLatMs int64            `json:"usage_last_latency_ms,omitempty"`
+	UsageLastTPS   float64          `json:"usage_last_tokens_per_second,omitempty"`
+	Balance        *sophnet.Balance `json:"balance,omitempty"`
+	BalancedAt     string           `json:"balanced_at,omitempty"`
 	// APIKeyHint 网关在用 Key 的打码形态（前 4 尾 4），永远不回显完整 Key。
 	APIKeyHint string `json:"api_key_hint,omitempty"`
 	// TokenState 会话态：ok / expiring（5 分钟内到期）/ expired（已过期）/ unknown。
@@ -315,13 +319,17 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 		}
 	}
 	var usageLife map[string]*usage.Agg
+	var usageKeyed map[string]*usage.KeyedAgg
 	if p.cfg.Usage != nil {
 		snap := p.cfg.Usage.Snapshot(0, nicks)
 		usageLife = map[string]*usage.Agg{}
+		usageKeyed = map[string]*usage.KeyedAgg{}
 		for i := range snap.ByAccount {
 			if snap.ByAccount[i].Life != nil {
 				usageLife[snap.ByAccount[i].Key] = snap.ByAccount[i].Life
 			}
+			kp := snap.ByAccount[i]
+			usageKeyed[kp.Key] = &kp
 		}
 	}
 	var accounts []accountRow
@@ -351,6 +359,10 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 		p.balanceMu.Unlock()
 		if life, ok := usageLife[st.UID]; ok && life != nil {
 			row.Usage = life
+		}
+		if ka, ok := usageKeyed[st.UID]; ok && ka != nil {
+			row.UsageLastLatMs = ka.LastLatMs
+			row.UsageLastTPS = ka.LastTPS
 		}
 		accounts = append(accounts, row)
 	}
