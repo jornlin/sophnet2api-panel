@@ -236,6 +236,8 @@ func TestPriorityOverridesStickyAndFallsBack(t *testing.T) {
 	}
 
 	// 把粘性强制绑到普通号 100002，再把 100001 设为优先。
+	// 第一轮随机打到 100001 会触发 402 冷却（12h），先清掉，否则第二轮起手就没有可用优先号。
+	p.ClearCooldown("100001")
 	sess.Bind(stickyKey, "100002")
 	p.SetPriority("100001", true)
 
