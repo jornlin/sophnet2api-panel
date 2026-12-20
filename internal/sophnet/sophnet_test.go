@@ -1,6 +1,7 @@
 package sophnet
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -151,5 +152,35 @@ func TestBalanceOfCreditLocked(t *testing.T) {
 	}
 	if !b.CreditLimitLocked || b.CreditLimitScope != "SOPHTEAM" || b.CreditLimit != 100 {
 		t.Errorf("balance: %+v", b)
+	}
+}
+
+// APIUsableBalance：仅 scope=ALL 且未锁定的信控计入 API 可用余额；
+// SOPHTEAM / SOPHTEAM_CODE 信控（新用户额度）与已锁定信控要扣除。
+func TestAPIUsableBalance(t *testing.T) {
+	cases := []struct {
+		name         string
+		b            Balance
+		want         float64
+		creditUsable bool
+	}{
+		{"no credit", Balance{CurrentBalance: 6.63, CurrentBalanceWithoutGift: -9.9, CurrentGiftBalance: 16.53, CreditLimitScope: "ALL"}, 6.63, false},
+		{"credit ALL usable", Balance{CurrentBalance: 27.53, CreditLimit: 100, CreditLimitScope: "ALL", CurrentDebt: 72.47}, 27.53, true},
+		{"credit SOPHTEAM restricted", Balance{CurrentBalance: 99.97, CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 0.03}, -0.03, false},
+		{"credit SOPHTEAM_CODE restricted", Balance{CurrentBalance: 462.17, CreditLimit: 100, CreditLimitScope: "SOPHTEAM_CODE", CurrentGiftBalance: 362.17}, 362.17, false},
+		{"credit locked", Balance{CurrentBalance: 50, CreditLimit: 100, CreditLimitScope: "ALL", CreditLimitLocked: true}, -50, false},
+		{"empty scope conservative", Balance{CurrentBalance: 20, CreditLimit: 100}, -80, false},
+	}
+	for _, c := range cases {
+		if got := c.b.APIUsableBalance(); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s: APIUsableBalance = %v, want %v", c.name, got, c.want)
+		}
+		if got := c.b.CreditUsableForAPI(); got != c.creditUsable {
+			t.Errorf("%s: CreditUsableForAPI = %v, want %v", c.name, got, c.creditUsable)
+		}
+	}
+	var nilB *Balance
+	if nilB.APIUsableBalance() != 0 || nilB.CreditUsableForAPI() {
+		t.Errorf("nil Balance should be 0/false")
 	}
 }

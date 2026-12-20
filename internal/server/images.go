@@ -145,6 +145,9 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 			release()
 			continue
 		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
+		}
 		started := time.Now()
 		var res *sophnet.ImageGenResult
 		var err error
@@ -166,9 +169,6 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
 			h.noteImageUsage(acct.UID, req.Model, started, false, nil)
-			if tr := traceFrom(r); tr != nil && tr.Account == "" {
-				tr.Account = accountLabel(acct.UID, acct.Nickname)
-			}
 			lastErr = err
 			if errors.As(err, &ue) {
 				// 参数/模型/提示词被拒：换号也没用，如实回给调用方。
@@ -181,7 +181,6 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 		}
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		if tr := traceFrom(r); tr != nil {
-			tr.Account = accountLabel(acct.UID, acct.Nickname)
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}

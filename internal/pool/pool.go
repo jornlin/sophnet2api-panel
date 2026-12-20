@@ -73,7 +73,6 @@ type entry struct {
 	sessionDead  int
 	inFlight     int
 	lastUsed     time.Time
-	usedSeq      uint64
 	lastError    string
 	lastErrorAt  time.Time
 }
@@ -86,10 +85,6 @@ type Limits struct {
 	BreakerCooldownMax time.Duration
 	DegradeThreshold   int
 	DegradeCooldown    time.Duration
-	DegradeCooldownMax time.Duration
-	IdleWeightPerHour  float64
-	IdleWeightMax      float64
-	ExpiringSoon       time.Duration
 	PlanCooldown       time.Duration
 	SoftCooldown       time.Duration
 	SoftCooldownMax    time.Duration
@@ -104,10 +99,6 @@ func DefaultLimits() Limits {
 		BreakerCooldownMax: 2 * time.Hour,
 		DegradeThreshold:   5,
 		DegradeCooldown:    10 * time.Minute,
-		DegradeCooldownMax: 2 * time.Hour,
-		IdleWeightPerHour:  0.5,
-		IdleWeightMax:      5,
-		ExpiringSoon:       168 * time.Hour,
 		PlanCooldown:       12 * time.Hour,
 		SoftCooldown:       60 * time.Second,
 		SoftCooldownMax:    2 * time.Hour,
@@ -135,7 +126,6 @@ type Pool struct {
 	byUID   map[string]*entry
 	stateFp string
 	lim     Limits
-	pickSeq uint64
 }
 
 // New 构建池；stateFp 非空时加载旧状态。
@@ -239,6 +229,18 @@ func (e *entry) healthy(now time.Time) bool {
 
 // pickLocked 选池中可用凭证（调用方持写锁）：healthy → 未达在途上限 → 抽签。
 func (p *Pool) pickLocked(tried map[string]bool) *entry {
+	e := p.pickLockedRead(tried)
+	if e != nil && p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
+		return nil
+	}
+	if e != nil {
+		e.lastUsed = time.Now()
+	}
+	return e
+}
+
+// pickLockedRead 只读选出候选（不修改 lastUsed，调用方持锁）：healthy → 在途名额 → 有 Key 优先 → 最小权重抽签。
+func (p *Pool) pickLockedRead(tried map[string]bool) *entry {
 	now := time.Now()
 	var cands []*entry
 	for uid, e := range p.byUID {
@@ -276,31 +278,30 @@ func (p *Pool) pickLocked(tried map[string]bool) *entry {
 			best = e
 		}
 	}
-	p.pickSeq++
-	best.usedSeq = p.pickSeq
-	best.lastUsed = now
 	return best
 }
 
-// PickExcluding 选一个未在 tried 里的可用账号（不占用在途名额，调用方自己 Acquire）。
-func (p *Pool) PickExcluding(tried map[string]bool) *auth.Auth {
+// PickAcquireExcluding 选一个未在 tried 里的可用账号并原子占用一个在途名额。
+// 调用方必须用 Release(uid) 归还名额；池满（所有候选都达 MaxInFlight）返回 false。
+func (p *Pool) PickAcquireExcluding(tried map[string]bool) (*auth.Auth, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e := p.pickLocked(tried); e != nil {
+	e := p.pickLocked(tried)
+	if e == nil {
+		return nil, false
+	}
+	e.inFlight++
+	return e.a, true
+}
+
+// Peek 只读探询一个可用账号（不占用名额），用于模型目录刷新等轻量调用。
+func (p *Pool) Peek() *auth.Auth {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if e := p.pickLockedRead(nil); e != nil {
 		return e.a
 	}
 	return nil
-}
-
-// Pick 选一个可用账号。
-func (p *Pool) Pick() *auth.Auth { return p.PickExcluding(nil) }
-
-// Peek 只读探询（不占用名额）。
-func (p *Pool) Peek() *auth.Auth { return p.PeekExcluding(nil) }
-
-// PeekExcluding 只读探询。
-func (p *Pool) PeekExcluding(tried map[string]bool) *auth.Auth {
-	return p.PickExcluding(tried)
 }
 
 // Acquire 占用一个在途名额（uid 存在且可用）。

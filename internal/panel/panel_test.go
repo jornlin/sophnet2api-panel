@@ -326,23 +326,30 @@ func TestBalanceAlertFlagInOverview(t *testing.T) {
 	if rec := doPanel(t, pn, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
 		t.Fatalf("import: %d", rec.Code)
 	}
-	// 可用余额 = 上游 currentBalance（已含信控额度、已扣欠费）。低于阈值 10 → 预警。
-	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 5, CreditLimit: 100, BalanceThreshold: 10})
+	// 可用余额 = API 可用余额（scope=ALL 的信控计入；SOPHTEAM 信控不计入）。低于阈值 10 → 预警。
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 5, CreditLimit: 100, CreditLimitScope: "ALL", BalanceThreshold: 10})
 	rec := doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
 	if !strings.Contains(rec.Body.String(), `"balance_alert":true`) {
 		t.Fatalf("expected balance_alert true: %s", rec.Body.String())
 	}
-	// 信控额度算入可用额度：余额 24.46（信控 100 − 欠费 75.54）≥ 阈值 10 → 不预警
-	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 24.46, CreditLimit: 100, CurrentDebt: 75.54, BalanceThreshold: 10})
+	// 信控额度（scope=ALL）算入可用额度：余额 24.46（信控 100 − 欠费 75.54）≥ 阈值 10 → 不预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 24.46, CreditLimit: 100, CreditLimitScope: "ALL", CurrentDebt: 75.54, BalanceThreshold: 10})
 	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
 	if strings.Contains(rec.Body.String(), `"balance_alert":true`) {
 		t.Fatalf("expected no balance_alert with credit: %s", rec.Body.String())
 	}
 	// 正好等于阈值不算「低于」→ 不预警
-	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 10, CreditLimit: 100, BalanceThreshold: 10})
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 10, CreditLimit: 100, CreditLimitScope: "ALL", BalanceThreshold: 10})
 	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
 	if strings.Contains(rec.Body.String(), `"balance_alert":true`) {
 		t.Fatalf("expected no balance_alert at threshold: %s", rec.Body.String())
+	}
+	// SOPHTEAM 信控（新用户额度）仅限 SophTeam Agent，API 不可用：
+	// currentBalance 99.97（信控 100 − 欠费 0.03），API 可用 -0.03 < 阈值 10 → 预警
+	pn.NoteBalance("100001", &sophnet.Balance{CurrentBalance: 99.97, CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 0.03, BalanceThreshold: 10})
+	rec = doPanel(t, pn, http.MethodGet, "/panel/api/overview", "")
+	if !strings.Contains(rec.Body.String(), `"balance_alert":true`) {
+		t.Fatalf("expected balance_alert for SOPHTEAM-only credit: %s", rec.Body.String())
 	}
 }
 

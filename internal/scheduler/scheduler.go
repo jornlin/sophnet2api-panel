@@ -264,14 +264,14 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 	if s.cfg.OnBalance != nil {
 		s.cfg.OnBalance(a.UID, b)
 	}
-	// 预警：可用余额（上游 currentBalance，已包含信控额度、已扣欠费）低于阈值。
-	// 上游 currentBalance = 充值 + 赠送 + 信控额度 − 欠费，信控额度本身就是真实可用额度，
-	// 不能再把 creditLimit 减一遍（否则会把 100 信控算成 0 → 负数）。
+	// 预警：API 可用余额（上游 currentBalance 扣除不可用于 API 的信控额度）低于阈值。
+	// 上游 currentBalance = 充值 + 赠送 + 信控额度 − 欠费；但只有 creditLimitScope=ALL
+	// 且未锁定的信控才能用于普通 API Key，SOPHTEAM/SOPHTEAM_CODE 仅限 SophTeam（会 402）。
 	thresh := b.BalanceThreshold
 	if thresh <= 0 {
 		thresh = 0
 	}
-	usable := b.CurrentBalance
+	usable := b.APIUsableBalance()
 	return true, usable < thresh
 }
 

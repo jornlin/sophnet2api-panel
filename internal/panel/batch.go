@@ -228,13 +228,14 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: publicErr(err)})
 				continue
 			}
-			alert := b != nil && b.BalanceThreshold > 0 && b.CurrentBalance < b.BalanceThreshold
+			usable := b.APIUsableBalance()
+			alert := b != nil && b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 			msg := "已刷新"
 			if alert {
 				msg = "已刷新（余额低于阈值）"
 			}
 			if b != nil {
-				msg = fmt.Sprintf("可用 ¥%.2f（阈值 ¥%.2f）", b.CurrentBalance, b.BalanceThreshold)
+				msg = fmt.Sprintf("API 可用 ¥%.2f（阈值 ¥%.2f）", usable, b.BalanceThreshold)
 			}
 			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
 		}

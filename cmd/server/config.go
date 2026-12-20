@@ -56,15 +56,12 @@ type Config struct {
 	} `json:"upstream"`
 
 	Pool struct {
-		MaxInFlight        int     `json:"max_in_flight"`
-		BreakerThreshold   int     `json:"breaker_threshold"`
-		BreakerCooldown    string  `json:"breaker_cooldown"`
-		BreakerCooldownMax string  `json:"breaker_cooldown_max"`
-		DegradeThreshold   int     `json:"degrade_threshold"`
-		DegradeCooldown    string  `json:"degrade_cooldown"`
-		DegradeCooldownMax string  `json:"degrade_cooldown_max"`
-		IdleWeightPerHour  float64 `json:"idle_weight_per_hour"`
-		IdleWeightMax      float64 `json:"idle_weight_max"`
+		MaxInFlight        int    `json:"max_in_flight"`
+		BreakerThreshold   int    `json:"breaker_threshold"`
+		BreakerCooldown    string `json:"breaker_cooldown"`
+		BreakerCooldownMax string `json:"breaker_cooldown_max"`
+		DegradeThreshold   int    `json:"degrade_threshold"`
+		DegradeCooldown    string `json:"degrade_cooldown"`
 	} `json:"pool"`
 
 	SessionSticky struct {
@@ -94,7 +91,6 @@ type Config struct {
 	BreakerCooldownDur  time.Duration `json:"-"`
 	BreakerCooldownMaxD time.Duration `json:"-"`
 	DegradeCooldownDur  time.Duration `json:"-"`
-	DegradeCooldownMaxD time.Duration `json:"-"`
 	SessionTTL          time.Duration `json:"-"`
 	SessionGCInterval   time.Duration `json:"-"`
 	BalanceRefreshInt   time.Duration `json:"-"`
@@ -124,9 +120,6 @@ func Default() *Config {
 	c.Pool.BreakerCooldownMax = "2h"
 	c.Pool.DegradeThreshold = 5
 	c.Pool.DegradeCooldown = "10m"
-	c.Pool.DegradeCooldownMax = "2h"
-	c.Pool.IdleWeightPerHour = 0.5
-	c.Pool.IdleWeightMax = 5
 	c.SessionSticky.Enabled = true
 	c.SessionSticky.TTL = "30m"
 	c.SessionSticky.GCInterval = "5m"
@@ -258,9 +251,6 @@ func (c *Config) normalize() error {
 	if c.DegradeCooldownDur, err = time.ParseDuration(c.Pool.DegradeCooldown); err != nil {
 		return fmt.Errorf("pool.degrade_cooldown: %w", err)
 	}
-	if c.DegradeCooldownMaxD, err = time.ParseDuration(c.Pool.DegradeCooldownMax); err != nil {
-		return fmt.Errorf("pool.degrade_cooldown_max: %w", err)
-	}
 	if c.SessionTTL, err = time.ParseDuration(c.SessionSticky.TTL); err != nil {
 		return fmt.Errorf("session_sticky.ttl: %w", err)
 	}
@@ -273,9 +263,6 @@ func (c *Config) normalize() error {
 	// DegradeThreshold：面板可设；0/负数回落 5
 	if c.Pool.DegradeThreshold <= 0 {
 		c.Pool.DegradeThreshold = 5
-	}
-	if c.Pool.IdleWeightMax <= 0 {
-		c.Pool.IdleWeightMax = 5
 	}
 	if c.Pool.MaxInFlight < 0 {
 		c.Pool.MaxInFlight = 3

@@ -38,6 +38,31 @@ type Balance struct {
 	SecurityDeposit           float64 `json:"securityDeposit"`
 }
 
+// CreditUsableForAPI 信控额度是否可用于普通 API Key 调用。
+// 实测（2026-12-20）：creditLimitScope=ALL 的信控可直接用于 /v1/* 调用；
+// SOPHTEAM / SOPHTEAM_CODE 的信控（新用户额度）仅限 SophTeam Agent/Code 使用，
+// 普通 API Key 调用会返回 HTTP 402「余额不足；另有 100 元新用户额度仅限 SophTeam Agent 使用」。
+// creditLimitLocked=true 表示信控已锁定，同样不可用。无信控时返回 false。
+func (b *Balance) CreditUsableForAPI() bool {
+	if b == nil || b.CreditLimit <= 0 || b.CreditLimitLocked {
+		return false
+	}
+	return strings.EqualFold(b.CreditLimitScope, "ALL")
+}
+
+// APIUsableBalance 返回普通 API Key 实际可用的余额（元）：
+//   - 信控可用于 API（scope=ALL 且未锁定）：currentBalance（= 充值 + 赠送 + 信控 − 欠费）；
+//   - 否则：currentBalance − creditLimit（= 充值 + 赠送 − 欠费），不含仅限 SophTeam 的信控/新用户额度。
+func (b *Balance) APIUsableBalance() float64 {
+	if b == nil {
+		return 0
+	}
+	if b.CreditLimit <= 0 || b.CreditUsableForAPI() {
+		return b.CurrentBalance
+	}
+	return b.CurrentBalance - b.CreditLimit
+}
+
 // APIKey 项目下的 API Key 条目。
 // 注意：上游列表里的 apikey 是打码串（如 scak****zRfA），拿不到完整明文。
 type APIKey struct {

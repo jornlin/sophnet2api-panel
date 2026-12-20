@@ -573,9 +573,6 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		tried[acct.UID] = true
-		if tr := traceFrom(r); tr != nil && tr.Account == "" {
-			tr.Account = accountLabel(acct.UID, acct.Nickname)
-		}
 		// defer 而不是顺序调用：attempt 内任何 panic（上游客户端、续写器）都会跳过顺序
 		// 调用，把这一号的在途名额永久漏掉；闭包让每个号各 defer 一次。
 		var done bool
@@ -731,7 +728,7 @@ func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, ses
 	// 池子真空了（全部冷却/禁用）或本轮已试过账号，则立即返回。
 	deadline := time.Now().Add(poolCapacityWait)
 	for {
-		if a := h.cfg.Pool.PickExcluding(tried); a != nil {
+		if a, ok := h.cfg.Pool.PickAcquireExcluding(tried); ok {
 			uid := a.UID
 			return a, func() { h.cfg.Pool.Release(uid) }
 		}
@@ -755,6 +752,9 @@ const poolCapacityWait = 5 * time.Second
 // done=true 表示响应已写给客户端，调用方必须停止轮转；err 非 nil 表示这次尝试失败、
 // 可以换下一个号（错误只用于最终 503 的说明文案）。
 func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth.Auth, body []byte, peek chatRequest, sessKey string, tr *reqTrace) (bool, error) {
+	// 请求记录归属：按最后一次尝试的账号记（成功时即实际服务号），并累加尝试次数；
+	// 不能只在首个账号上记一次——轮转成功后记录会一直挂着已失败/已冷却的号。
+	tr.noteAttempt(acct)
 	refreshed, err := h.cfg.Upstream.RefreshTokenIfNeeded(acct, h.cfg.RefreshSkew)
 	if err != nil {
 		var ue *sophnet.Error

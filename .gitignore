@@ -29,3 +29,6 @@ __pycache__/
 # 文档草稿 / 任务输入
 docs/
 tickets/
+
+# Playwright 调试产物
+.playwright-mcp/

@@ -258,10 +258,52 @@ function fmtNum(v) {
   return v.toLocaleString('en-US');
 }
 function fmtMoney(v) { return v == null || isNaN(v) ? '—' : '¥' + Number(v).toFixed(2); }
-// 可用余额：上游 currentBalance 已包含信控额度（充 + 赠 + 信控 − 欠费），直接用即可。
-// 早期写成 currentBalance − creditLimit 会把 100 信控扣成负数，已废弃。
-function usableBalance(b) { return b ? (+b.currentBalance || 0) : null; }
-// 余额预警：可用余额（currentBalance）低于阈值。
+// 信控额度是否可用于普通 API Key：仅 creditLimitScope=ALL 且未锁定才算。
+// 实测（2026-12-20）：SOPHTEAM / SOPHTEAM_CODE 的信控（新用户额度）仅限 SophTeam Agent/Code，
+// 普通 API Key 调用会 402「余额不足；另有 100 元新用户额度仅限 SophTeam Agent 使用」。
+function creditUsableForAPI(b) {
+  return !!(b && (+b.creditLimit || 0) > 0 && !b.creditLimitLocked && String(b.creditLimitScope || '').toUpperCase() === 'ALL');
+}
+// API 可用余额：上游 currentBalance = 充值 + 赠送 + 信控 − 欠费；
+// 信控不可用于 API 时扣掉 creditLimit（只剩 充值 + 赠送 − 欠费）。
+function usableBalance(b) {
+  if (!b || b.currentBalance == null) return null;
+  const cur = +b.currentBalance || 0;
+  if ((+b.creditLimit || 0) <= 0 || creditUsableForAPI(b)) return cur;
+  return cur - (+b.creditLimit || 0);
+}
+function creditScopeLabel(scope) {
+  const s = String(scope || '').toUpperCase();
+  return { ALL: '全部渠道', SOPHTEAM: 'SophTeam Agent', SOPHTEAM_CODE: 'SophTeam Code' }[s] || scope || '—';
+}
+// 可用余额构成文案（statCard 副标题，纯文本，会被 esc）。
+function balanceBreakdownText(b) {
+  if (!b) return '';
+  let s = `充值 ${fmtMoney(b.currentBalanceWithoutGift)} + 赠送 ${fmtMoney(b.currentGiftBalance)}`;
+  const credit = +b.creditLimit || 0;
+  if (credit > 0 && creditUsableForAPI(b)) s += ` + 信控 ${fmtMoney(credit)}`;
+  s += ` − 欠费 ${fmtMoney(b.currentDebt)}`;
+  if (credit > 0 && !creditUsableForAPI(b)) {
+    s += b.creditLimitLocked
+      ? `（信控 ${fmtMoney(credit)} 已锁定，API 不可用）`
+      : `（信控 ${fmtMoney(credit)} 仅限 ${creditScopeLabel(b.creditLimitScope)}，API 不可用）`;
+  }
+  return s;
+}
+// 余额构成（HTML 版，用于账号详情）。
+function balanceCompositionHTML(b) {
+  if (!b) return '—';
+  const parts = [`充值 ${fmtMoney(b.currentBalanceWithoutGift)}`, `赠送 ${fmtMoney(b.currentGiftBalance)}`];
+  const credit = +b.creditLimit || 0;
+  if (credit > 0) {
+    if (creditUsableForAPI(b)) parts.push(`信控 ${fmtMoney(credit)}`);
+    else if (b.creditLimitLocked) parts.push(`信控 ${fmtMoney(credit)}<span class="tag bad">已锁定</span>`);
+    else parts.push(`信控 ${fmtMoney(credit)}<span class="tag warn">仅 ${esc(creditScopeLabel(b.creditLimitScope))}</span>`);
+  }
+  parts.push(`欠费 ${fmtMoney(b.currentDebt)}`);
+  return parts.join(' · ');
+}
+// 余额预警：API 可用余额低于阈值。
 function isBalanceAlert(b) { return !!(b && b.balanceThreshold > 0 && usableBalance(b) < +b.balanceThreshold); }
 function fmtTime(s) {
   if (!s) return '—';
@@ -560,7 +602,8 @@ async function viewOverview(root) {
   const st = d.stats || {};
   const accs = d.accounts || [];
   const ready = st.keys_ready != null ? st.keys_ready : accs.filter(a => a.key_state === 'ready').length;
-  const totalBal = accs.reduce((s, a) => s + (a.balance ? +a.balance.currentBalance || 0 : 0), 0);
+  const totalBal = accs.reduce((s, a) => s + (a.balance ? usableBalance(a.balance) || 0 : 0), 0);
+  const restrictedCredit = accs.reduce((s, a) => s + (a.balance && !creditUsableForAPI(a.balance) ? (+a.balance.creditLimit || 0) : 0), 0);
   const tot = (usage && usage.totals) || {};
   const m = (reqs && reqs.metrics) || {};
   $('sigDot').className = 'dot' + (d.health === 'ok' ? '' : (d.health === 'empty' ? ' warn' : ' bad'));
@@ -575,7 +618,7 @@ async function viewOverview(root) {
     <div class="stats">
       ${statCard('账号总数', st.accounts ?? 0, '', (st.accounts || 0) - (ready || 0) > 0 ? ((st.accounts - ready) + ' 个缺 Key') : '全部有可用 Key', 'user')}
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
-      ${statCard('总可用余额', fmtMoney(totalBal), 'accent', '各账号余额之和（含信控）', 'money')}
+      ${statCard('总可用余额', fmtMoney(totalBal), 'accent', restrictedCredit > 0 ? `API 可用 · 另有受限信控 ${fmtMoney(restrictedCredit)} 未计入` : '各账号 API 可用余额之和', 'money')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
       ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + (m.success_rate != null ? Math.round(m.success_rate) + '%' : '—'), 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
@@ -599,7 +642,7 @@ async function viewOverview(root) {
         <td><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></td>
         <td>${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>就绪</span> <span class="mono hint">${esc(a.api_key_hint || '')}</span>` : `<span class="tag bad"><span class="p"></span>未绑定</span>`}</td>
         <td>${a.disabled ? '<span class="tag bad">禁用</span>' : a.cooling ? `<span class="tag warn">冷却 ${esc(a.reason || '')}</span>` : '<span class="tag ok">可用</span>'}</td>
-        <td class="right mono">${a.balance ? fmtMoney(a.balance.currentBalance) : '—'}</td>
+        <td class="right mono">${a.balance ? fmtMoney(usableBalance(a.balance)) : '—'}</td>
         <td class="right mono">${a.usage ? fmtNum(a.usage.total_tokens || 0) : '—'}</td>
         <td><button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">详情</button></td>
       </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().user}<span>还没有账号，到「账号与Key」页添加</span></div>`}</div>
@@ -649,7 +692,7 @@ function accFilter(list, st) {
     if (st.state === 'alert' && !a.balance_alert) return false;
     if (st.token && st.token !== 'all' && (a.token_state || 'unknown') !== st.token) return false;
     if (st.bal && st.bal !== 'all') {
-      const v = a.balance ? +a.balance.currentBalance || 0 : null;
+      const v = a.balance ? usableBalance(a.balance) : null;
       if (st.bal === 'zero' && v !== null) return false;
       if (st.bal === 'low' && !(v != null && v < 10)) return false;
       if (st.bal === 'mid' && !(v != null && v >= 10 && v < 100)) return false;
@@ -697,7 +740,7 @@ async function viewAccounts(root) {
     { key: 'key', label: '网关 Key', sortable: true, sortVal: a => a.key_state || '', render: a => keyTag(a) },
     { key: 'session', label: '会话', sortable: true, sortVal: a => a.token_state || '', render: a => tokenTag(a) },
     { key: 'status', label: '状态', sortable: true, sortVal: a => (a.disabled ? 2 : a.cooling ? 1 : 0), render: a => acctStatusTag(a) },
-    { key: 'balance', label: '可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? fmtMoney(usableBalance(a.balance)) : '—' },
+    { key: 'balance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: a => a.balance ? usableBalance(a.balance) : -1, render: a => a.balance ? fmtMoney(usableBalance(a.balance)) : '—' },
     { key: 'tokens', label: '累计 Token', sortable: true, right: true, mono: true, sortVal: a => a.usage ? a.usage.total_tokens || 0 : 0, render: a => a.usage ? fmtNum(a.usage.total_tokens || 0) : '—' },
     { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
@@ -717,7 +760,7 @@ async function viewAccounts(root) {
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
       ${statCard('已设置密码', pwdSet, pwdSet < all.length ? 'accent' : 'ok', all.length ? (all.length - pwdSet) + ' 个未设置' : '—', 'key')}
       ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 5 分钟内到期' : '无即将过期'), 'clock')}
-      ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 < 阈值' : '全部正常', 'money')}
+      ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'money')}
     </div>
     <div class="box">
       <header>
@@ -911,7 +954,7 @@ function accountDrawerHTML(a) {
   const tabBtn = ([k, t]) => `<button data-acctab="${k}" class="${tab === k ? 'on' : ''}">${esc(t)}</button>`;
   const overview = `
     <div class="stats" style="margin-bottom:14px">
-      ${statCard('可用余额', bal ? fmtMoney(usable) : '—', (a.balance_alert ? 'bad' : (bal ? 'accent' : '')), bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} + 赠送 ${fmtMoney(bal.currentGiftBalance)} + 信控 ${fmtMoney(bal.creditLimit)} − 欠费 ${fmtMoney(bal.currentDebt)} · 阈值 ${fmtMoney(bal.balanceThreshold)}` : '未刷新', 'money')}
+      ${statCard('API 可用余额', bal ? fmtMoney(usable) : '—', (a.balance_alert ? 'bad' : (bal ? 'accent' : '')), bal ? `${balanceBreakdownText(bal)} · 阈值 ${fmtMoney(bal.balanceThreshold)}` : '未刷新', 'money')}
       ${statCard('累计用量', a.usage ? fmtNum(a.usage.requests) + ' 次' : '—', '', a.usage ? fmtNum(a.usage.total_tokens) + ' tokens' : '无记录', 'chart')}
       ${statCard('会话剩余', a.expires ? fmtDur(a.expires) : '—', (a.token_state === 'expired' ? 'bad' : a.token_state === 'expiring' ? 'warn' : 'ok'), a.expires ? '到期 ' + fmtTime(a.expires) : '', 'clock')}
       ${statCard('入库时间', a.created_at ? fmtDate(a.created_at) : '—', '', a.created_at ? fmtTime(a.created_at).slice(11) + ' 入库' : '', 'user')}
@@ -928,7 +971,7 @@ function accountDrawerHTML(a) {
         <div class="kv">
           <div class="k">会话</div><div class="v">${tokenTag(a)} <span class="hint mono">${a.expires ? '到期 ' + esc(fmtTime(a.expires)) : ''}</span></div>
           <div class="k">续期凭证</div><div class="v mono">${a.refresh_expires ? esc(fmtTime(a.refresh_expires)) + ' <span class="hint">（' + esc(fmtDur(a.refresh_expires)) + ' 后失效）</span>' : '—'}</div>
-          <div class="k">余额构成</div><div class="v mono">${bal ? `充值 ${fmtMoney(bal.currentBalanceWithoutGift)} · 赠送 ${fmtMoney(bal.currentGiftBalance)} · 信控 ${fmtMoney(bal.creditLimit)}${bal.creditLimitLocked ? '(锁定)' : ''} · 欠费 ${fmtMoney(bal.currentDebt)}` : '—'}</div>
+          <div class="k">余额构成</div><div class="v mono">${bal ? balanceCompositionHTML(bal) : '—'}</div>
           <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
         </div>
       </div>
@@ -1168,7 +1211,7 @@ async function accountAction(act, uid, btn) {
   switch (act) {
     case 'acc-bal': {
       const r = await api(base + '/balance', { method: 'POST' });
-      toast('余额：' + fmtMoney(r.balance && r.balance.currentBalance), 'ok');
+      toast('API 可用余额：' + fmtMoney(usableBalance(r.balance)), 'ok');
       if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent();
       return;
     }
@@ -1876,7 +1919,7 @@ function showReqDetail(key) {
     ['请求 ID', e.request_id], ['时间', fmtTimeSec(e.time)], ['路径', e.path],
     ['账号', e.account], ['模型', e.model], ['HTTP 状态', e.status], ['结果', e.outcome],
     ['总耗时', e.duration_ms != null ? fmtSec(e.duration_ms) : ''], ['TTFB', e.ttfb_ms ? fmtSec(e.ttfb_ms) : ''],
-    ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''], ['重试次数', e.attempts],
+    ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''], ['尝试次数', e.attempts],
     ['Prompt Tokens', e.prompt_tokens], ['Completion Tokens', e.completion_tokens], ['Total Tokens', e.total_tokens],
     ['缓存命中', e.cache_hit_tokens], ['缓存未命中', e.cache_miss_tokens],
     ['费用', e.has_credit || e.credit ? fmtMoney(e.credit) : '—'],
@@ -2000,10 +2043,11 @@ async function viewBalance(root) {
     const accInfo = {};
     ((lastOverview && lastOverview.accounts) || []).forEach(a => { accInfo[a.uid] = a; });
     const num = (r, k) => r.balance ? +r.balance[k] || 0 : 0;
-    const tot = rows.reduce((s, r) => s + num(r, 'currentBalance'), 0);
+    const tot = rows.reduce((s, r) => s + (r.balance ? usableBalance(r.balance) || 0 : 0), 0);
     const recharge = rows.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
     const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
     const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
+    const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
     const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
     const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
     const alertCnt = rows.filter(r => isBalanceAlert(r.balance)).length;
@@ -2012,22 +2056,29 @@ async function viewBalance(root) {
     const list = rows.filter(r => !kw || [r.uid, rowName(r.uid), r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
     const cols = [
       { key: 'uid', label: '账号', sortable: true, sortVal: r => rowName(r.uid) + r.uid, render: r => { const nm = rowName(r.uid); return `<div><b>${hl(nm, kw)}</b></div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}`; } },
-      { key: 'currentBalance', label: '可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? usableBalance(r.balance) : -1, render: r => r.balance ? `<b>${fmtMoney(usableBalance(r.balance))}</b>` : '—' },
+      { key: 'currentBalance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? usableBalance(r.balance) : -1, render: r => r.balance ? `<b>${fmtMoney(usableBalance(r.balance))}</b>` : '—' },
       { key: 'currentBalanceWithoutGift', label: '充值', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentBalanceWithoutGift'), render: r => r.balance ? fmtMoney(r.balance.currentBalanceWithoutGift) : '—' },
       { key: 'currentGiftBalance', label: '赠送', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentGiftBalance'), render: r => r.balance ? fmtMoney(r.balance.currentGiftBalance) : '—' },
-      { key: 'creditLimit', label: '信控', sortable: true, right: true, mono: true, sortVal: r => num(r, 'creditLimit'), render: r => r.balance ? (r.balance.creditLimit ? fmtMoney(r.balance.creditLimit) : '—') : '—' },
+      { key: 'creditLimit', label: '信控', sortable: true, right: true, mono: true, sortVal: r => num(r, 'creditLimit'), render: r => {
+        if (!r.balance) return '—';
+        const c = +r.balance.creditLimit || 0;
+        if (!c) return '—';
+        if (creditUsableForAPI(r.balance)) return fmtMoney(c);
+        const why = r.balance.creditLimitLocked ? '已锁定' : '仅 ' + creditScopeLabel(r.balance.creditLimitScope);
+        return `${fmtMoney(c)} <span class="tag warn">${esc(why)}</span>`;
+      } },
       { key: 'currentDebt', label: '欠费', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentDebt'), render: r => (r.balance && r.balance.currentDebt) ? `<span class="tag bad">${fmtMoney(r.balance.currentDebt)}</span>` : '—' },
       { key: 'alert', label: '提醒', sortable: true, sortVal: r => isBalanceAlert(r.balance) ? 1 : 0, render: r => isBalanceAlert(r.balance) ? '<span class="tag warn"><span class="p"></span>预警</span>' : '<span class="hint">正常</span>' },
       { key: 'ops', label: '', right: true, render: r => `<button class="btn sec sm" data-act="bal-open" data-uid="${esc(r.uid)}">详情</button>` },
     ];
     root.innerHTML = `
       <div class="stats">
-        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号（含信控）', 'money')}
+        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号 · API 可用' + (restricted > 0 ? `，受限信控 ${fmtMoney(restricted)} 未计入` : ''), 'money')}
         ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
         ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
         ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0)), 'bill')}
-        ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit), 'alert')}
-        ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? '可用余额 < 阈值' : '全部正常', 'clock')}
+        ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit) + (restricted > 0 ? `（受限 ${fmtMoney(restricted)}）` : ''), 'alert')}
+        ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'clock')}
       </div>
       <div class="box">
         <header><h3>${S().money}账号余额</h3><span class="grow"></span>
@@ -2078,12 +2129,20 @@ async function drawBalanceDetail(uid) {
     const dr = dash && (dash.accounts || []).find(r => r.uid === uid);
     const db = dr && dr.dashboard;
     const creditRemain = b ? Math.max(0, (+b.creditLimit || 0) - (+b.currentDebt || 0)) : 0;
-    const scopeLabel = { ALL: '全部渠道', SOPHTEAM: 'SOPHTEAM', SOPHTEAM_CODE: 'SOPHTEAM_CODE' }[b && b.creditLimitScope] || (b && b.creditLimitScope) || '—';
+    const scopeLabel = creditScopeLabel(b && b.creditLimitScope);
+    const creditUsable = creditUsableForAPI(b);
+    const hasCredit = !!(b && (+b.creditLimit || 0) > 0);
+    const creditCls = b && b.creditLimitLocked ? 'bad' : (hasCredit && !creditUsable ? 'warn' : (b && b.currentDebt ? 'bad' : ''));
+    const creditSub = b ? (b.creditLimitLocked
+      ? '已锁定 · 欠费 ' + fmtMoney(b.currentDebt)
+      : (hasCredit && !creditUsable
+        ? '仅 ' + scopeLabel + ' 可用 · API 不可用 · 剩余 ' + fmtMoney(creditRemain)
+        : '剩余 ' + fmtMoney(creditRemain) + ' · 范围 ' + scopeLabel)) : '';
     box.innerHTML = `
       <div class="stats" style="margin-bottom:14px">
-        ${statCard('可用余额', b ? fmtMoney(usableBalance(b)) : '—', (isBalanceAlert(b) ? 'bad' : 'accent'), '充值 + 赠送 + 信控 − 欠费', 'money')}
+        ${statCard('API 可用余额', b ? fmtMoney(usableBalance(b)) : '—', (isBalanceAlert(b) ? 'bad' : 'accent'), b ? balanceBreakdownText(b) : '', 'money')}
         ${statCard('充值余额', b ? fmtMoney(b.currentBalanceWithoutGift) : '—', '', '赠送 ' + (b ? fmtMoney(b.currentGiftBalance) : '—'), 'chart')}
-        ${statCard('信控额度', b ? fmtMoney(b.creditLimit) : '—', b && b.creditLimitLocked ? 'bad' : (b && b.currentDebt ? 'bad' : ''), b ? (b.creditLimitLocked ? '已锁定 · 欠费 ' + fmtMoney(b.currentDebt) : '剩余 ' + fmtMoney(creditRemain) + ' · 范围 ' + scopeLabel) : '', 'shield')}
+        ${statCard('信控额度', b ? fmtMoney(b.creditLimit) : '—', creditCls, creditSub, 'shield')}
         ${statCard('提醒阈值', b ? fmtMoney(b.balanceThreshold) : '—', '', b && b.securityDeposit ? '保证金 ' + fmtMoney(b.securityDeposit) : '', 'clock')}
       </div>
       ${db ? `<div class="acc-card">
@@ -2098,9 +2157,10 @@ async function drawBalanceDetail(uid) {
       <div class="acc-card">
         <div class="t">${S().shield}额度构成</div>
         <div class="kv">
+          <div class="k">API 可用余额</div><div class="v mono"><b>${b ? fmtMoney(usableBalance(b)) : '—'}</b></div>
           <div class="k">充值余额</div><div class="v mono">${b ? fmtMoney(b.currentBalanceWithoutGift) : '—'}</div>
           <div class="k">赠送余额</div><div class="v mono">${b ? fmtMoney(b.currentGiftBalance) : '—'}</div>
-          <div class="k">信控额度</div><div class="v mono">${b ? fmtMoney(b.creditLimit) : '—'} ${b && b.creditLimitLocked ? '<span class="tag bad">已锁定</span>' : ''}</div>
+          <div class="k">信控额度</div><div class="v mono">${b ? fmtMoney(b.creditLimit) : '—'} ${hasCredit ? (b.creditLimitLocked ? '<span class="tag bad">已锁定</span>' : (creditUsable ? '<span class="tag ok">API 可用</span>' : `<span class="tag warn">仅 ${esc(scopeLabel)} · API 不可用</span>`)) : ''}</div>
           <div class="k">信控范围</div><div class="v">${esc(scopeLabel)}</div>
           <div class="k">信控剩余</div><div class="v mono">${b ? fmtMoney(creditRemain) : '—'}</div>
           <div class="k">当前欠费</div><div class="v mono">${b ? fmtMoney(b.currentDebt) : '—'}</div>
@@ -2112,7 +2172,7 @@ async function drawBalanceDetail(uid) {
         <div class="row">
           <input class="w-md mono" id="balThrInput" type="number" min="0" step="1" value="${b ? (b.balanceThreshold || 0) : ''}" placeholder="阈值">
           <button class="btn sm" data-act="bal-threshold-set" data-uid="${esc(uid)}">保存阈值</button>
-          <span class="hint">可用余额（已含信控额度，扣除欠费）低于阈值时触发预警</span>
+          <span class="hint">API 可用余额（不含限 SophTeam 的信控额度，已扣欠费）低于阈值时触发预警</span>
         </div>
       </div>
       <div class="acc-card">
@@ -2490,10 +2550,7 @@ const CFG_SCHEMA = [
     { path: 'pool.breaker_cooldown', label: '熔断冷却', type: 'duration', desc: '首次熔断的冷却时长。' },
     { path: 'pool.breaker_cooldown_max', label: '熔断冷却封顶', type: 'duration', desc: '连续熔断时冷却时长指数退避的上限。' },
     { path: 'pool.degrade_threshold', label: '降权阈值', type: 'number', unit: '次', min: 1, max: 100, desc: '连续限流/降权达到该次数后进入冷却。' },
-    { path: 'pool.degrade_cooldown', label: '降权冷却', type: 'duration', desc: '首次降权冷却时长。' },
-    { path: 'pool.degrade_cooldown_max', label: '降权冷却封顶', type: 'duration', desc: '降权冷却退避上限。' },
-    { path: 'pool.idle_weight_per_hour', label: '空闲加权 / 小时', type: 'float', min: 0, max: 100, step: 0.1, desc: '账号空闲每小时增加的选择权重。' },
-    { path: 'pool.idle_weight_max', label: '空闲加权上限', type: 'float', min: 0, max: 1000, step: 0.5, desc: '空闲加权的最大值。' },
+    { path: 'pool.degrade_cooldown', label: '降权冷却', type: 'duration', desc: '连续降权达到阈值后的冷却时长。' },
   ] },
   { key: 'cooldown', title: '冷却策略', desc: '额度不足与软限流时的冷却时长。', icon: 'clock', fields: [
     { path: 'cooldown.plan_credit', label: '额度不足冷却', type: 'duration', desc: '上游返回 plan_credit（额度不足）后该账号冷却多久。' },
@@ -2674,7 +2731,7 @@ function resetGroupDefaults(grpKey) {
     'upstream.llm_base': 'https://api.sophnet.com', 'upstream.manage_base': 'https://www.sophnet.com/api/open-apis', 'upstream.account_base': 'https://sophnet.com', 'upstream.user_agent': 'sophnet2api-panel',
     'upstream.timeout_seconds': 120, 'upstream.header_timeout_seconds': 120, 'upstream.idle_timeout_seconds': 300,
     'pool.max_in_flight': 3, 'pool.breaker_threshold': 3, 'pool.breaker_cooldown': '10m', 'pool.breaker_cooldown_max': '2h',
-    'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m', 'pool.degrade_cooldown_max': '2h', 'pool.idle_weight_per_hour': 0.5, 'pool.idle_weight_max': 5,
+    'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m',
     'cooldown.plan_credit': '12h', 'cooldown.soft_rate': '10s', 'cooldown.soft_rate_max': '60s',
     'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5, 
     'schedule.balance_refresh.concurrency': 1, 'schedule.balance_refresh.gap_min_seconds': 1, 'schedule.balance_refresh.gap_max_seconds': 2,

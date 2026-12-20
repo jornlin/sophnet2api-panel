@@ -254,7 +254,7 @@ type accountRow struct {
 	Note           string `json:"note,omitempty"`
 	// KeyState 闭环状态：ready（网关有可用 Key）/ missing（清楚了但没有 Key）。
 	KeyState string `json:"key_state,omitempty"`
-	// BalanceAlert 最近一次刷新时可用余额（上游 currentBalance，已含信控）低于阈值。
+	// BalanceAlert 最近一次刷新时 API 可用余额（不含限 SophTeam 的信控）低于阈值。
 	BalanceAlert bool `json:"balance_alert,omitempty"`
 	// HasPassword 是否在本地保存了账号登录密码（不返回明文）。
 	HasPassword bool `json:"has_password,omitempty"`
@@ -2743,8 +2743,9 @@ func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	p.balanceMu.Lock()
 	p.lastBalance[uid] = b
 	p.balanceAt[uid] = time.Now()
-	// 预警口径与 scheduler 一致：可用余额 = 上游 currentBalance（已含信控额度、已扣欠费），低于阈值即告警。
-	usable := b.CurrentBalance
+	// 预警口径与 scheduler 一致：API 可用余额 = 上游 currentBalance − 不可用于 API 的信控额度
+	// （creditLimitScope 非 ALL 或已锁定的信控仅限 SophTeam，普通 API Key 调用会 402）。
+	usable := b.APIUsableBalance()
 	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 	p.balanceMu.Unlock()
 	// 余额刷新后，看板缓存失效（下月费用等与会话相关，下次读取重新拉）。

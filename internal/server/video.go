@@ -107,6 +107,9 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
+		}
 		var res *sophnet.VideoGenResult
 		var err error
 		func() {
@@ -130,9 +133,6 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		h.cfg.Pool.NoteSuccess(acct.UID)
-		if tr := traceFrom(r); tr != nil {
-			tr.Account = accountLabel(acct.UID, acct.Nickname)
-		}
 		writeJSON(w, http.StatusOK, videoTaskObject(res, "/v1/videos/"))
 		return
 	}
@@ -165,6 +165,9 @@ func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
 		if acct.APIKeyValue() == "" {
 			release()
 			continue
+		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
 		}
 		var res *sophnet.VideoGenResult
 		var err error
@@ -285,6 +288,9 @@ func (h *Handler) videosContent(w http.ResponseWriter, r *http.Request) {
 		if acct.APIKeyValue() == "" {
 			release()
 			continue
+		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
 		}
 		var res *sophnet.VideoGenResult
 		var err error

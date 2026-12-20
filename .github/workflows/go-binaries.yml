@@ -4,8 +4,7 @@ name: go-binaries
 #   - push main / PR 触碰构建相关文件 → 测试 + 交叉编译，产物只存 artifact，不发布
 #   - push v* tag                     → 同上 + 打包（zip/tar.gz + checksums）挂到 GitHub Release
 # 版本号是上海时间，形如 v2026.9.28.1530；标签、Release、二进制里的版本串用同一个号
-# （见 AGENTS.md）。源码不钉版本号，所以这里不做 tag↔源码一致性断言——参考项目那条
-# 断言是给「源码里写死 appVersion」的仓库用的；本仓库版本只有 CI 注入这一个来源。
+# （见 AGENTS.md）。源码不钉版本号，版本只有 CI 注入这一个来源，因此不做 tag↔源码一致性断言。
 on:
   push:
     branches: [main]

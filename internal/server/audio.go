@@ -81,6 +81,9 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
+		}
 		started := time.Now()
 		var out []byte
 		var ctype string
@@ -108,7 +111,6 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "tts:"+sophnet.TTSModel, started, true, 0)
 		if tr := traceFrom(r); tr != nil {
-			tr.Account = accountLabel(acct.UID, acct.Nickname)
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}
@@ -172,6 +174,9 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
+		if tr := traceFrom(r); tr != nil {
+			tr.noteAttempt(acct)
+		}
 		started := time.Now()
 		var text string
 		var err error
@@ -200,7 +205,6 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "asr:"+model, started, true, 0)
 		if tr := traceFrom(r); tr != nil {
-			tr.Account = accountLabel(acct.UID, acct.Nickname)
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
 	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
@@ -31,6 +32,8 @@ type reqTrace struct {
 	UA       string
 	Model    string
 	Account  string
+	// Attempts 本请求实际尝试过的账号次数（含同账号排队重试与换号轮转）。
+	Attempts int
 	// TTFBMs 客户端感知的首字延迟：从入站请求开始到上游第一帧可用（含排队/重试/换号）。
 	// 只记第一次成功出站的首帧；reqlog 归档与面板据此定位「首字慢」是网关还是上游。
 	TTFBMs int64
@@ -108,6 +111,15 @@ func (t *reqTrace) cacheMissTokens() int64 {
 func traceFrom(r *http.Request) *reqTrace {
 	t, _ := r.Context().Value(reqTraceKey{}).(*reqTrace)
 	return t
+}
+
+// noteAttempt 记录一次账号尝试：Account 覆盖为当前账号（成功时即实际服务号），Attempts 累加。
+func (t *reqTrace) noteAttempt(acct *auth.Auth) {
+	if t == nil || acct == nil {
+		return
+	}
+	t.Account = accountLabel(acct.UID, acct.Nickname)
+	t.Attempts++
 }
 
 // tracedPath 只追对话类入站；/v1/models、/status、/panel/ 不产生请求记录。
@@ -189,7 +201,7 @@ var chatSeq atomic.Uint64
 // 为什么要这一行：面板「运行日志」页的「对话」频道是日志环按前缀归类的（见
 // panel/ring.go 的 classifyLine），而此前只有**出错**才打 chat_stream 行——成功请求在
 // 运行日志里完全看不见，用户报「请求不会记录在运行日志里面」就是这个。
-// 前缀用 "| #"（与 WB 面板的表格行同一前缀），ring 据此归到「对话」。
+// 前缀用 "| #"，ring 据此归到「对话」。
 //
 // 字段都是面板已经展示的同一批：不发请求体、不发凭证、不发上游原始响应。
 // withSource 关闭时不追加 src/ua（与请求归档同一个开关，见 logging.request_client_info）。
@@ -285,6 +297,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Status:           status,
 		OK:               ok,
 		Outcome:          outcome,
+		Attempts:         tr.Attempts,
 		DurationMs:       time.Since(tr.Start).Milliseconds(),
 		TTFBMs:           tr.TTFBMs,
 		UpTTFBMs:         tr.UpTTFBMs,

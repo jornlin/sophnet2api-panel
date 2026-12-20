@@ -33,10 +33,7 @@
     "breaker_cooldown": "10m",
     "breaker_cooldown_max": "2h",
     "degrade_threshold": 5,
-    "degrade_cooldown": "10m",
-    "degrade_cooldown_max": "2h",
-    "idle_weight_per_hour": 0.5,
-    "idle_weight_max": 5
+    "degrade_cooldown": "10m"
   },
   "session_sticky": {
     "enabled": true,

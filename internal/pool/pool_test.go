@@ -15,7 +15,7 @@ func TestPickAndAcquire(t *testing.T) {
 	p := New("")
 	p.Add(mk("a"))
 	p.Add(mk("b"))
-	if p.Pick() == nil {
+	if p.Peek() == nil {
 		t.Fatal("pick nil with healthy accounts")
 	}
 	if !p.Acquire("a") {
@@ -89,6 +89,43 @@ func TestAuthByUIDAndRemove(t *testing.T) {
 	}
 	if p.AuthByUID("a") != nil {
 		t.Fatal("removed account still present")
+	}
+}
+
+// PickAcquireExcluding 必须原子占用在途名额：达到 MaxInFlight 后不能再选出该账号。
+func TestPickAcquireExcludingRespectsMaxInFlight(t *testing.T) {
+	p := New("")
+	p.Add(mk("a"))
+	lim := p.Limits()
+	lim.MaxInFlight = 1
+	p.ApplyLimits(lim)
+	a, ok := p.PickAcquireExcluding(nil)
+	if !ok || a == nil || a.UID != "a" {
+		t.Fatalf("first pick should succeed: %v %v", a, ok)
+	}
+	if a, ok := p.PickAcquireExcluding(nil); ok || a != nil {
+		t.Fatalf("second pick should be blocked by MaxInFlight: %v", a)
+	}
+	p.Release("a")
+	if _, ok := p.PickAcquireExcluding(nil); !ok {
+		t.Fatal("pick after release should succeed")
+	}
+}
+
+// 禁用/冷却账号不能进入选号池。
+func TestPickSkipsDisabledAndCooling(t *testing.T) {
+	p := New("")
+	p.Add(mk("disabled"))
+	p.Add(mk("cooling"))
+	p.Add(mk("ok"))
+	p.Disable("disabled", "manual")
+	p.CooldownSoft("cooling", "429", time.Minute)
+	for i := 0; i < 20; i++ {
+		a, ok := p.PickAcquireExcluding(nil)
+		if !ok || a == nil || a.UID != "ok" {
+			t.Fatalf("picked %v ok=%v, want only ok", a, ok)
+		}
+		p.Release("ok")
 	}
 }
 
