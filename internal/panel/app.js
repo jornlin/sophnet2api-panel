@@ -469,7 +469,15 @@ function openModalWide(title, html, onMount, cls) {
     </div></div>`;
   if (onMount) onMount(root);
 }
-function closeOverlay() { $('overlayRoot').innerHTML = ''; }
+function closeOverlay() {
+  const root = $('overlayRoot');
+  // 有挂起的确认/输入框时按「取消」结算，避免 Promise 永远挂起（Esc / 切视图也会走这里）
+  const cm = root._cm, cp = root._cp;
+  root._cm = null; root._cp = null; root._prev = '';
+  root.innerHTML = '';
+  if (cm) cm(false);
+  if (cp) cp(null);
+}
 
 let confirmResolve = null;
 function confirmModal(title, msg, okText, danger) {
@@ -485,8 +493,10 @@ function confirmModal(title, msg, okText, danger) {
 function promptModal(title, msg, placeholder, value) {
   return new Promise(resolve => {
     const root = $('overlayRoot');
+    const prev = root.innerHTML;
     root.innerHTML = `<div class="modal-wrap" data-cmodal><div class="modal"><h3>${esc(title)}</h3><p>${esc(msg)}</p><input id="cPrompt" type="text" placeholder="${esc(placeholder || '')}" value="${esc(value || '')}"><div class="acts"><button class="btn sec" data-cp="0">取消</button><button class="btn" data-cp="1">确定</button></div></div></div>`;
     root._cp = resolve;
+    root._prev = prev;
     setTimeout(() => { const i = $('cPrompt'); if (i) { i.focus(); i.select(); } }, 30);
   });
 }
@@ -610,6 +620,9 @@ function switchView(v) {
 }
 async function loadView(v) {
   const root = $('viewRoot');
+  // 清掉上一视图挂在 root 上的重绘回调（_accFilter/_balFilter/_billDraw/_logDraw/_usgDraw/_reqRefresh）
+  // 防止切换后残留闭包被误调
+  root._accFilter = root._balFilter = root._billDraw = root._logDraw = root._usgDraw = root._reqRefresh = null;
   const fn = VIEWS[v];
   if (!fn) return;
   try {
@@ -2679,6 +2692,7 @@ async function viewLogs(root) {
   const allLogs = (d.logs || []).map((l, i) => ({ i, ts: l.ts, ch: l.ch || 'sys', text: l.text || '' }));
   // 只重绘 #logBody（筛选/搜索/翻页/改条数都是），不重绘整个视图，输入框不失焦
   const draw = () => {
+    if (!$('logBody')) return; // 视图已切走（延迟 debounce 触发）时丢弃
     const kw = (st.q || '').trim().toLowerCase();
     let logs = allLogs.slice();
     if (st.ch) logs = logs.filter(l => l.ch === st.ch);
@@ -3034,7 +3048,9 @@ function handleClick(e) {
   if (cm) {
     const root = $('overlayRoot');
     const v = cm.dataset.cm === '1';
-    const fn = root._cm; root._cm = null; root.innerHTML = '';
+    const fn = root._cm; root._cm = null;
+    if (v || !root._prev) { root.innerHTML = ''; } else { root.innerHTML = root._prev; } // 取消时恢复原弹窗
+    root._prev = '';
     if (fn) fn(v);
     return;
   }
@@ -3042,12 +3058,14 @@ function handleClick(e) {
   if (cp) {
     const root = $('overlayRoot');
     const inp = $('cPrompt'); const v = cp.dataset.cp === '1' ? (inp ? inp.value : '') : null;
-    const fn = root._cp; root._cp = null; root.innerHTML = '';
+    const fn = root._cp; root._cp = null;
+    if (v === null || !root._prev) { root.innerHTML = ''; }
+    root._prev = '';
     if (fn) fn(v);
     return;
   }
   // 点确认框背景 = 取消
-  if (e.target.matches('[data-cmodal]')) { const r = $('overlayRoot'); const fn = r._cm || r._cp; r._cm = null; r._cp = null; r.innerHTML = ''; if (fn) fn(false); return; }
+  if (e.target.matches('[data-cmodal]')) { const r = $('overlayRoot'); const fn = r._cm || r._cp; r._cm = null; r._cp = null; r.innerHTML = r._prev || ''; r._prev = ''; if (fn) fn(false); return; }
   // 表格行点击（账号行）
   const row = e.target.closest('tr[data-trow]');
   if (row && !e.target.closest('button, a, input, select')) {
@@ -3257,7 +3275,7 @@ function initEvents() {
   $('overlayRoot').addEventListener('click', handleClick);
   $('overlayRoot').addEventListener('change', handleChange);
   $('overlayRoot').addEventListener('keydown', e => { const t = e.target; if (t.id === 'cPrompt' && e.key === 'Enter') { const cp = document.querySelector('[data-cp="1"]'); if (cp) cp.click(); } });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const ov = document.querySelector('[data-ovl],[data-cmodal]'); if (ov) closeOverlay(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const ov = document.querySelector('[data-ovl],[data-cmodal]'); if (ov) { drawerUid = null; closeOverlay(); } } });
   $('btnRefresh').addEventListener('click', () => reloadCurrent());
   $('btnLogout').addEventListener('click', () => { clearKey(); closeOverlay(); showGate(''); });
   $('btnTheme').addEventListener('click', cycleTheme);
