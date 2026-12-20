@@ -2393,7 +2393,7 @@ const billingCacheTTL = 5 * time.Minute
 // billingAll 全账号区间账单汇总：?begin=&end=（缺省上月初~今天）。
 // 每个账号一条（cost/tokens/projects/days 日序列），顶层合计给页面顶部汇总卡。
 // 带内存缓存（TTL 5 分钟，按 begin|end 分键替换）+ 账号并发（sem=4）；
-// ?refresh=1 强制刷新。首次未命中时 47 个号并发约 1~2s（原来串行要 ~5s）。
+// ?refresh=1 强制刷新。首次未命中时全池账号并发拉取（约 1~2s）。
 func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 	begin := r.URL.Query().Get("begin")
 	end := r.URL.Query().Get("end")
@@ -2668,7 +2668,7 @@ func (p *Panel) refreshBalance(a *auth.Auth) (*sophnet.Balance, error) {
 	return b, nil
 }
 
-// balanceAll 批量刷新余额：改为异步任务 + 进度轮询（POST 立即返回 task_id，前端轮询 /panel/api/batch/progress）。
+// balanceAll 批量刷新余额：异步任务 + 进度轮询（POST 立即返回 task_id，前端轮询 /panel/api/batch/progress）。
 func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
 	p.balanceAllAsync(w, r)
 }

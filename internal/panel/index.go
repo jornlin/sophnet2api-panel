@@ -32,7 +32,7 @@ var indexHTML = func() []byte {
 	return []byte(s)
 }()
 
-// 与参考面板同级：脚本只允许同源，样式允许内联（色条宽度），禁止被嵌套。
+// 安全响应头：脚本只允许同源，样式允许内联（色条宽度），禁止被嵌套。
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"connect-src 'self'; img-src 'self' data:; font-src 'self' data:; " +
 	"form-action 'none'; frame-ancestors 'none'; base-uri 'none'"

@@ -52,8 +52,6 @@ type sseEvent struct {
 	RetryAfterSecs int64
 	// ServiceUnavailable = serviceAvailable:false。
 	ServiceUnavailable bool
-	// replay 是这条帧的原始字节（peekFirstFrame 用，好把已读部分放回流里）。
-	replay []byte
 }
 
 // lineBuffer 按字节缓冲 SSE 行：只在完整行上解码，避免把多字节字符切坏。

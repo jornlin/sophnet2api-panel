@@ -16,7 +16,6 @@ on:
       - "go.mod"
       - "cmd/**"
       - "internal/**"
-      - "*.sh"
       - "config.example.json"
       - ".github/workflows/docker-ghcr.yml"
   workflow_dispatch:

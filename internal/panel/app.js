@@ -479,10 +479,8 @@ function closeOverlay() {
   if (cp) cp(null);
 }
 
-let confirmResolve = null;
 function confirmModal(title, msg, okText, danger) {
   return new Promise(resolve => {
-    confirmResolve = resolve;
     const root = $('overlayRoot');
     const prev = root.innerHTML;
     root.innerHTML = `<div class="modal-wrap" data-cmodal><div class="modal"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="acts"><button class="btn sec" data-cm="0">取消</button><button class="btn ${danger ? 'danger' : ''}" data-cm="1">${esc(okText || '确定')}</button></div></div></div>`;
@@ -1888,11 +1886,9 @@ async function viewModels(root) {
 }
 
 /* ── 视图：用量统计 ───────────────────────────────────── */
-let lastUsage = null;
 async function viewUsage(root) {
   const st = qs('usage', { page: 1, size: 10, sort: 'total_tokens', dir: 'desc', hours: 72, tab: 'account', q: '' });
   const d = await api('/panel/api/usage?hours=' + encodeURIComponent(st.hours));
-  lastUsage = d;
   const t = d.totals || {};
   const tab = st.tab;
   let rows = (tab === 'account' ? d.by_account || [] : d.by_model || []).slice();
