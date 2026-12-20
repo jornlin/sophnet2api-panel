@@ -114,7 +114,7 @@ docker compose up -d --build
 ## 配置
 
 部分键可用 `Q2A_*` 环境变量覆盖（环境变量优先于 `config.json` / 面板保存的值）。可覆盖的键：
-`Q2A_LISTEN`、`Q2A_API_KEY`、`Q2A_AUTH_DIR`、`Q2A_STATE_FILE`、`Q2A_DEFAULT_MODEL`、`Q2A_TIMEOUT_SECONDS`、`Q2A_HEADER_TIMEOUT_SECONDS`、`Q2A_IDLE_TIMEOUT_SECONDS`、`Q2A_USER_AGENT`、`Q2A_LLM_BASE`、`Q2A_MANAGE_BASE`、`Q2A_ACCOUNT_BASE`、`Q2A_MAX_IN_FLIGHT`、`Q2A_BALANCE_REFRESH_MINUTES`、`Q2A_PROMPT_MODE`、`Q2A_PROMPT_FILE`。
+`Q2A_LISTEN`、`Q2A_API_KEY`、`Q2A_AUTH_DIR`、`Q2A_STATE_FILE`、`Q2A_DEFAULT_MODEL`、`Q2A_TIMEOUT_SECONDS`、`Q2A_HEADER_TIMEOUT_SECONDS`、`Q2A_IDLE_TIMEOUT_SECONDS`、`Q2A_USER_AGENT`、`Q2A_LLM_BASE`、`Q2A_MANAGE_BASE`、`Q2A_ACCOUNT_BASE`、`Q2A_MAX_IN_FLIGHT`、`Q2A_MAX_ROTATE`、`Q2A_BUSY_ROTATE`、`Q2A_RETRY_DELAY_MS`、`Q2A_RETRY_MAX_DELAY_MS`、`Q2A_BALANCE_REFRESH_MINUTES`、`Q2A_PROMPT_MODE`、`Q2A_PROMPT_FILE`。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -126,6 +126,8 @@ docker compose up -d --build
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
 | `cooldown.*` | `12h/10s/60s` | 额度冷却、限流软冷却与退避封顶 |
 | `pool.*` | 见示例 | 在途上限、熔断/降权阈值 |
+| `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
+| `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
 | `schedule.balance_refresh_enabled` / `balance_refresh_minutes` | `true` / `5` | 周期刷新组织余额 |
 | `schedule.balance_refresh.*` | `concurrency=1`, `gap 1~2s` | 余额刷新节奏（周期与面板刷新共用） |
 | `logging.*` | 见示例 | 请求来源记录 + JSONL 归档 |

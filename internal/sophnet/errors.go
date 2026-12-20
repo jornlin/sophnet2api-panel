@@ -17,10 +17,10 @@ const (
 	ErrSessionDead                  // 登录态/Key 失效 → 连续达阈值才禁用
 	ErrNotFound                     // 404 → 短冷却
 	ErrServer                       // 5xx → 熔断计数
-	ErrClient                       // 其余 4xx → 降权（本仓按「不罚号」处理）
-	ErrBusy                         // 上游排队 → 换号不罚号
+	ErrClient                       // 其余 4xx → 换号重试、不罚号（基础预算）
+	ErrBusy                         // 上游排队 → 同号等待重发 + 换号不罚号
 	ErrReasoningLoop                // 思考链复读（模型侧问题）→ 中断且不罚号
-	ErrGateway                      // 502/504 网关超时 → 不罚号、不换号
+	ErrGateway                      // 502/504 网关超时 → 不罚号（基础预算换号）
 )
 
 // String 供日志与面板展示。
