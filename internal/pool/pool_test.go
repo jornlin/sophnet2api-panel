@@ -143,3 +143,35 @@ func TestStatePersistence(t *testing.T) {
 	}
 	_ = time.Now()
 }
+
+// 优先消耗：只要优先账号可用就只选它；全部冷却/满在途后回落到普通账号；取消优先后恢复轮转。
+func TestPriorityConsumedFirst(t *testing.T) {
+	p := New("")
+	p.Add(mk("a"))
+	p.Add(mk("b"))
+	if !p.SetPriority("b", true) {
+		t.Fatal("set priority")
+	}
+	for i := 0; i < p.Limits().MaxInFlight; i++ {
+		if a, ok := p.PickAcquireExcluding(nil); !ok || a.UID != "b" {
+			t.Fatalf("pick %d: want b got %v", i, a)
+		}
+	}
+	if a, ok := p.PickAcquireExcluding(nil); !ok || a.UID != "a" {
+		t.Fatalf("priority full: want fallback a, got %v", a)
+	}
+	p.CooldownPlan("b")
+	if st, _ := p.Status("b"); !st.Cooling {
+		t.Fatal("b should be cooling")
+	}
+	if a, ok := p.PickAcquireExcluding(map[string]bool{"a": true}); ok {
+		t.Fatalf("priority cooling + a tried: want none, got %v", a.UID)
+	}
+	p.Enable("b")
+	if !p.SetPriority("b", false) {
+		t.Fatal("unset priority")
+	}
+	if st, _ := p.Status("b"); st.Priority {
+		t.Fatal("priority should be off")
+	}
+}

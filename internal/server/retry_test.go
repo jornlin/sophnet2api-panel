@@ -12,6 +12,7 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
+	"github.com/jornlin/sophnet2api-panel/internal/session"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 )
 
@@ -177,5 +178,85 @@ func TestRetryFilterAndTrailSearch(t *testing.T) {
 	}
 	if yn != 1 || nn != 1 || mn != 1 {
 		t.Fatalf("retried yes=%d no=%d raw400=%d, want 1/1/1", yn, nn, mn)
+	}
+}
+
+// 优先消耗：会话粘性已绑普通账号时，只要优先账号可用，也必须转到优先账号；
+// 优先账号全部额度不足冷却后，才回落普通账号。
+func TestPriorityOverridesStickyAndFallsBack(t *testing.T) {
+	var mu sync.Mutex
+	hit := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Authorization")
+		mu.Lock()
+		hit[key]++
+		mu.Unlock()
+		if strings.HasSuffix(key, "scak-100001") {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"message":"余额不足"}`))
+			return
+		}
+		okChatJSON(w)
+	}))
+	defer srv.Close()
+	client := sophnet.New()
+	client.SetHosts(srv.URL, srv.URL, srv.URL)
+	p := pool.New("")
+	for _, id := range []string{"100001", "100002"} {
+		p.Add(&auth.Auth{Data: auth.Data{
+			UID: id, Nickname: id, Token: "tok-" + id, APIKey: "scak-" + id,
+			Expires: time.Now().Add(48 * time.Hour).Format(time.RFC3339Nano),
+		}})
+	}
+	sess := session.New(session.Config{Enabled: true, TTL: time.Hour})
+	defer sess.Stop()
+	h := NewHandler(Config{
+		Pool: p, Upstream: client, Session: sess,
+		MaxRotate: 3, BusyRotate: 6, RetryDelay: time.Millisecond, RetryMaxDelay: 5 * time.Millisecond,
+	})
+	body := `{"model":"DeepSeek-Flash","messages":[{"role":"user","content":"hi"}]}`
+	counts := func() (p1, p2 int) {
+		mu.Lock()
+		defer mu.Unlock()
+		return hit["Bearer scak-100001"], hit["Bearer scak-100002"]
+	}
+	reset := func() {
+		mu.Lock()
+		hit = map[string]int{}
+		mu.Unlock()
+	}
+
+	// 第一次：无优先号 → 任一账号成功并绑定粘性。
+	if resp := post(t, h, "/v1/chat/completions", body); resp.Code != http.StatusOK {
+		t.Fatalf("first status = %d, body = %s", resp.Code, resp.Body.String())
+	}
+	stickyKey := session.ExtractKey([]byte(body))
+	if _, ok := sess.Resolve(stickyKey); !ok {
+		t.Fatal("session should be bound")
+	}
+
+	// 把粘性强制绑到普通号 100002，再把 100001 设为优先。
+	sess.Bind(stickyKey, "100002")
+	p.SetPriority("100001", true)
+
+	// 第二次：先打优先号 100001（402 → 冷却），同请求内回落 100002 成功。
+	reset()
+	if resp := post(t, h, "/v1/chat/completions", body); resp.Code != http.StatusOK {
+		t.Fatalf("second status = %d, body = %s", resp.Code, resp.Body.String())
+	}
+	if p1, p2 := counts(); p1 != 1 || p2 != 1 {
+		t.Fatalf("second round hits p1=%d p2=%d, want 1/1", p1, p2)
+	}
+	if st, _ := p.Status("100001"); !st.Cooling {
+		t.Fatal("priority account should be cooling after 402")
+	}
+
+	// 第三次：优先号冷却中 → 回落粘性普通号，只打 100002。
+	reset()
+	if resp := post(t, h, "/v1/chat/completions", body); resp.Code != http.StatusOK {
+		t.Fatalf("third status = %d, body = %s", resp.Code, resp.Body.String())
+	}
+	if p1, p2 := counts(); p1 != 0 || p2 != 1 {
+		t.Fatalf("third round hits p1=%d p2=%d, want 0/1", p1, p2)
 	}
 }

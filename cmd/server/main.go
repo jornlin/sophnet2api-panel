@@ -196,6 +196,7 @@ func main() {
 		Usage:      rec,
 		RequestLog: rlog,
 		ConfigPath: *cfgPath,
+		Session:    sess,
 		LoadConfig: func() (any, error) {
 			cfgMu.Lock()
 			defer cfgMu.Unlock()

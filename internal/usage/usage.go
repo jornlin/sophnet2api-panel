@@ -115,16 +115,26 @@ func (r *Recorder) Start() {
 				r.flush(true)
 				return
 			case <-t.C:
-				r.mu.Lock()
-				n := len(r.buckets)
-				r.mu.Unlock()
-				if n > maxBuckets {
-					r.Rollup(time.Now())
-				}
-				r.flush(false)
+				r.tick()
 			}
 		}
 	}()
+}
+
+// tick 一次周期维护。panic 兜住：这个 goroutine 挂了就不会再落盘，用量统计静默丢失。
+func (r *Recorder) tick() {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("PANIC usage tick: %v", p)
+		}
+	}()
+	r.mu.Lock()
+	n := len(r.buckets)
+	r.mu.Unlock()
+	if n > maxBuckets {
+		r.Rollup(time.Now())
+	}
+	r.flush(false)
 }
 
 // Stop 停止后台循环并做最后一次落盘。

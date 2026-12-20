@@ -15,7 +15,7 @@ import (
 //
 // 设计：
 //   - Start(kind, label, total) 建任务并返回 taskID；任务体按账号逐个 Inc 递增进度；
-//   - GET /panel/api/batch/progress?id=<taskID> 返回 {done,total,done?,ok,failed,finished,elapsed_ms,results?}；
+//   - GET /panel/api/batch/progress?id=<taskID> 返回 {id,kind,label,total,done,ok,failed,skipped,current,finished,elapsed_ms,started_at,finished_at?,results?}；
 //   - 任务结束（finished）后保留 5 分钟，过期清理；同时只允许同 kind 一个任务（避免重复触发）。
 
 // BatchProgress 批量任务进度快照。

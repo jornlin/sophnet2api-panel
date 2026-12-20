@@ -137,6 +137,13 @@ func (r *Router) Resolve(key string) (string, bool) {
 	return e.uid, true
 }
 
+// UnbindAll 清空全部会话粘性（优先账号集合变化后调用）。
+func (r *Router) UnbindAll() {
+	r.mu.Lock()
+	r.bindings = map[string]entry{}
+	r.mu.Unlock()
+}
+
 // Bind 绑定会话到一个账号（覆盖旧绑定）。
 func (r *Router) Bind(key, uid string) {
 	if key == "" || uid == "" {

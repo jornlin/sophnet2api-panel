@@ -653,10 +653,11 @@ async function viewOverview(root) {
 let lastOverview = null;
 
 function acctStatusTag(a) {
-  if (a.disabled) return '<span class="tag bad"><span class="p"></span>禁用</span>';
-  if (a.cooling) return `<span class="tag warn"><span class="p"></span>冷却</span>`;
-  if (a.balance_alert) return '<span class="tag warn"><span class="p"></span>余额预警</span>';
-  return '<span class="tag ok"><span class="p"></span>可用</span>';
+  const prio = a.priority ? '<span class="tag accent" title="优先消耗额度">优先</span> ' : '';
+  if (a.disabled) return prio + '<span class="tag bad"><span class="p"></span>禁用</span>';
+  if (a.cooling) return prio + `<span class="tag warn"><span class="p"></span>冷却</span>`;
+  if (a.balance_alert) return prio + '<span class="tag warn"><span class="p"></span>余额预警</span>';
+  return prio + '<span class="tag ok"><span class="p"></span>可用</span>';
 }
 function tokenTag(a) {
   const t = a.token_state;
@@ -749,6 +750,7 @@ async function viewAccounts(root) {
       <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
       <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
       ${a.cooling ? `<button class="btn ghost sm" data-act="acc-clear" data-uid="${esc(a.uid)}" title="清除冷却">清冷却</button>` : ''}
+      <button class="btn ghost sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优先' : '优先消耗'}</button>
       <button class="btn ghost sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}">${a.disabled ? '启用' : '禁用'}</button>
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
@@ -982,6 +984,7 @@ function accountDrawerHTML(a) {
         <button class="btn sec sm" data-act="acc-refresh" data-uid="${uid}">${S().refresh}续期会话</button>
         <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().money}刷新余额</button>
         <button class="btn sec sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
+        <button class="btn sec sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${uid}">${a.priority ? '取消优先消耗' : '设为优先消耗'}</button>
         ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${uid}">清除冷却</button>` : ''}
         <button class="btn sec sm" data-act="acc-invite" data-uid="${uid}">${S().gift}邀请奖励</button>
         <button class="btn sec sm" data-act="acc-deactivate" data-uid="${uid}">注销</button>
@@ -1219,6 +1222,13 @@ async function accountAction(act, uid, btn) {
     case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); break;
     case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); break;
     case 'acc-clear': await api(base + '/clear-cooldown', { method: 'POST' }); toast('已清除冷却', 'ok'); break;
+    case 'acc-priority': {
+      const on = btn ? btn.dataset.on === '1' : true;
+      await api(base + '/priority', { method: 'POST', body: JSON.stringify({ on }) });
+      toast(on ? '已设为优先消耗' : '已取消优先消耗', 'ok');
+      if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent();
+      return;
+    }
     case 'acc-remove': {
       if (!(await confirmModal('删除账号', '确认删除账号 ' + uid + '？会同时删除 accounts/' + uid + '.json 文件，不可恢复。', '删除', true))) { await refreshDrawer(uid); return; }
       await api(base + '/remove', { method: 'POST' }); toast('已删除', 'ok'); drawerUid = null; closeOverlay(); reloadCurrent(); return;
@@ -2755,7 +2765,8 @@ function resetGroupDefaults(grpKey) {
     'pool.max_in_flight': 3, 'pool.breaker_threshold': 3, 'pool.breaker_cooldown': '10m', 'pool.breaker_cooldown_max': '2h',
     'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m',
     'cooldown.plan_credit': '12h', 'cooldown.soft_rate': '10s', 'cooldown.soft_rate_max': '60s',
-    'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5, 
+    'retry.max_rotate': 3, 'retry.busy_rotate': 6, 'retry.delay_ms': 250, 'retry.max_delay_ms': 2000,
+    'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5,
     'schedule.balance_refresh.concurrency': 1, 'schedule.balance_refresh.gap_min_seconds': 1, 'schedule.balance_refresh.gap_max_seconds': 2,
     'session_sticky.enabled': true, 'session_sticky.ttl': '30m', 'session_sticky.gc_interval': '5m',
     'prompt.mode': 'passthrough', 'prompt.file': '',

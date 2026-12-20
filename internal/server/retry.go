@@ -1,11 +1,11 @@
 // retry.go 上游失败后的本地换号重试策略：预算、退避与最终错误口径。
 //
-// 背景（2026-12-20 实测日志）：上游 400/422 与 429 等错误此前会被 fail-fast
-// 直接原样返回给客户端（4xx 一律不换号），429/5xx 也只试满默认 3 个号就放弃，
-// 导致一批本可换号成功的请求被中断。现在的口径：
+// 口径：
 //   - 除「客户端主动断开/取消」外，所有上游错误都换号重试，不再遇到错误立即抛出；
 //   - 上游繁忙/限流/5xx/额度/凭证失效用宽预算（MaxRotate + BusyRotate，默认 3+6）；
 //   - 其余（400/422/业务错误）用基础预算（MaxRotate，默认 3），仍会换号；
+//   - 账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可等的未试账号就继续轮转，
+//     不受固定预算截断（优先消耗账号要逐个耗到冷却为止）；
 //   - 每次换号前做短退避（指数增长 + ±50% 抖动），避免并发请求同步撞上游；
 //   - 预算耗尽后把最后一次上游错误如实回给调用方（保留状态码与原文），
 //     不再一律伪装成 503「所有账号不可用」。
@@ -60,6 +60,21 @@ func (h *Handler) retryBudget(err error) int {
 		return maxRotate + busyRotate
 	}
 	return maxRotate
+}
+
+// perAccountCatastrophic 错误是否属于「这个账号完了」：额度不足（会硬冷却）或凭证失效。
+// 账号一旦因这类错误冷却/禁用，本轮选号就不会再选它。
+func perAccountCatastrophic(err error) bool {
+	var ue *sophnet.Error
+	if errors.As(err, &ue) {
+		return ue.Kind == sophnet.ErrPlanLimit || ue.Kind == sophnet.ErrSessionDead
+	}
+	var se *sophnet.StreamError
+	if errors.As(err, &se) {
+		k := se.Kind()
+		return k == sophnet.ErrPlanLimit || k == sophnet.ErrSessionDead
+	}
+	return false
 }
 
 // busyLike 判断错误是否属于「上游侧抖动/繁忙」：值得多试几个号。

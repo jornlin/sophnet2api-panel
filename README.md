@@ -74,7 +74,7 @@ cp config.example.json config.json   # 把 listen 改成 ":7867"（容器内 127
 docker compose up -d --build
 ```
 
-`accounts/`、`data/`、`config.json` 已挂卷，重建容器不丢数据。容器以 `Q2A_LISTEN=:7867` 也可覆盖 `listen`。
+`accounts/`、`data/`、`config.json` 已挂卷，重建容器不丢数据。容器内用 `Q2A_LISTEN=:7867` 也可覆盖 `listen`（不设时 `config.json` 里的 `127.0.0.1:7867` 只绑回环，宿主访问不到）。
 
 ---
 
@@ -124,7 +124,7 @@ docker compose up -d --build
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
-| `cooldown.*` | `12h/10s/60s` | 额度冷却、限流软冷却与退避封顶 |
+| `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 额度不足硬冷却、限流软冷却基数与封顶 |
 | `pool.*` | 见示例 | 在途上限、熔断/降权阈值 |
 | `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
 | `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
@@ -143,8 +143,8 @@ docker compose up -d --build
 批量操作（刷新全部余额、邀请签到/领取/提现/兑换、批量首次设置密码、单账号设随机密码、一键领取任务）均为异步任务：POST 返回 `task_id`，前端轮询 `/panel/api/batch/progress`，在**当前列表页表格上方**显示进度区（标签、done/total、成功/失败/跳过、耗时、进度条、逐账号结果），完成后保留，可点「收起」；不弹窗。
 
 - **概览**：账号数 / 可用 Key / 总可用余额（API 可用）/ 禁用冷却 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
-- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量/密码多维筛选、排序、分页，含「入库时间」与「密码」列；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
-  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量/会话剩余/入库时间，账号信息与操作（续期、刷新余额、启停、清冷却、注销、恢复、删除、邀请奖励）
+- **账号与 Key**（融合）：账号池列表（搜索、状态/会话/余额/用量/密码多维筛选、排序、分页，含「入库时间」与「密码」列；状态列对优先级账号带「优先」标签；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
+  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量/会话剩余/入库时间，账号信息与操作（续期、刷新余额、优先消耗、启停、清冷却、注销、恢复、删除、邀请奖励）
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
   - **Key 与项目**：创建新 Key 并绑定（先删除上游项目下所有旧 Key，再新建并绑定，删除/创建之间留有延迟；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动删除旧 Key 并创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
@@ -195,6 +195,7 @@ docker compose up -d --build
 | GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 日序列 + 顶层合计） |
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
 | POST | `/panel/api/accounts/{uid}/disable` / `enable` / `remove` / `clear-cooldown` | 账号操作 |
+| POST | `/panel/api/accounts/{uid}/priority` | 设置/取消「优先消耗」（`{on:true|false}`）。优先级账号可用时只在它们之间轮转（会话粘性也不拉回普通号），直至全部冷却/禁用/满在途后回落普通账号；变更会清空会话粘性 |
 | GET/POST | `/panel/api/accounts/{uid}/balance` | 刷新余额 |
 | POST | `/panel/api/accounts/{uid}/key` | 重建账户 API Key：先删除上游项目下全部旧 Key（留延迟防风控），再新建一把并绑定；SUDO_REQUIRED 时返回 202 + `sudu_required` |
 | PUT | `/panel/api/accounts/{uid}/key` | 粘贴绑定已有完整 Key（`{api_key}`，先验证再落盘） |
@@ -292,6 +293,7 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
   429 → 软冷却退避；5xx / 网关超时 → 不罚号；其余 4xx / 业务错误 → 不罚号
 - 流内 `{"error":…}` 不算成功
 - 请求记录/运行日志里可看到尝试次数与逐次尝试轨迹（`attempts` / `trail`），并可按 `retried=yes|no` 筛选
+- 优先消耗：账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可用的未试账号就继续轮转，不受固定预算截断
 
 ---
 

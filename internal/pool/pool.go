@@ -4,11 +4,12 @@
 //   - 池中每个单位是一个「凭证」（账号会话 token 或账户 API Key），等价、可多把并行；
 //   - 没有「续期换号」配合积分轮转——失效（401/20012）就隔离摘除，冷却后可恢复；
 //   - 额度是组织级共享（不是每单位独立积分），所以不做「快过期优先/每日优先」选号；
-//   - 选择策略：healthy 且未达在途上限的凭证里按「在途少 → 闲置久 → 随机」加权抽签。
+//   - 选择策略：可用的凭证里（允许 realm 与 tried 过滤）按「优先消耗 → 有 API Key → 在途少 → 最近少用 → 随机」选择。
 package pool
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,28 +17,8 @@ import (
 	"time"
 
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
+	"github.com/jornlin/sophnet2api-panel/internal/safefile"
 )
-
-// CoolKind 冷却类型。
-type CoolKind int
-
-const (
-	CoolPlan CoolKind = iota // 额度不足 → 长冷却
-	CoolSoft                 // 429 限流 → 短冷却
-	CoolErr                  // 连续错误 → 中冷却
-)
-
-func (k CoolKind) String() string {
-	switch k {
-	case CoolPlan:
-		return "plan_limit"
-	case CoolSoft:
-		return "soft_rate"
-	case CoolErr:
-		return "error_threshold"
-	}
-	return "unknown"
-}
 
 // Status 单个账号/Key 对外暴露的状态（脱敏，不含 token）。
 type Status struct {
@@ -53,6 +34,7 @@ type Status struct {
 	Until       time.Time `json:"until,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	Disabled    bool      `json:"disabled"`
+	Priority    bool      `json:"priority,omitempty"`
 	ErrCount    int       `json:"err_count,omitempty"`
 	Degraded    int       `json:"degrade_count,omitempty"`
 	InFlight    int       `json:"in_flight,omitempty"`
@@ -66,6 +48,7 @@ type entry struct {
 	a            *auth.Auth
 	disabled     bool
 	disabledWhy  string
+	priority     bool
 	until        time.Time
 	reason       string
 	errCount     int
@@ -107,6 +90,7 @@ func DefaultLimits() Limits {
 
 type stateAccount struct {
 	Disabled    bool      `json:"disabled,omitempty"`
+	Priority    bool      `json:"priority,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	Until       time.Time `json:"until,omitempty"`
 	Breaker     int       `json:"breaker_streak,omitempty"`
@@ -126,6 +110,8 @@ type Pool struct {
 	byUID   map[string]*entry
 	stateFp string
 	lim     Limits
+	// saveMu 串行化 save：并发请求同时改状态时，旧快照不能覆盖新快照（否则丢优先标记/禁用态）。
+	saveMu sync.Mutex
 }
 
 // New 构建池；stateFp 非空时加载旧状态。
@@ -227,9 +213,9 @@ func (e *entry) healthy(now time.Time) bool {
 	return true
 }
 
-// pickLocked 选池中可用凭证（调用方持写锁）：healthy → 未达在途上限 → 抽签。
-func (p *Pool) pickLocked(tried map[string]bool) *entry {
-	e := p.pickLockedRead(tried)
+// pickLockedRealm 选池中可用凭证（调用方持写锁）：healthy → 未达在途上限 → 抽签。
+func (p *Pool) pickLockedRealm(tried map[string]bool, realm string) *entry {
+	e := p.pickLockedRead(tried, realm)
 	if e != nil && p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
 		return nil
 	}
@@ -239,8 +225,8 @@ func (p *Pool) pickLocked(tried map[string]bool) *entry {
 	return e
 }
 
-// pickLockedRead 只读选出候选（不修改 lastUsed，调用方持锁）：healthy → 在途名额 → 有 Key 优先 → 最小权重抽签。
-func (p *Pool) pickLockedRead(tried map[string]bool) *entry {
+// pickLockedRead 只读选出候选（不修改 lastUsed，调用方持锁）：healthy → 在途名额 → 优先消耗 → 有 Key 优先 → 最小权重抽签。
+func (p *Pool) pickLockedRead(tried map[string]bool, realm string) *entry {
 	now := time.Now()
 	var cands []*entry
 	for uid, e := range p.byUID {
@@ -248,6 +234,9 @@ func (p *Pool) pickLockedRead(tried map[string]bool) *entry {
 			continue
 		}
 		if !e.healthy(now) {
+			continue
+		}
+		if realm != "" && e.a != nil && e.a.Realm() != realm {
 			continue
 		}
 		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
@@ -259,13 +248,22 @@ func (p *Pool) pickLockedRead(tried map[string]bool) *entry {
 		return nil
 	}
 	// 有 API Key 的凭证优先（SophNet 推理要 scak- Key：没有 Key 的账号只会 401）。
-	withKey := make([]*entry, 0, len(cands))
-	for _, e := range cands {
-		if e.a != nil && e.a.APIKeyValue() != "" {
-			withKey = append(withKey, e)
+	filter := func(keep func(*entry) bool) []*entry {
+		out := make([]*entry, 0, len(cands))
+		for _, e := range cands {
+			if keep(e) {
+				out = append(out, e)
+			}
 		}
+		return out
 	}
-	if len(withKey) > 0 {
+	hasKey := func(e *entry) bool { return e.a != nil && e.a.APIKeyValue() != "" }
+	// 优先消耗账号优先：只要还有可用的优先账号，就只在它们之间轮转，直至全部冷却/禁用/满在途。
+	// 优先账号里再优先带 API Key 的（SophNet 推理要 scak- Key：没有 Key 的账号只会 401）。
+	if prio := filter(func(e *entry) bool { return e.priority }); len(prio) > 0 {
+		cands = prio
+	}
+	if withKey := filter(hasKey); len(withKey) > 0 {
 		cands = withKey
 	}
 	// 最小权重 (in-flight, 最近使用) 优先，同权重随机。
@@ -284,9 +282,14 @@ func (p *Pool) pickLockedRead(tried map[string]bool) *entry {
 // PickAcquireExcluding 选一个未在 tried 里的可用账号并原子占用一个在途名额。
 // 调用方必须用 Release(uid) 归还名额；池满（所有候选都达 MaxInFlight）返回 false。
 func (p *Pool) PickAcquireExcluding(tried map[string]bool) (*auth.Auth, bool) {
+	return p.PickAcquireExcludingRealm(tried, "")
+}
+
+// PickAcquireExcludingRealm 同 PickAcquireExcluding，但只在符合 realm 的账号里选（空 = 不限）。
+func (p *Pool) PickAcquireExcludingRealm(tried map[string]bool, realm string) (*auth.Auth, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	e := p.pickLocked(tried)
+	e := p.pickLockedRealm(tried, realm)
 	if e == nil {
 		return nil, false
 	}
@@ -298,7 +301,7 @@ func (p *Pool) PickAcquireExcluding(tried map[string]bool) (*auth.Auth, bool) {
 func (p *Pool) Peek() *auth.Auth {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if e := p.pickLockedRead(nil); e != nil {
+	if e := p.pickLockedRead(nil, ""); e != nil {
 		return e.a
 	}
 	return nil
@@ -488,7 +491,7 @@ func (p *Pool) CooldownSoft(uid, reason string, retryAfter time.Duration) {
 	if p.lim.SoftCooldownMax > 0 && d > p.lim.SoftCooldownMax {
 		d = p.lim.SoftCooldownMax
 	}
-	p.setUntil(uid, d, reason, "soft")
+	p.setUntil(uid, d, reason)
 }
 
 // CooldownPlan 额度不足冷却。
@@ -497,15 +500,10 @@ func (p *Pool) CooldownPlan(uid string) {
 	if d <= 0 {
 		d = 12 * time.Hour
 	}
-	p.setUntil(uid, d, "额度不足或服务不可用", "plan")
+	p.setUntil(uid, d, "额度不足或服务不可用")
 }
 
-// Cooldown 通用冷却。
-func (p *Pool) Cooldown(uid string, kind CoolKind, d time.Duration, reason string) {
-	p.setUntil(uid, d, reason, kind.String())
-}
-
-func (p *Pool) setUntil(uid string, d time.Duration, reason, kind string) {
+func (p *Pool) setUntil(uid string, d time.Duration, reason string) {
 	p.mu.Lock()
 	if e, ok := p.byUID[uid]; ok {
 		until := time.Now().Add(d)
@@ -514,7 +512,6 @@ func (p *Pool) setUntil(uid string, d time.Duration, reason, kind string) {
 			e.reason = reason
 		}
 		e.lastErrorAt = time.Now()
-		_ = kind
 	}
 	p.mu.Unlock()
 	p.save()
@@ -537,6 +534,52 @@ func (p *Pool) Enable(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.disabled, e.disabledWhy, e.until, e.reason = false, "", time.Time{}, ""
+	}
+	p.mu.Unlock()
+	if ok {
+		p.save()
+	}
+	return ok
+}
+
+// IsPriority 报告账号是否设置了优先消耗。
+func (p *Pool) IsPriority(uid string) bool {
+	p.mu.RLock()
+	e := p.byUID[uid]
+	p.mu.RUnlock()
+	return e != nil && e.priority
+}
+
+// HasAvailablePriority 是否存在「此刻真能选」的优先账号：有 Key、未试过、healthy、在途未满、地区相符。
+// 优先账号只在真的可被选时才压过会话粘性——否则（全部在途满/冷却）普通账号的粘性照常生效。
+func (p *Pool) HasAvailablePriority(tried map[string]bool, realm string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	now := time.Now()
+	for uid, e := range p.byUID {
+		if !e.priority || (tried != nil && tried[uid]) || !e.healthy(now) {
+			continue
+		}
+		if e.a == nil || e.a.APIKeyValue() == "" {
+			continue
+		}
+		if realm != "" && e.a.Realm() != realm {
+			continue
+		}
+		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// SetPriority 设置是否「优先消耗」。
+func (p *Pool) SetPriority(uid string, on bool) bool {
+	p.mu.Lock()
+	e, ok := p.byUID[uid]
+	if ok {
+		e.priority = on
 	}
 	p.mu.Unlock()
 	if ok {
@@ -598,6 +641,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		Realm:       regionCN,
 		Cooling:     !e.until.IsZero() && time.Now().Before(e.until),
 		Disabled:    e.disabled,
+		Priority:    e.priority,
 		ErrCount:    e.errCount,
 		Degraded:    e.degradeCount,
 		InFlight:    e.inFlight,
@@ -623,7 +667,7 @@ const regionCN = "cn"
 
 // load 读 state.json 并套到已加载的账号上。
 func (p *Pool) load() {
-	raw, err := os.ReadFile(p.stateFp)
+	raw, err := safefile.Read(p.stateFp, nil)
 	if err != nil {
 		return
 	}
@@ -640,6 +684,7 @@ func (p *Pool) load() {
 			p.byUID[uid] = e
 		}
 		e.disabled, e.disabledWhy, e.until, e.reason = sa.Disabled, sa.Reason, sa.Until, sa.Reason
+		e.priority = sa.Priority
 		e.errCount, e.degradeCount, e.sessionDead = sa.Breaker, sa.Degrade, sa.SessDead
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
 	}
@@ -650,11 +695,14 @@ func (p *Pool) save() {
 	if p.stateFp == "" {
 		return
 	}
+	// 在 saveMu 内取快照并写盘：后到的调用拿到的一定是最新状态。
+	p.saveMu.Lock()
+	defer p.saveMu.Unlock()
 	p.mu.RLock()
 	sf := stateFile{Accounts: map[string]stateAccount{}}
 	for uid, e := range p.byUID {
 		sf.Accounts[uid] = stateAccount{
-			Disabled: e.disabled, Reason: reasonOf(e), Until: e.until,
+			Disabled: e.disabled, Priority: e.priority, Reason: reasonOf(e), Until: e.until,
 			Breaker: e.errCount, Degrade: e.degradeCount, SessDead: e.sessionDead,
 			LastError: e.lastError, LastErrorAt: e.lastErrorAt,
 		}
@@ -668,7 +716,10 @@ func (p *Pool) save() {
 	if dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o700)
 	}
-	_ = os.WriteFile(p.stateFp, data, 0o600)
+	// 原子替换 + 保留 .bak：直接 WriteFile 在掉电时可能留下空/半截 state.json，重启后池状态（含优先消耗标记）全丢。
+	if err := safefile.WriteKeep(p.stateFp, data, 0o600); err != nil {
+		log.Printf("WARN: 保存池状态失败 %s: %v", p.stateFp, err)
+	}
 }
 
 func reasonOf(e *entry) string {

@@ -25,6 +25,7 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
 	"github.com/jornlin/sophnet2api-panel/internal/scheduler"
+	"github.com/jornlin/sophnet2api-panel/internal/session"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
@@ -44,6 +45,7 @@ type Config struct {
 	ConfigPath string
 	LoadConfig func() (any, error)
 	SaveConfig func(raw []byte) ([]string, error)
+	Session    *session.Router
 }
 
 // Panel 挂在 /panel/ 下。
@@ -113,6 +115,7 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/refresh", p.withAuth(p.accountRefresh))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/disable", p.withAuth(p.accountDisable))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/enable", p.withAuth(p.accountEnable))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/priority", p.withAuth(p.accountPriority))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/remove", p.withAuth(p.accountRemove))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/clear-cooldown", p.withAuth(p.accountClear))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/balance", p.withAuth(p.accountBalance))
@@ -813,6 +816,32 @@ func (p *Panel) accountEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	p.cfg.Pool.Enable(uid)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// accountPriority 设置/取消「优先消耗」：优先级账号可用时只会从它们里选，直至全部冷却/禁用/满在途。
+func (p *Panel) accountPriority(w http.ResponseWriter, r *http.Request) {
+	uid, ok := p.uidFrom(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		On *bool `json:"on"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.On == nil {
+		writeErr(w, http.StatusBadRequest, "缺少 on 字段")
+		return
+	}
+	on := *body.On
+	was := p.cfg.Pool.IsPriority(uid)
+	if !p.cfg.Pool.SetPriority(uid, on) {
+		writeErr(w, http.StatusNotFound, "账号不存在")
+		return
+	}
+	if was != on && p.cfg.Session != nil {
+		// 优先集合变了：清掉旧的会话粘性，新请求按新优先级重新选号。
+		p.cfg.Session.UnbindAll()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "priority": on})
 }
 
 func (p *Panel) accountRemove(w http.ResponseWriter, r *http.Request) {

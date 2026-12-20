@@ -82,6 +82,9 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.MaxRotate <= 0 {
 		cfg.MaxRotate = defaultMaxRotate
 	}
+	if cfg.BusyRotate == 0 {
+		cfg.BusyRotate = defaultBusyRotate
+	}
 	if cfg.BusyRotate < 0 {
 		cfg.BusyRotate = 0
 	}
@@ -604,7 +607,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 预算由上一次失败类型决定：首次用基础预算；上游繁忙类失败后放宽（MaxRotate+BusyRotate）。
-		if attempt >= h.retryBudget(lastErr) {
+		// 但「账号级灾难」（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有别的可用号就继续轮转：
+		// 优先消耗账号要逐个耗到冷却为止，不能被固定预算截断。
+		if attempt >= h.retryBudget(lastErr) && !(lastErr != nil && perAccountCatastrophic(lastErr) && hasUntriedHealthy(h.cfg.Pool, tried, realm)) {
 			break
 		}
 		// 按地区选号：国际版模型只有国际号能做，反之亦然。
@@ -723,33 +728,23 @@ func queueDelay(err error) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
+// acquireMu 保证「粘性命中 → 选号」对池状态视图一致；只包住选号临界区，不覆盖等待空位的循环。
+var acquireMu sync.Mutex
+
 // acquireAccount 挑一个账号并占用在途名额：会话粘性命中优先，否则按权重挑。
 //
 // 返回的 release 必须在这次尝试结束（无论成败）后调用一次——在途名额泄漏会把账号
 // 慢慢挤出池（达到 max_in_flight 后不再可选）。
 func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, sessKey, realm string) (*auth.Auth, func()) {
-	if sessKey != "" && h.cfg.Session != nil {
-		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] {
-			if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
-				if realm == "" || a.Realm() == realm {
-					return a, func() { h.cfg.Pool.Release(uid) }
-				}
-				// 粘住的号地区不符（换模型/换地区了）→ 还回在途名额再解绑，别白占着。
-				h.cfg.Pool.Release(uid)
-			}
-			// 粘住的号不可用（冷却/禁用/在途满/地区不符）→ 解绑，本轮重新分配。
-			h.cfg.Session.Unbind(sessKey)
-		}
-	}
-	// 池子只是被占满（还有 healthy 号）时短暂等空位，而不是立刻 503；
+	// 池子只是被占满（还有可等的号）时短暂等空位，而不是立刻 503；
 	// 池子真空了（全部冷却/禁用）或本轮已试过账号，则立即返回。
 	deadline := time.Now().Add(poolCapacityWait)
 	for {
-		if a, ok := h.cfg.Pool.PickAcquireExcluding(tried); ok {
+		if a, done := h.tryAcquire(tried, sessKey, realm); done {
 			uid := a.UID
 			return a, func() { h.cfg.Pool.Release(uid) }
 		}
-		if len(tried) > 0 || !h.cfg.Pool.HasHealthy(realm) || !time.Now().Before(deadline) {
+		if len(tried) > 0 || !h.hasWaitableHealthy(tried, realm) || !time.Now().Before(deadline) {
 			return nil, func() {}
 		}
 		select {
@@ -758,6 +753,51 @@ func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, ses
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// hasWaitableHealthy 池里是否还有没试过、此刻 healthy 的账号（可能只是暂时在途满，值得等一个空位）。
+// 只看 healthy，不看在途：调用方正是要等空位。按 tried（和 realm）过滤，避免等一个这一轮不能用的号。
+func (h *Handler) hasWaitableHealthy(tried map[string]bool, realm string) bool {
+	return hasUntriedHealthy(h.cfg.Pool, tried, realm)
+}
+
+// hasUntriedHealthy 池里是否还有没试过、此刻可用（未冷却/禁用）的账号；realm 非空时只看该地区。
+func hasUntriedHealthy(p *pool.Pool, tried map[string]bool, realm string) bool {
+	for _, st := range p.List() {
+		if tried[st.UID] || st.Disabled || st.Cooling {
+			continue
+		}
+		if realm != "" {
+			if a := p.AuthByUID(st.UID); a == nil || a.Realm() != realm {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// tryAcquire 单次选号尝试：会话粘性命中优先，否则按池子权重挑（原子占用在途名额）。
+// 优先消耗账号可用时，粘性到普通账号的旧绑定作废，保证优先账号先把额度用完。
+func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string) (*auth.Auth, bool) {
+	acquireMu.Lock()
+	defer acquireMu.Unlock()
+	prior := h.cfg.Pool.HasAvailablePriority(tried, realm)
+	if sessKey != "" && h.cfg.Session != nil {
+		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) {
+			if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
+				if realm == "" || a.Realm() == realm {
+					return a, true
+				}
+				// 粘住的号地区不符（换模型/换地区了）→ 还回在途名额再解绑，别白占着。
+				h.cfg.Pool.Release(uid)
+			}
+			// 粘住的号不可用（冷却/禁用/在途满/地区不符）或优先账号可用但粘的是普通号 → 解绑，重新分配。
+			h.cfg.Session.Unbind(sessKey)
+		}
+	}
+	a, ok := h.cfg.Pool.PickAcquireExcludingRealm(tried, realm)
+	return a, ok
 }
 
 // poolCapacityWait 是「号池被占满」时等待空位的最长时间。真没号（全冷却/禁用）
@@ -907,20 +947,18 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 }
 
 // noteFailure 按错误类型记账（HTTP 级与流内错误共用这一张表）：
-//   - 1005 权益不足 → 计划硬冷却（plan_credit）；
-//   - 429/4008 限流 → 软冷却（指数退避到 soft_rate_max）；
+//   - 额度不足 → 计划硬冷却（plan_credit）；
+//   - 429 限流 → 软冷却；
 //   - 401 session 失效 → 连续达阈值才禁用；
-//   - 5xx → 熔断计数；
-//   - 其余 4xx（参数/404 等）→ 降权计数，不罚号；
-//   - ErrNone（模型/参数问题，如 4001）→ 不记账：与账号无关，写进去只会污染状态。
+//   - 5xx / 网关超时 / 排队 / 模型/参数问题 → 不罚号（换号重试由主循环负责）；
+//   - 其余 4xx → 不罚号；未归类错误 → 降权计数。
 func (h *Handler) noteFailure(uid string, kind sophnet.ErrKind, retryAfterSecs int64) {
 	switch kind {
 	case sophnet.ErrNone:
 		// no-op
 	case sophnet.ErrClient:
-		// 调用方 4xx（参数/未识别的业务码，11101 这类）与账号无关：罚号只会把好号推向
-		// 降权→熔断，而真正该做的是把上游状态码如实回给调用方（见 chatCompletions 的
-		// fail-fast 分支）。
+		// 调用方 4xx（参数/未识别的业务码，11101 这类）与账号无关：只换号重试、不罚号，
+		// 预算耗尽后把上游状态码如实回给调用方。
 		// no-op
 	case sophnet.ErrPlanLimit:
 		h.cfg.Pool.CooldownPlan(uid)
@@ -937,7 +975,7 @@ func (h *Handler) noteFailure(uid string, kind sophnet.ErrKind, retryAfterSecs i
 		// 排队/资源受限是模型侧的窗口，与账号健康无关：罚号只会把好号推向熔断。
 		// no-op
 	case sophnet.ErrGateway:
-		// 网关超时/请求过大：与账号健康无关，换号只会把每个号都罚一遍还白重发巨体。
+		// 网关超时/首字节超时：与账号健康无关，不罚号，仍按基础预算换号。
 		// no-op
 	case sophnet.ErrReasoningLoop:
 		// 思考链复读是模型侧问题，换号也未必更好；不罚号，客户端自己决定要不要重试。
