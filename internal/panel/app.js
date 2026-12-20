@@ -3072,6 +3072,7 @@ function handleClick(e) {
     if (currentView === 'accounts') openAccount(row.dataset.trow);
     else if (currentView === 'balance') openBalanceDetail(row.dataset.trow);
     else if (currentView === 'billing') openBillDetail(row.dataset.trow);
+    else if (currentView === 'invite') openInviteDetail(row.dataset.trow);
     return;
   }
   // 按钮动作
