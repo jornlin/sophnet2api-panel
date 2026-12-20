@@ -186,14 +186,14 @@ func TestLifetimeCounters(t *testing.T) {
 	p.NoteError("u1")
 	p.NoteSuccess("u1")
 	st, _ := p.Status("u1")
-	if st.SuccessTotal != 2 || st.FailTotal != 1 || st.LastSuccessAt.IsZero() {
+	if st.SuccessTotal != 2 || st.FailTotal != 1 || st.LastSuccessAt == nil {
 		t.Fatalf("counters = %+v", st)
 	}
 	p2 := New(fp)
 	p2.Add(mk("u1"))
 	p2.Add(mk("u2"))
 	st2, _ := p2.Status("u1")
-	if st2.SuccessTotal != 2 || st2.FailTotal != 1 || st2.LastSuccessAt.IsZero() {
+	if st2.SuccessTotal != 2 || st2.FailTotal != 1 || st2.LastSuccessAt == nil {
 		t.Fatalf("reload counters = %+v", st2)
 	}
 	stU2, _ := p2.Status("u2")

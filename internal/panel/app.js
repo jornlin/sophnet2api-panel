@@ -308,7 +308,8 @@ function isBalanceAlert(b) { return !!(b && b.balanceThreshold > 0 && usableBala
 function fmtTime(s) {
   if (!s) return '—';
   const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  // Go time.Time 零值序列化成 "0001-01-01T00:00:00Z"（omitempty 对结构体不生效），按没记录处理。
+  if (isNaN(d.getTime()) || d.getFullYear() < 2000) return '—';
   const p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
@@ -789,12 +790,20 @@ function accOkCell(a) {
   return `<span class="okfail" title="${esc(title)}"><b class="ok">${fmtNum(ok)}</b><i>x</i>${failHtml}</span>`;
 }
 
-/* 账号池「最近成功」列：pool 的 LastSuccessAt 与台账的 last_ok 取较晚者（两者记录点不同）。 */
+/* 账号池「最近成功」列：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
+   Go 的 time.Time 零值不会被 omitempty 省略，序列化成 "0001-01-01T00:00:00Z"——必须按
+   "没记录" 处理，否则 new Date() 得到负时间戳会走错分支（u 为 null 时还直接报错）。 */
+function validTime(s) {
+  if (!s) return 0;
+  const t = new Date(s).getTime();
+  return (!isNaN(t) && t > 0) ? t : 0;
+}
 function accLastOk(a) {
   const u = a.usage || null;
-  const t1 = a.last_success_at ? new Date(a.last_success_at).getTime() : 0;
-  const t2 = u && u.last_ok ? new Date(u.last_ok).getTime() : 0;
-  return t1 >= t2 ? (t1 ? a.last_success_at : '') : u.last_ok;
+  const t1 = validTime(a.last_success_at);
+  const t2 = u ? validTime(u.last_ok) : 0;
+  if (t2 > t1) return u.last_ok;
+  return t1 ? a.last_success_at : '';
 }
 function accRecentCell(a) {
   const t = accLastOk(a);
@@ -1857,7 +1866,7 @@ async function viewUsage(root) {
     { key: 'total_tokens', label: '合计', sortable: true, right: true, mono: true, render: x => fmtNum(x.total_tokens) },
     { key: 'avg_latency_ms', label: '平均延迟', sortable: true, right: true, mono: true, render: x => x.avg_latency_ms ? fmtSec(x.avg_latency_ms) : '—' },
     { key: 'life', label: '累计(全历史)', right: true, mono: true, render: x => x.life ? fmtNum(x.life.total_tokens) : '—' },
-    { key: 'last_ok', label: '最近成功', sortable: true, sortVal: x => x.last_ok || '', render: x => x.last_ok ? esc(fmtTime(x.last_ok)) : '—' },
+    { key: 'last_ok', label: '最近成功', sortable: true, sortVal: x => validTime(x.last_ok) || '', render: x => validTime(x.last_ok) ? esc(fmtTime(x.last_ok)) : '—' },
   ] : [
     { key: 'key', label: '模型', sortable: true, mono: true, render: x => `<b>${hl(x.key, kw)}</b>` },
     { key: 'requests', label: '请求', sortable: true, right: true, mono: true },

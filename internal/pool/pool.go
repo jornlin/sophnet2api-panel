@@ -44,9 +44,9 @@ type Status struct {
 	LastError   string    `json:"last_error,omitempty"`
 	// SuccessTotal / FailTotal 累计成功 / 失败尝试次数（自记录起，落盘保留）。
 	// 与 ErrCount（连续错误熔断计数）不同：那是有状态、成功后清零的；这两个是只增不减的观测值。
-	SuccessTotal  int64     `json:"success_count"`
-	FailTotal     int64     `json:"fail_total"`
-	LastSuccessAt time.Time `json:"last_success_at,omitempty"`
+	SuccessTotal  int64      `json:"success_count"`
+	FailTotal     int64      `json:"fail_total"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 }
 
 type entry struct {
@@ -666,7 +666,10 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		SuccessTotal: e.successTotal,
 		FailTotal:    e.failTotal,
 	}
-	st.LastSuccessAt = e.lastSuccess
+	if !e.lastSuccess.IsZero() {
+		t := e.lastSuccess
+		st.LastSuccessAt = &t
+	}
 	st.Until = e.until
 	st.Reason = e.reason
 	if st.Disabled && st.Reason == "" {
