@@ -1947,6 +1947,7 @@ async function viewUsage(root) {
     if (kw2) list = list.filter(x => (x.key + ' ' + (x.extra || '')).toLowerCase().includes(kw2));
     $('usgTable').innerHTML = clientTable(list, cols, st, kw2, { empty: '暂无用量记录（本地台账会在网关收到请求后记录）' });
   };
+  root._usgDraw = draw;
   draw();
   const q = root.querySelector('[data-usg-q]');
   if (q) q.addEventListener('input', () => { st.q = q.value; st.page = 1; draw(); });
@@ -2010,7 +2011,7 @@ async function viewRequests(root) {
       const k = el.dataset.req;
       if (k === 'from' || k === 'to') return; // 由 bindReqRange 统一绑定
       if (isText(k)) {
-        el.addEventListener('input', () => { st[k] = el.value; st.page = 1; debounce(() => refresh(), 350); });
+        el.addEventListener('input', () => { st[k] = el.value; st.page = 1; debounce('req-filter', () => refresh(), 350); });
       } else {
         el.addEventListener('change', () => { st[k] = el.value; st.page = 1; refresh(); });
       }
@@ -2034,6 +2035,7 @@ async function viewRequests(root) {
 }
 
 async function loadReqData(st) {
+  if (!$('reqStats') || !$('reqTable')) return; // 视图已切走（延迟 debounce 触发）时丢弃
   const params = new URLSearchParams();
   params.set('limit', st.size); params.set('page', st.page); params.set('sort', st.sort); params.set('order', st.dir);
   ['q', 'account', 'model', 'outcome', 'retried', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
@@ -2145,8 +2147,12 @@ async function viewBilling(root) {
       </div>
       <div id="billTable">${clientTable(list, cols, st, kw, { empty: '该区间无账单数据', rowClick: true, rowKey: 'uid' })}</div>
     </div>`;
+  root._billDraw = () => {
+    const k2 = (st.q || '').trim().toLowerCase();
+    $('billTable').innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, r.name].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' });
+  };
   const bq = root.querySelector('[data-bill-q]');
-  if (bq) bq.addEventListener('input', () => { st.q = bq.value; st.page = 1; const k2 = st.q.trim().toLowerCase(); $('billTable').innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, r.name].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' }); });
+  if (bq) bq.addEventListener('input', () => { st.q = bq.value; st.page = 1; root._billDraw(); });
   $('billBegin').addEventListener('change', () => { st.begin = $('billBegin').value; st.page = 1; reloadCurrent(); });
   $('billEnd').addEventListener('change', () => { st.end = $('billEnd').value; st.page = 1; reloadCurrent(); });
   void ymdLabel;
@@ -2154,7 +2160,11 @@ async function viewBilling(root) {
 
 // 单账号账单详情弹窗（按日趋势 + 近 12 月趋势 + 按项目 + 按日明细）。
 async function openBillDetail(uid) {
-  const st = qs('billing', { begin: '', end: '', q: '', page: 1, size: 10, sort: 'date', dir: 'desc' });
+  // 详情弹窗用独立状态：与主页面 QS.billing 共用时，弹窗的 size/sort/page/q
+  // 会覆盖主表分页排序（点开弹窗后主表变乱）。弹窗只需 begin/end 区间来自主表。
+  const main = qs('billing', { begin: '', end: '', q: '', page: 1, size: 20, sort: 'cost', dir: 'desc', force: false });
+  const st = window.__billDetailSt || (window.__billDetailSt = { q: '', page: 1, size: 10, sort: 'date', dir: 'desc' });
+  st.begin = main.begin; st.end = main.end;
   const a = ((lastOverview && lastOverview.accounts) || []).find(x => x.uid === uid) || {};
   const nm = a.nickname && a.nickname !== uid ? a.nickname : uid;
   openModalWide('账单详情 · ' + nm, `<div id="billDetailBody"><div class="empty"><span class="spin"></span><span>正在加载…</span></div></div>`, null, 'bill-modal');
@@ -2666,25 +2676,32 @@ async function viewLogs(root) {
       <button class="btn ghost sm" data-act="log-clear-filters">清空筛选</button>
     </div>
     <div id="logBody"></div></div>`;
+  const allLogs = (d.logs || []).map((l, i) => ({ i, ts: l.ts, ch: l.ch || 'sys', text: l.text || '' }));
+  // 只重绘 #logBody（筛选/搜索/翻页/改条数都是），不重绘整个视图，输入框不失焦
+  const draw = () => {
+    const kw = (st.q || '').trim().toLowerCase();
+    let logs = allLogs.slice();
+    if (st.ch) logs = logs.filter(l => l.ch === st.ch);
+    if (kw) logs = logs.filter(l => (l.text + ' ' + l.ch).toLowerCase().includes(kw));
+    if (st.sort === 'time' && st.dir === 'asc') logs.reverse();
+    const total = logs.length;
+    const pages = Math.max(1, Math.ceil(total / st.size));
+    if (st.page > pages) st.page = pages;
+    if (st.page < 1) st.page = 1;
+    const paged = logs.slice((st.page - 1) * st.size, st.page * st.size);
+    const chCls = c => /err|fail|fatal|panic/i.test(c) ? 'err' : (/warn/i.test(c) ? 'warn' : '');
+    $('logBody').innerHTML = paged.length ? `<div class="feed">${paged.map(l => `<div class="l"><span class="ts">${esc(fmtTimeSec(l.ts))}</span><span class="ch ${chCls(l.ch)}">${esc(l.ch)}</span><span class="tx">${hl(l.text, kw)}</span></div>`).join('')}</div>
+      <div class="pager"><span>共 ${total} 条 · 第 ${st.page} / ${pages} 页</span><span class="grow"></span><select data-tpsize>${[25, 50, 100, 200].map(s => `<option value="${s}" ${s === st.size ? 'selected' : ''}>${s} 条/页</option>`).join('')}</select><button data-tpage="${st.page - 1}" ${st.page <= 1 ? 'disabled' : ''}>‹ 较新</button><button data-tpage="${st.page + 1}" ${st.page >= pages ? 'disabled' : ''}>较旧 ›</button></div>`
+      : `<div class="empty">${S().empty}<span>暂无日志</span></div>`;
+  };
+  root._logDraw = draw;
   {
     const lq = root.querySelector('[data-log-q]');
     const lc = root.querySelector('[data-log-ch]');
-    if (lq) lq.addEventListener('input', () => { st.q = lq.value; st.page = 1; debounce(() => reloadCurrent(), 250); });
-    if (lc) lc.addEventListener('change', () => { st.ch = lc.value; st.page = 1; reloadCurrent(); });
+    if (lq) lq.addEventListener('input', () => { st.q = lq.value; st.page = 1; debounce('log-filter', draw, 150); });
+    if (lc) lc.addEventListener('change', () => { st.ch = lc.value; st.page = 1; draw(); });
   }
-  const kw = (st.q || '').trim().toLowerCase();
-  let logs = (d.logs || []).map((l, i) => ({ i, ts: l.ts, ch: l.ch || 'sys', text: l.text || '' }));
-  if (st.ch) logs = logs.filter(l => l.ch === st.ch);
-  if (kw) logs = logs.filter(l => (l.text + ' ' + l.ch).toLowerCase().includes(kw));
-  if (st.sort === 'time' && st.dir === 'asc') logs.reverse();
-  const total = logs.length;
-  const pages = Math.max(1, Math.ceil(total / st.size));
-  if (st.page > pages) st.page = pages;
-  const paged = logs.slice((st.page - 1) * st.size, st.page * st.size);
-  const chCls = c => /err|fail|fatal|panic/i.test(c) ? 'err' : (/warn/i.test(c) ? 'warn' : '');
-  $('logBody').innerHTML = paged.length ? `<div class="feed">${paged.map(l => `<div class="l"><span class="ts">${esc(fmtTimeSec(l.ts))}</span><span class="ch ${chCls(l.ch)}">${esc(l.ch)}</span><span class="tx">${hl(l.text, kw)}</span></div>`).join('')}</div>
-    <div class="pager"><span>共 ${total} 条 · 第 ${st.page} / ${pages} 页</span><span class="grow"></span><select data-tpsize>${[25, 50, 100, 200].map(s => `<option value="${s}" ${s === st.size ? 'selected' : ''}>${s} 条/页</option>`).join('')}</select><button data-tpage="${st.page - 1}" ${st.page <= 1 ? 'disabled' : ''}>‹ 较新</button><button data-tpage="${st.page + 1}" ${st.page >= pages ? 'disabled' : ''}>较旧 ›</button></div>`
-    : `<div class="empty">${S().empty}<span>暂无日志</span></div>`;
+  draw();
 }
 
 /* ── 视图：可视化系统设置 ─────────────────────────────── */
@@ -2978,7 +2995,7 @@ function onTableSort(key) {
   if (!st) return;
   if (st.sort === key) st.dir = st.dir === 'desc' ? 'asc' : 'desc'; else { st.sort = key; st.dir = 'asc'; }
   st.page = 1;
-  reloadCurrent();
+  rerenderTable();
 }
 function reloadCurrent() { loadView(currentView).catch(e => { if (e.message !== 'unauthorized') toast(e.message, 'err'); }); }
 
@@ -2999,13 +3016,7 @@ function handleClick(e) {
   if (pbtn && pbtn.dataset.tpage) {
     const st = pageStateFor(currentView);
     if (st) { st.page = Math.max(1, parseInt(pbtn.dataset.tpage, 10) || 1); }
-    const vr = document.querySelector('#viewRoot');
-    if (currentView === 'accounts' && vr._accFilter) vr._accFilter();
-    else if (currentView === 'balance' && vr._balFilter) vr._balFilter();
-    else if (currentView === 'billing') { const bb = $('billBody'); if (bb && bb._daysFilter) bb._daysFilter(); else reloadCurrent(); }
-    else if (currentView === 'invite') filterInviteTable();
-    else if (currentView === 'requests' && vr._reqRefresh) vr._reqRefresh();
-    else reloadCurrent();
+    rerenderTable();
     return;
   }
   // 请求记录表头排序
@@ -3052,19 +3063,26 @@ function handleClick(e) {
   dispatchAct(act, btn, uid).catch(err => { if (err.message !== 'unauthorized') toast(err.message || String(err), 'err'); });
 }
 
+// rerenderTable 通用「翻页 / 改每页条数 / 排序后」的视图重绘：本地有过滤回调的直接重绘，
+// 其余走 reloadCurrent()。各视图的交互动作统一走这里，避免漏视图。
+function rerenderTable() {
+  const vr = document.querySelector('#viewRoot');
+  if (currentView === 'accounts' && vr && vr._accFilter) { vr._accFilter(); return; }
+  if (currentView === 'balance' && vr && vr._balFilter) { vr._balFilter(); return; }
+  if (currentView === 'billing' && vr && vr._billDraw) { vr._billDraw(); return; }
+  if (currentView === 'invite') { filterInviteTable(); return; }
+  if (currentView === 'requests' && vr && vr._reqRefresh) { vr._reqRefresh(); return; }
+  if (currentView === 'models') { filterModelTable(); return; }
+  if (currentView === 'logs' && vr && vr._logDraw) { vr._logDraw(); return; }
+  if (currentView === 'usage' && vr && vr._usgDraw) { vr._usgDraw(); return; }
+  reloadCurrent();
+}
+
 function setPagerSize(size) {
   const st = pageStateFor(currentView);
   if (!st) return;
   st.size = size; st.page = 1;
-  // 与 data-tpage 翻页同一套视图分发：本地可重绘的直接重绘，其余 reload 当前视图
-  const vr = document.querySelector('#viewRoot');
-  if (currentView === 'accounts' && vr && vr._accFilter) vr._accFilter();
-  else if (currentView === 'balance' && vr && vr._balFilter) vr._balFilter();
-  else if (currentView === 'billing') { const bb = $('billBody'); if (bb && bb._daysFilter) bb._daysFilter(); else reloadCurrent(); }
-  else if (currentView === 'invite') filterInviteTable();
-  else if (currentView === 'requests' && vr && vr._reqRefresh) vr._reqRefresh();
-  else if (currentView === 'models') filterModelTable();
-  else reloadCurrent();
+  rerenderTable();
 }
 
 async function dispatchAct(act, btn, uid) {
@@ -3172,14 +3190,19 @@ async function dispatchAct(act, btn, uid) {
 }
 
 /* ── 输入 / 选择事件委托 ──────────────────────────────── */
-let debounceTimer = null;
-function debounce(fn, ms) { clearTimeout(debounceTimer); debounceTimer = setTimeout(fn, ms || 250); }
+const debounceTimers = new Map();
+// 按 key 独立去抖（每处调用点一个固定 key 对应一个 timer）：
+// 跨视图 / 跨输入互不取消，同一输入连续敲字节流只保留最后一次。
+function debounce(key, fn, ms) {
+  if (debounceTimers.has(key)) clearTimeout(debounceTimers.get(key));
+  debounceTimers.set(key, setTimeout(() => { debounceTimers.delete(key); fn(); }, ms || 250));
+}
 
 function handleInput(e) {
   const t = e.target;
   const v = currentView;
   if (v === 'accounts') {
-    if (t.matches('[data-acc-q]')) { const st = QS.accounts; st.q = t.value; st.page = 1; debounce(() => { const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); }); return; }
+    if (t.matches('[data-acc-q]')) { const st = QS.accounts; st.q = t.value; st.page = 1; debounce('acc-filter', () => { const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); }); return; }
     return;
   }
 }
