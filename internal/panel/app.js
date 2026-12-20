@@ -3056,9 +3056,15 @@ function setPagerSize(size) {
   const st = pageStateFor(currentView);
   if (!st) return;
   st.size = size; st.page = 1;
+  // 与 data-tpage 翻页同一套视图分发：本地可重绘的直接重绘，其余 reload 当前视图
   const vr = document.querySelector('#viewRoot');
-  if (currentView === 'requests' && vr && vr._reqRefresh) { vr._reqRefresh(); return; }
-  reloadCurrent();
+  if (currentView === 'accounts' && vr && vr._accFilter) vr._accFilter();
+  else if (currentView === 'balance' && vr && vr._balFilter) vr._balFilter();
+  else if (currentView === 'billing') { const bb = $('billBody'); if (bb && bb._daysFilter) bb._daysFilter(); else reloadCurrent(); }
+  else if (currentView === 'invite') filterInviteTable();
+  else if (currentView === 'requests' && vr && vr._reqRefresh) vr._reqRefresh();
+  else if (currentView === 'models') filterModelTable();
+  else reloadCurrent();
 }
 
 async function dispatchAct(act, btn, uid) {
@@ -3182,7 +3188,7 @@ function handleChange(e) {
   const t = e.target;
   const v = currentView;
   if (t.matches('[data-tpsize]')) { setPagerSize(parseInt(t.value, 10) || 20); return; }
-  if (t.matches('[data-tsize]')) { const st = QS.models; st.size = parseInt(t.value, 10) || 20; filterModelTable(); return; }
+  if (t.matches('[data-tsize]')) { setPagerSize(parseInt(t.value, 10) || 20); return; }
   if (v === 'accounts' && t.matches('[data-acc-state]')) { const st = QS.accounts; st.state = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-token]')) { const st = QS.accounts; st.token = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
   if (v === 'accounts' && t.matches('[data-acc-bal]')) { const st = QS.accounts; st.bal = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }
