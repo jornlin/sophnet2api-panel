@@ -94,9 +94,12 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	tried := map[string]bool{}
 	var lastErr error
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
 		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
@@ -107,9 +110,8 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		var res *sophnet.VideoGenResult
 		var err error
 		func() {
@@ -117,6 +119,7 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 			res, err = h.cfg.Upstream.VideoGenerate(r.Context(), acct, chatReq)
 		}()
 		if err != nil {
+			tr.finishAttempt(err)
 			var ue *sophnet.Error
 			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
 				h.cfg.Pool.NoteSessionDead(acct.UID)
@@ -126,21 +129,20 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
 			lastErr = err
-			if errors.As(err, &ue) && (ue.Kind == sophnet.ErrClient || ue.Kind == sophnet.ErrNone) {
-				writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
 				return
 			}
 			continue
 		}
+		tr.finishAttempt(nil)
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		writeJSON(w, http.StatusOK, videoTaskObject(res, "/v1/videos/"))
 		return
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
-	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // videosGet GET /v1/videos/{id}：查询视频任务。
@@ -156,7 +158,13 @@ func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
 	}
 	tried := map[string]bool{}
 	var lastErr error
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
+		if r.Context().Err() != nil {
+			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
+		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
 			break
@@ -166,9 +174,8 @@ func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		var res *sophnet.VideoGenResult
 		var err error
 		func() {
@@ -176,22 +183,29 @@ func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
 			res, err = h.cfg.Upstream.VideoTaskOf(r.Context(), acct, id)
 		}()
 		if err != nil {
+			tr.finishAttempt(err)
 			var ue *sophnet.Error
-			if errors.As(err, &ue) && ue.Kind == sophnet.ErrClient {
-				writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
-				return
+			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
+				h.cfg.Pool.NoteSessionDead(acct.UID)
+			} else if errors.As(err, &ue) && ue.Kind != sophnet.ErrClient && ue.Kind != sophnet.ErrNone {
+				h.noteFailure(acct.UID, ue.Kind, ue.RetryAfterSecs)
+			} else if !errors.As(err, &ue) {
+				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
 			lastErr = err
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
+				return
+			}
 			continue
 		}
+		tr.finishAttempt(nil)
 		writeJSON(w, http.StatusOK, videoTaskObject(res, "/v1/videos/"))
 		return
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
-	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // normalizeVideoModel 归一入站 model：去掉 realm 前缀（cn:），大小写不敏感；
@@ -279,7 +293,14 @@ func (h *Handler) videosContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tried := map[string]bool{}
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		if r.Context().Err() != nil {
+			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
+		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
 			break
@@ -289,16 +310,27 @@ func (h *Handler) videosContent(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		var res *sophnet.VideoGenResult
 		var err error
 		func() {
 			defer release()
 			res, err = h.cfg.Upstream.VideoTaskOf(r.Context(), acct, id)
 		}()
-		if err != nil || res == nil {
+		if err != nil {
+			tr.finishAttempt(err)
+			lastErr = err
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
+				return
+			}
+			continue
+		}
+		tr.finishAttempt(nil)
+		if res == nil {
 			continue
 		}
 		if videoStatus(res.Status) != "completed" || res.VideoURL == "" {
@@ -308,5 +340,5 @@ func (h *Handler) videosContent(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, res.VideoURL, http.StatusFound)
 		return
 	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", "all accounts unavailable (cooling/disabled)")
+	writeFinalUpstreamError(w, lastErr)
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
+	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
 
@@ -34,6 +36,10 @@ type reqTrace struct {
 	Account  string
 	// Attempts 本请求实际尝试过的账号次数（含同账号排队重试与换号轮转）。
 	Attempts int
+	// Trail 逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时），面板据此展示
+	// 「换号重试记录」并支持按是否重试筛选。
+	Trail     []reqlog.Attempt
+	attemptAt time.Time
 	// TTFBMs 客户端感知的首字延迟：从入站请求开始到上游第一帧可用（含排队/重试/换号）。
 	// 只记第一次成功出站的首帧；reqlog 归档与面板据此定位「首字慢」是网关还是上游。
 	TTFBMs int64
@@ -113,13 +119,68 @@ func traceFrom(r *http.Request) *reqTrace {
 	return t
 }
 
-// noteAttempt 记录一次账号尝试：Account 覆盖为当前账号（成功时即实际服务号），Attempts 累加。
+// noteAttempt 记录一次账号尝试：Account 覆盖为当前账号（成功时即实际服务号），Attempts 累加，
+// 并在 Trail 里追加一条进行中的记录（finishAttempt 回填结果与耗时）。
 func (t *reqTrace) noteAttempt(acct *auth.Auth) {
 	if t == nil || acct == nil {
 		return
 	}
 	t.Account = accountLabel(acct.UID, acct.Nickname)
 	t.Attempts++
+	t.attemptAt = time.Now()
+	t.Trail = append(t.Trail, reqlog.Attempt{Account: t.Account})
+}
+
+// finishAttempt 回填最近一次尝试的结果：err==nil 记 200 成功，否则记上游状态码/错误分类/原因。
+func (t *reqTrace) finishAttempt(err error) {
+	if t == nil || len(t.Trail) == 0 {
+		return
+	}
+	a := &t.Trail[len(t.Trail)-1]
+	a.Ms = time.Since(t.attemptAt).Milliseconds()
+	if a.Ms < 1 {
+		a.Ms = 1
+	}
+	if err == nil {
+		a.Status = http.StatusOK
+		return
+	}
+	var ue *sophnet.Error
+	if errors.As(err, &ue) {
+		a.Status = ue.Status
+		a.Kind = ue.Kind.String()
+		a.Msg = clipAttemptMsg(ue.Msg)
+		return
+	}
+	var se *sophnet.StreamError
+	if errors.As(err, &se) {
+		a.Status = se.Status
+		a.Kind = se.Kind().String()
+		a.Msg = clipAttemptMsg(se.Msg)
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		a.Status = 499
+		a.Kind = "canceled"
+		a.Msg = clipAttemptMsg(err.Error())
+		return
+	}
+	a.Kind = "error"
+	a.Msg = clipAttemptMsg(err.Error())
+}
+
+// clipAttemptMsg 截断单次尝试的错误原因，避免归档/面板被上游长报文撑大。
+func clipAttemptMsg(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= 160 {
+		return s
+	}
+	// 按 rune 截断，避免切坏中文多字节字符。
+	r := []rune(s)
+	if len(r) <= 160 {
+		return s
+	}
+	return string(r[:160]) + "…"
 }
 
 // tracedPath 只追对话类入站；/v1/models、/status、/panel/ 不产生请求记录。
@@ -230,9 +291,14 @@ func logChatRow(tr *reqTrace, status int, outcome string, dur time.Duration, wit
 	if tr.UpTTFBMs > 0 {
 		uttfb = strconv.FormatInt(tr.UpTTFBMs, 10) + "ms"
 	}
-	log.Printf("| #%03d | %s | %s | %s | %d | tok=%s | credit=%s | ttfb=%s | uttfb=%s | dur=%s | rid=%s | out=%s%s",
+	// 发生过换号重试时追加 att=N，运行日志里一眼能看出重试次数（正常请求保持原格式）。
+	att := ""
+	if tr.Attempts > 1 {
+		att = fmt.Sprintf(" | att=%d", tr.Attempts)
+	}
+	log.Printf("| #%03d | %s | %s | %s | %d | tok=%s | credit=%s | ttfb=%s | uttfb=%s | dur=%s | rid=%s%s | out=%s%s",
 		chatSeq.Add(1), tr.Start.Format("15:04:05"), tr.Model, tr.Account, status,
-		tok, credit, ttfb, uttfb, dur.Round(time.Millisecond), tr.ID, outcome, src)
+		tok, credit, ttfb, uttfb, dur.Round(time.Millisecond), tr.ID, att, outcome, src)
 }
 
 // modelBareName 去掉面板载荷里的域前缀（cn:DeepSeek-Flash → DeepSeek-Flash），
@@ -298,6 +364,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		OK:               ok,
 		Outcome:          outcome,
 		Attempts:         tr.Attempts,
+		Trail:            append([]reqlog.Attempt(nil), tr.Trail...),
 		DurationMs:       time.Since(tr.Start).Milliseconds(),
 		TTFBMs:           tr.TTFBMs,
 		UpTTFBMs:         tr.UpTTFBMs,

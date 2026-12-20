@@ -132,9 +132,12 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 	if tr := traceFrom(r); tr != nil {
 		tr.Model = req.Model
 	}
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
 		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
@@ -145,9 +148,8 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		started := time.Now()
 		var res *sophnet.ImageGenResult
 		var err error
@@ -160,6 +162,7 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 			res, err = h.cfg.Upstream.ImageGenerate(r.Context(), acct, req)
 		}()
 		if err != nil {
+			tr.finishAttempt(err)
 			var ue *sophnet.Error
 			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
 				h.cfg.Pool.NoteSessionDead(acct.UID)
@@ -170,17 +173,17 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 			}
 			h.noteImageUsage(acct.UID, req.Model, started, false, nil)
 			lastErr = err
-			if errors.As(err, &ue) {
-				// 参数/模型/提示词被拒：换号也没用，如实回给调用方。
-				if ue.Kind == sophnet.ErrClient || ue.Kind == sophnet.ErrNone {
-					writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
-					return
-				}
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
+				return
 			}
 			continue
 		}
+		tr.finishAttempt(nil)
 		h.cfg.Pool.NoteSuccess(acct.UID)
-		if tr := traceFrom(r); tr != nil {
+		if tr != nil {
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}
@@ -200,19 +203,7 @@ func (h *Handler) runImage(w http.ResponseWriter, r *http.Request, req sophnet.I
 		_, _ = w.Write(out)
 		return
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
-	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
-}
-
-// statusOfClientErr 业务错误对应的 HTTP 状态：上游 4xx 原样（400/404/422），其余 400。
-func statusOfClientErr(ue *sophnet.Error) int {
-	if ue.Status >= 400 && ue.Status < 500 {
-		return ue.Status
-	}
-	return http.StatusBadRequest
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // buildImageResponse 把上游结果转成 OpenAI 响应体：

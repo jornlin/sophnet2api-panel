@@ -68,9 +68,12 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 	}
 	tried := map[string]bool{}
 	var lastErr error
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
 		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
@@ -81,9 +84,8 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		started := time.Now()
 		var out []byte
 		var ctype string
@@ -93,6 +95,7 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 			out, ctype, err = h.cfg.Upstream.SpeechSynthesize(r.Context(), acct, sp)
 		}()
 		if err != nil {
+			tr.finishAttempt(err)
 			var ue *sophnet.Error
 			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
 				h.cfg.Pool.NoteSessionDead(acct.UID)
@@ -102,15 +105,18 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
 			lastErr = err
-			if errors.As(err, &ue) && (ue.Kind == sophnet.ErrClient || ue.Kind == sophnet.ErrNone) {
-				writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
 				return
 			}
 			continue
 		}
+		tr.finishAttempt(nil)
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "tts:"+sophnet.TTSModel, started, true, 0)
-		if tr := traceFrom(r); tr != nil {
+		if tr != nil {
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}
@@ -124,11 +130,7 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(out)
 		return
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
-	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // audioTranscriptions POST /v1/audio/transcriptions（multipart 上传 file）：
@@ -161,9 +163,12 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 	tried := map[string]bool{}
 	var lastErr error
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
+		}
+		if attempt >= h.retryBudget(lastErr) {
+			break
 		}
 		acct, release := h.acquireAccount(r.Context(), tried, "", "")
 		if acct == nil {
@@ -174,9 +179,8 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 			release()
 			continue
 		}
-		if tr := traceFrom(r); tr != nil {
-			tr.noteAttempt(acct)
-		}
+		tr := traceFrom(r)
+		tr.noteAttempt(acct)
 		started := time.Now()
 		var text string
 		var err error
@@ -187,6 +191,7 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 			})
 		}()
 		if err != nil {
+			tr.finishAttempt(err)
 			var ue *sophnet.Error
 			if errors.As(err, &ue) && ue.Kind == sophnet.ErrSessionDead {
 				h.cfg.Pool.NoteSessionDead(acct.UID)
@@ -196,15 +201,18 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 				h.noteFailure(acct.UID, sophnet.ErrServer, 0)
 			}
 			lastErr = err
-			if errors.As(err, &ue) && (ue.Kind == sophnet.ErrClient || ue.Kind == sophnet.ErrNone) {
-				writeOpenAIError(w, statusOfClientErr(ue), "upstream_rejected", ue.Msg)
+			if !retryable(err) || attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
 				return
 			}
 			continue
 		}
+		tr.finishAttempt(nil)
 		h.cfg.Pool.NoteSuccess(acct.UID)
 		h.noteAudioUsage(acct.UID, "asr:"+model, started, true, 0)
-		if tr := traceFrom(r); tr != nil {
+		if tr != nil {
 			if tr.TTFBMs == 0 {
 				tr.TTFBMs = time.Since(tr.Start).Milliseconds()
 			}
@@ -221,11 +229,7 @@ func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"text": text})
 		return
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
-	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // audioTranscriptionForm 解析 /v1/audio/transcriptions 的 multipart 表单。

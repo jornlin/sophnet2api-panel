@@ -452,6 +452,7 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 		Model:     q.Get("model"),
 		ClientIP:  q.Get("client_ip"),
 		UserAgent: q.Get("user_agent"),
+		Retried:   q.Get("retried"),
 		From:      parseTimeParam(q.Get("from")),
 		To:        parseTimeParam(q.Get("to")),
 	}
@@ -525,6 +526,8 @@ func sortEvents(es []reqlog.Event, key string, desc bool) {
 		less = func(i, j int) bool { return es[i].TTFBMs < es[j].TTFBMs }
 	case "total_tokens", "tokens":
 		less = func(i, j int) bool { return es[i].TotalTokens < es[j].TotalTokens }
+	case "attempts":
+		less = func(i, j int) bool { return es[i].Attempts < es[j].Attempts }
 	case "model":
 		less = func(i, j int) bool { return strings.ToLower(es[i].Model) < strings.ToLower(es[j].Model) }
 	case "account":

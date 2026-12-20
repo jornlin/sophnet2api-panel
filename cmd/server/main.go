@@ -174,6 +174,10 @@ func main() {
 		DefaultModel:      cfg.DefaultModel,
 		PromptMode:        cfg.Prompt.Mode,
 		PromptText:        cfg.PromptText,
+		MaxRotate:         cfg.Retry.MaxRotate,
+		BusyRotate:        cfg.Retry.BusyRotate,
+		RetryDelay:        time.Duration(cfg.Retry.DelayMs) * time.Millisecond,
+		RetryMaxDelay:     time.Duration(cfg.Retry.MaxDelayMs) * time.Millisecond,
 		Session:           sess,
 		Usage:             rec,
 		RequestLog:        rlog,
@@ -214,10 +218,14 @@ func main() {
 			*cfg = *next
 			p.ApplyLimits(limitsOf(next))
 			h.ApplyRuntime(server.Runtime{
-				DefaultModel: next.DefaultModel,
-				PromptMode:   next.Prompt.Mode,
-				PromptText:   next.PromptText,
-				APIKey:       next.APIKey,
+				DefaultModel:  next.DefaultModel,
+				PromptMode:    next.Prompt.Mode,
+				PromptText:    next.PromptText,
+				APIKey:        next.APIKey,
+				MaxRotate:     next.Retry.MaxRotate,
+				BusyRotate:    next.Retry.BusyRotate,
+				RetryDelay:    time.Duration(next.Retry.DelayMs) * time.Millisecond,
+				RetryMaxDelay: time.Duration(next.Retry.MaxDelayMs) * time.Millisecond,
 			})
 			sch.ApplySchedule(next.BalanceRefreshInt, paceOf(next))
 			pn.ApplyAPIKey(next.APIKey)

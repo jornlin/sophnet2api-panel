@@ -35,6 +35,12 @@
     "degrade_threshold": 5,
     "degrade_cooldown": "10m"
   },
+  "retry": {
+    "max_rotate": 3,
+    "busy_rotate": 6,
+    "delay_ms": 250,
+    "max_delay_ms": 2000
+  },
   "session_sticky": {
     "enabled": true,
     "ttl": "30m",

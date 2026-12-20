@@ -64,6 +64,17 @@ type Config struct {
 		DegradeCooldown    string `json:"degrade_cooldown"`
 	} `json:"pool"`
 
+	// Retry 上游失败后的本地换号重试策略：
+	//   - MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次）；
+	//   - BusyRotate 上游繁忙/限流/5xx/额度/凭证失效时额外允许的换号次数；
+	//   - DelayMs 换号前退避基数（毫秒，指数增长 + ±50% 抖动），MaxDelayMs 单次上限。
+	Retry struct {
+		MaxRotate  int `json:"max_rotate"`
+		BusyRotate int `json:"busy_rotate"`
+		DelayMs    int `json:"delay_ms"`
+		MaxDelayMs int `json:"max_delay_ms"`
+	} `json:"retry"`
+
 	SessionSticky struct {
 		Enabled    bool   `json:"enabled"`
 		TTL        string `json:"ttl"`
@@ -120,6 +131,10 @@ func Default() *Config {
 	c.Pool.BreakerCooldownMax = "2h"
 	c.Pool.DegradeThreshold = 5
 	c.Pool.DegradeCooldown = "10m"
+	c.Retry.MaxRotate = 3
+	c.Retry.BusyRotate = 6
+	c.Retry.DelayMs = 250
+	c.Retry.MaxDelayMs = 2000
 	c.SessionSticky.Enabled = true
 	c.SessionSticky.TTL = "30m"
 	c.SessionSticky.GCInterval = "5m"
@@ -213,6 +228,10 @@ func applyEnv(c *Config) {
 	str("Q2A_MANAGE_BASE", &c.Upstream.ManageBase)
 	str("Q2A_ACCOUNT_BASE", &c.Upstream.AccountBase)
 	integer("Q2A_MAX_IN_FLIGHT", &c.Pool.MaxInFlight)
+	integer("Q2A_MAX_ROTATE", &c.Retry.MaxRotate)
+	integer("Q2A_BUSY_ROTATE", &c.Retry.BusyRotate)
+	integer("Q2A_RETRY_DELAY_MS", &c.Retry.DelayMs)
+	integer("Q2A_RETRY_MAX_DELAY_MS", &c.Retry.MaxDelayMs)
 	integer("Q2A_BALANCE_REFRESH_MINUTES", &c.Schedule.BalanceRefreshMinutes)
 	str("Q2A_PROMPT_MODE", &c.Prompt.Mode)
 	str("Q2A_PROMPT_FILE", &c.Prompt.File)
@@ -266,6 +285,33 @@ func (c *Config) normalize() error {
 	}
 	if c.Pool.MaxInFlight < 0 {
 		c.Pool.MaxInFlight = 3
+	}
+	if c.Retry.MaxRotate <= 0 {
+		c.Retry.MaxRotate = 3
+	}
+	if c.Retry.MaxRotate > 20 {
+		c.Retry.MaxRotate = 20
+	}
+	if c.Retry.BusyRotate < 0 {
+		c.Retry.BusyRotate = 0
+	}
+	if c.Retry.BusyRotate > 20 {
+		c.Retry.BusyRotate = 20
+	}
+	if c.Retry.DelayMs <= 0 {
+		c.Retry.DelayMs = 250
+	}
+	if c.Retry.DelayMs > 10000 {
+		c.Retry.DelayMs = 10000
+	}
+	if c.Retry.MaxDelayMs <= 0 {
+		c.Retry.MaxDelayMs = 2000
+	}
+	if c.Retry.MaxDelayMs < c.Retry.DelayMs {
+		c.Retry.MaxDelayMs = c.Retry.DelayMs
+	}
+	if c.Retry.MaxDelayMs > 30000 {
+		c.Retry.MaxDelayMs = 30000
 	}
 	if c.Upstream.TimeoutSeconds <= 0 {
 		return fmt.Errorf("upstream.timeout_seconds must be > 0")

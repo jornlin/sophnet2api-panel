@@ -1807,6 +1807,7 @@ async function viewUsage(root) {
 
 /* ── 视图：请求记录（后端分页排序筛选） ───────────────── */
 const REQ_OUTCOME_OPTS = [['', '全部结果'], ['success', '成功'], ['http_error', 'HTTP 错误']];
+const REQ_RETRY_OPTS = [['', '全部重试情况'], ['yes', '有换号重试'], ['no', '未重试']];
 const REQ_RANGE_OPTS = [['all', '全部时间'], ['1h', '近 1 小时'], ['6h', '近 6 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天'], ['custom', '自定义时间']];
 // yyyy-MM-ddTHH:mm（datetime-local 与后端 parseTimeParam 通用）
 function fmtDateTimeLocal(d) {
@@ -1820,7 +1821,7 @@ function reqRangeFrom(range) {
   return fmtDateTimeLocal(new Date(Date.now() - map[range] * 3600 * 1000));
 }
 async function viewRequests(root) {
-  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', range: 'all' });
+  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' });
   if (!st.range) st.range = (st.from || st.to) ? 'custom' : 'all';
   if (st.range !== 'custom' && st.range !== 'all') st.from = reqRangeFrom(st.range);
   const custom = st.range === 'custom';
@@ -1836,6 +1837,7 @@ async function viewRequests(root) {
           <input class="w-md" type="text" data-req="account" placeholder="账号 uid（模糊）" value="${esc(st.account || '')}">
           <input class="w-md" type="text" data-req="model" placeholder="模型（模糊）" value="${esc(st.model || '')}">
           ${sel('data-req="outcome"', REQ_OUTCOME_OPTS, st.outcome || '')}
+          ${sel('data-req="retried"', REQ_RETRY_OPTS, st.retried || '')}
           ${sel('data-req-range', REQ_RANGE_OPTS, st.range || 'all', 'w-sm')}
           <span id="reqRangeSlot">${buildRange()}</span>
           <span class="grow"></span>
@@ -1884,7 +1886,7 @@ async function viewRequests(root) {
 async function loadReqData(st) {
   const params = new URLSearchParams();
   params.set('limit', st.size); params.set('page', st.page); params.set('sort', st.sort); params.set('order', st.dir);
-  ['q', 'account', 'model', 'outcome', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
+  ['q', 'account', 'model', 'outcome', 'retried', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
   const d = await api('/panel/api/request_logs?' + params.toString());
   const es = d.entries || [];
   const m = d.metrics || {};
@@ -1901,6 +1903,7 @@ async function loadReqData(st) {
     { key: 'account', label: '账号', sortable: true, hint: true, render: e => `<span class="nowrap">${hl(e.account || '—', st.account || st.q)}</span>` },
     { key: 'status', label: '状态码', sortable: true, right: true, mono: true, render: e => `<span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || '—'}</span>` },
     { key: 'outcome', label: '结果', render: e => `<span class="tag ${e.ok ? 'ok' : 'warn'}">${esc(e.outcome || '—')}</span>` },
+    { key: 'attempts', label: '尝试', sortable: true, right: true, mono: true, render: e => e.attempts > 1 ? `<span class="tag warn" title="换号重试 ${e.attempts - 1} 次">${e.attempts} 次</span>` : (e.attempts ? `${e.attempts}` : '—') },
     { key: 'duration', label: '耗时', sortable: true, right: true, mono: true, render: e => e.duration_ms != null ? `<span class="nowrap">${fmtSec(e.duration_ms)}</span>` : '—' },
     { key: 'ttfb', label: 'TTFB', sortable: true, right: true, mono: true, render: e => e.ttfb_ms ? `<span class="nowrap">${fmtSec(e.ttfb_ms)}</span>` : '—' },
     { key: 'total_tokens', label: 'Tokens 入/出', sortable: true, right: true, mono: true, render: e => e.prompt_tokens != null ? `<span class="nowrap">${fmtNum(e.prompt_tokens)} / ${fmtNum(e.completion_tokens || 0)}</span>` : '—' },
@@ -1915,11 +1918,24 @@ async function loadReqData(st) {
 function showReqDetail(key) {
   const e = window.__reqMap && window.__reqMap[key];
   if (!e) return;
+  const trail = Array.isArray(e.trail) ? e.trail : [];
+  const trailRows = trail.map((a, i) => {
+    const parts = [];
+    if (a.account) parts.push(a.account);
+    if (a.status) parts.push('HTTP ' + a.status);
+    if (a.kind) parts.push(a.kind);
+    if (a.ms) parts.push(a.ms + 'ms');
+    let line = parts.join(' · ');
+    if (a.msg) line += (line ? ' — ' : '') + a.msg;
+    return ['尝试 ' + (i + 1), line || '—'];
+  });
   const rows = [
     ['请求 ID', e.request_id], ['时间', fmtTimeSec(e.time)], ['路径', e.path],
     ['账号', e.account], ['模型', e.model], ['HTTP 状态', e.status], ['结果', e.outcome],
     ['总耗时', e.duration_ms != null ? fmtSec(e.duration_ms) : ''], ['TTFB', e.ttfb_ms ? fmtSec(e.ttfb_ms) : ''],
-    ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''], ['尝试次数', e.attempts],
+    ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''],
+    ['尝试次数', e.attempts ? e.attempts + (e.attempts > 1 ? '（换号重试 ' + (e.attempts - 1) + ' 次）' : '') : ''],
+    ...trailRows,
     ['Prompt Tokens', e.prompt_tokens], ['Completion Tokens', e.completion_tokens], ['Total Tokens', e.total_tokens],
     ['缓存命中', e.cache_hit_tokens], ['缓存未命中', e.cache_miss_tokens],
     ['费用', e.has_credit || e.credit ? fmtMoney(e.credit) : '—'],
@@ -2557,6 +2573,12 @@ const CFG_SCHEMA = [
     { path: 'cooldown.soft_rate', label: '软限流冷却基数', type: 'duration', desc: '上游返回限流时的首次冷却时长。' },
     { path: 'cooldown.soft_rate_max', label: '软限流冷却封顶', type: 'duration', desc: '连续限流时冷却退避的上限。' },
   ] },
+  { key: 'retry', title: '换号重试', desc: '上游返回 400/422/429/5xx 等错误时在本地换号重试，不立即把错误抛给客户端。', icon: 'refresh', fields: [
+    { path: 'retry.max_rotate', label: '普通错误尝试次数', type: 'number', unit: '次', min: 1, max: 20, env: 'Q2A_MAX_ROTATE', desc: '400/422/业务错误最多尝试几个账号（含首次）。' },
+    { path: 'retry.busy_rotate', label: '上游繁忙额外换号', type: 'number', unit: '次', min: 0, max: 20, env: 'Q2A_BUSY_ROTATE', desc: '429/5xx/额度/凭证失效时在普通预算之外多试几个号（默认 6）。' },
+    { path: 'retry.delay_ms', label: '换号退避基数', type: 'number', unit: '毫秒', min: 1, max: 10000, env: 'Q2A_RETRY_DELAY_MS', desc: '换号前的短退避（指数增长 + 随机抖动）。' },
+    { path: 'retry.max_delay_ms', label: '单次退避上限', type: 'number', unit: '毫秒', min: 1, max: 30000, env: 'Q2A_RETRY_MAX_DELAY_MS', desc: '单次换号退避的最长等待。' },
+  ] },
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
     { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
@@ -2951,7 +2973,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'bal-clear-filters') { QS.balance.q = ''; QS.balance.page = 1; reloadCurrent(); return; }
   if (act === 'usg-clear-filters') { QS.usage.q = ''; QS.usage.page = 1; reloadCurrent(); return; }
   if (act === 'log-clear-filters') { QS.logs.ch = ''; QS.logs.q = ''; QS.logs.page = 1; reloadCurrent(); return; }
-  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
+  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
   if (act === 'bill-reload') { toast('正在刷新账单…', ''); reloadCurrent(); return; }

@@ -25,17 +25,23 @@ import (
 
 // Config handler 依赖。
 type Config struct {
-	Pool         *pool.Pool
-	Upstream     *sophnet.Client
-	APIKey       string          // 空 = 不鉴权
-	MaxRotate    int             // 单请求最多换号次数，默认 3
-	RefreshSkew  time.Duration   // token 预刷新窗口，默认 10m
-	DefaultModel string          // 默认 Auto
-	PromptMode   string          // passthrough / custom / append
-	PromptText   string          // custom/append 用的提示词文本
-	Session      *session.Router // 可选，会话粘性（同一会话粘同一账号）
-	Panel        http.Handler    // 可选，/panel/
-	Usage        *usage.Recorder // 可选，逐请求用量台账（按 账号×模型×时间片 分桶）
+	Pool     *pool.Pool
+	Upstream *sophnet.Client
+	APIKey   string // 空 = 不鉴权
+	// MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次），默认 3。
+	MaxRotate int
+	// BusyRotate 上游繁忙/限流/5xx/额度/凭证失效时额外允许的换号次数，默认 6。
+	BusyRotate int
+	// RetryDelay 换号退避基数（默认 250ms），单次退避上限 RetryMaxDelay（默认 2s）。
+	RetryDelay    time.Duration
+	RetryMaxDelay time.Duration
+	RefreshSkew   time.Duration   // token 预刷新窗口，默认 10m
+	DefaultModel  string          // 默认 Auto
+	PromptMode    string          // passthrough / custom / append
+	PromptText    string          // custom/append 用的提示词文本
+	Session       *session.Router // 可选，会话粘性（同一会话粘同一账号）
+	Panel         http.Handler    // 可选，/panel/
+	Usage         *usage.Recorder // 可选，逐请求用量台账（按 账号×模型×时间片 分桶）
 	// RequestLog 可选，请求级指标/归档（nil = 不记录）。RequestClientInfo 决定事件里
 	// 是否填调用来源（IP/UA）——比 token 计数敏感，运营可自行决定是否落盘。
 	RequestLog        *reqlog.Recorder
@@ -74,7 +80,16 @@ type Handler struct {
 // NewHandler 构建 handler。
 func NewHandler(cfg Config) *Handler {
 	if cfg.MaxRotate <= 0 {
-		cfg.MaxRotate = 3
+		cfg.MaxRotate = defaultMaxRotate
+	}
+	if cfg.BusyRotate < 0 {
+		cfg.BusyRotate = 0
+	}
+	if cfg.RetryDelay <= 0 {
+		cfg.RetryDelay = defaultRetryDelay
+	}
+	if cfg.RetryMaxDelay <= 0 {
+		cfg.RetryMaxDelay = defaultRetryMaxGap
 	}
 	if cfg.RefreshSkew <= 0 {
 		// SophNet 会话 access token 是 JWT：提前 10 分钟续期即可。
@@ -133,9 +148,14 @@ type Runtime struct {
 	PromptText   string
 	// APIKey 空 = 不鉴权。整份 Runtime 一起套用，所以"面板里把密钥清空"也能立即生效。
 	APIKey string
+	// 重试策略（换号重试预算与退避）。0 值表示保持原值不变。
+	MaxRotate     int
+	BusyRotate    int
+	RetryDelay    time.Duration
+	RetryMaxDelay time.Duration
 }
 
-// ApplyRuntime 立即改默认模型、出站提示词改写与 API 密钥（面板保存配置时调用）。
+// ApplyRuntime 立即改默认模型、出站提示词改写、API 密钥与重试策略（面板保存配置时调用）。
 func (h *Handler) ApplyRuntime(rt Runtime) {
 	h.rtMu.Lock()
 	defer h.rtMu.Unlock()
@@ -144,16 +164,32 @@ func (h *Handler) ApplyRuntime(rt Runtime) {
 	}
 	h.cfg.PromptMode, h.cfg.PromptText = rt.PromptMode, rt.PromptText
 	h.cfg.APIKey = rt.APIKey
+	if rt.MaxRotate > 0 {
+		h.cfg.MaxRotate = rt.MaxRotate
+	}
+	if rt.BusyRotate >= 0 {
+		h.cfg.BusyRotate = rt.BusyRotate
+	}
+	if rt.RetryDelay > 0 {
+		h.cfg.RetryDelay = rt.RetryDelay
+	}
+	if rt.RetryMaxDelay > 0 {
+		h.cfg.RetryMaxDelay = rt.RetryMaxDelay
+	}
 }
 
 func (h *Handler) runtime() Runtime {
 	h.rtMu.RLock()
 	defer h.rtMu.RUnlock()
 	return Runtime{
-		DefaultModel: h.cfg.DefaultModel,
-		PromptMode:   h.cfg.PromptMode,
-		PromptText:   h.cfg.PromptText,
-		APIKey:       h.cfg.APIKey,
+		DefaultModel:  h.cfg.DefaultModel,
+		PromptMode:    h.cfg.PromptMode,
+		PromptText:    h.cfg.PromptText,
+		APIKey:        h.cfg.APIKey,
+		MaxRotate:     h.cfg.MaxRotate,
+		BusyRotate:    h.cfg.BusyRotate,
+		RetryDelay:    h.cfg.RetryDelay,
+		RetryMaxDelay: h.cfg.RetryMaxDelay,
 	}
 }
 
@@ -563,9 +599,13 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	tried := map[string]bool{}
 	var lastErr error
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
+		}
+		// 预算由上一次失败类型决定：首次用基础预算；上游繁忙类失败后放宽（MaxRotate+BusyRotate）。
+		if attempt >= h.retryBudget(lastErr) {
+			break
 		}
 		// 按地区选号：国际版模型只有国际号能做，反之亦然。
 		acct, release := h.acquireAccount(r.Context(), tried, sessKey, realm)
@@ -611,54 +651,31 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			// 调用方参数错（4xx，与账号无关，同 4001/4011 那一类）：如实回上游状态码，
-			// 不再换号——换号只会把每个号都罚一次降权，最后还谎报成「号都不可用」。
-			//
-			// 403 是例外：它既可能是权限差异（换号可能就好），也可能是排队/风控
-			// （分类层已归 ErrBusy）。高并发下把 403 直接 fail-fast 正是「批量 403、
-			// 请求大批量中断」的放大器——这里改为继续轮转，最多试满 MaxRotate。
-			var ue *sophnet.Error
-			if errors.As(err, &ue) {
-				failFast := ue.Kind == sophnet.ErrNone || ue.Kind == sophnet.ErrGateway ||
-					(ue.Kind == sophnet.ErrClient && ue.Status != http.StatusForbidden)
-				if failFast {
-					writeOpenAIError(w, ue.Status, "upstream_rejected", ue.Msg)
-					return
-				}
-			}
+			// 不再对 4xx/业务错误 fail-fast：一律换号重试（预算由错误类型决定）。
+			// 换号前短退避，避免并发请求同步撞上游；客户端断开则立即停止。
 			lastErr = err
-		}
-	}
-	// 上游明确说是「这个模型/通道不行」（4001 参数、4011 通道限流…，Kind()==ErrNone）时，
-	// 别再报「账号都不可用」——号是好的，是请求本身被上游拒了。照实回上游的原话。
-	// 实测 2026-09-28：coder 通道 4011 期间，同一账号的 Work 通道照常出正文。
-	if lastErr != nil {
-		if isQueueError(lastErr) {
-			msg := "上游模型排队中（" + peek.Model + "）：已按上游建议重试 2 次仍排不上，请稍后再发"
-			if queueHopeless(lastErr) {
-				msg = "上游当前对该模型不可服务（" + peek.Model + "，serviceAvailable=false）：这是上游容量/套餐侧状态，与账号无关，请稍后再发或换模型"
+			if !retryable(err) {
+				break
 			}
-			writeOpenAIError(w, http.StatusServiceUnavailable, "sophnet_model_busy", msg)
-			return
-		}
-		// 轮转完仍是 403（多半是模型权限，不是账号池故障）：如实回 403，
-		// 不要伪装成 503「所有账号不可用」——那会让人去查号池而不是查模型权限。
-		var ue *sophnet.Error
-		if errors.As(lastErr, &ue) && ue.Status == http.StatusForbidden {
-			writeOpenAIError(w, http.StatusForbidden, "upstream_rejected", ue.Msg)
-			return
-		}
-		var se *sophnet.StreamError
-		if errors.As(lastErr, &se) && se.Kind() == sophnet.ErrNone {
-			writeOpenAIError(w, http.StatusTooManyRequests, "upstream_rejected", se.Error())
-			return
+			if attempt+1 >= h.retryBudget(err) {
+				break
+			}
+			if !h.retryBackoff(r.Context(), attempt) {
+				return
+			}
 		}
 	}
-	msg := "all accounts unavailable (cooling/disabled)"
-	if lastErr != nil {
-		msg += ": " + lastErr.Error()
+	// 排队耗尽保留专用文案；其余情况把最后一次上游错误如实回给调用方
+	// （保留上游状态码与原文，不再一律伪装成 503「所有账号不可用」）。
+	if lastErr != nil && isQueueError(lastErr) {
+		msg := "上游模型排队中（" + peek.Model + "）：已按上游建议重试 2 次仍排不上，请稍后再发"
+		if queueHopeless(lastErr) {
+			msg = "上游当前对该模型不可服务（" + peek.Model + "，serviceAvailable=false）：这是上游容量/套餐侧状态，与账号无关，请稍后再发或换模型"
+		}
+		writeOpenAIError(w, http.StatusServiceUnavailable, "sophnet_model_busy", msg)
+		return
 	}
-	writeOpenAIError(w, http.StatusServiceUnavailable, "no_healthy_account", msg)
+	writeFinalUpstreamError(w, lastErr)
 }
 
 // isQueueError 判断是不是「上游排队」：这既不罚号，也不该立刻回错。
@@ -751,10 +768,13 @@ const poolCapacityWait = 5 * time.Second
 //
 // done=true 表示响应已写给客户端，调用方必须停止轮转；err 非 nil 表示这次尝试失败、
 // 可以换下一个号（错误只用于最终 503 的说明文案）。
-func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth.Auth, body []byte, peek chatRequest, sessKey string, tr *reqTrace) (bool, error) {
+func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth.Auth, body []byte, peek chatRequest, sessKey string, tr *reqTrace) (done bool, err error) {
 	// 请求记录归属：按最后一次尝试的账号记（成功时即实际服务号），并累加尝试次数；
 	// 不能只在首个账号上记一次——轮转成功后记录会一直挂着已失败/已冷却的号。
 	tr.noteAttempt(acct)
+	defer func() {
+		tr.finishAttempt(err)
+	}()
 	refreshed, err := h.cfg.Upstream.RefreshTokenIfNeeded(acct, h.cfg.RefreshSkew)
 	if err != nil {
 		var ue *sophnet.Error

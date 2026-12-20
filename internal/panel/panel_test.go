@@ -241,8 +241,8 @@ func TestRequestLogsFilterSortPage(t *testing.T) {
 	p := pool.New("")
 	pn := New(Config{Pool: p, Upstream: sophnet.New(), RequestLog: rl, AuthDir: t.TempDir()})
 	base := time.Now().Add(-time.Minute)
-	rl.Record(reqlog.Event{Time: base, RequestID: "a", Path: "/v1/chat/completions", Account: "u1", Model: "m1", Status: 200, OK: true, Outcome: "success", DurationMs: 100})
-	rl.Record(reqlog.Event{Time: base.Add(time.Second), RequestID: "b", Path: "/v1/messages", Account: "u2", Model: "m2", Status: 429, OK: false, Outcome: "rate_limited", DurationMs: 300})
+	rl.Record(reqlog.Event{Time: base, RequestID: "a", Path: "/v1/chat/completions", Account: "u1", Model: "m1", Status: 200, OK: true, Outcome: "success", DurationMs: 100, Attempts: 1})
+	rl.Record(reqlog.Event{Time: base.Add(time.Second), RequestID: "b", Path: "/v1/messages", Account: "u2", Model: "m2", Status: 429, OK: false, Outcome: "rate_limited", DurationMs: 300, Attempts: 3})
 	rl.Record(reqlog.Event{Time: base.Add(2 * time.Second), RequestID: "c", Path: "/v1/chat/completions", Account: "u1", Model: "m2", Status: 500, OK: false, Outcome: "upstream_error", DurationMs: 200})
 	get := func(q string) map[string]any {
 		rec := doPanel(t, pn, http.MethodGet, "/panel/api/request_logs?"+q, "")
@@ -274,6 +274,18 @@ func TestRequestLogsFilterSortPage(t *testing.T) {
 	out = get("outcome=rate_limited")
 	if out["total"].(float64) != 1 {
 		t.Fatalf("outcome filter failed: %v", out["total"])
+	}
+	out = get("retried=yes")
+	if out["total"].(float64) != 1 || out["entries"].([]any)[0].(map[string]any)["request_id"] != "b" {
+		t.Fatalf("retried=yes filter failed: %v", out)
+	}
+	out = get("retried=no")
+	if out["total"].(float64) != 2 {
+		t.Fatalf("retried=no filter failed: %v", out["total"])
+	}
+	out = get("sort=attempts&order=desc")
+	if out["entries"].([]any)[0].(map[string]any)["request_id"] != "b" {
+		t.Fatalf("attempts sort failed: %v", out["entries"])
 	}
 }
 
