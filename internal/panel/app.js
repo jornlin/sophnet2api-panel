@@ -702,16 +702,15 @@ function acctStatusTag(a) {
   const prio = a.priority ? '<span class="tag accent" title="优先消耗额度：新请求优先打到这些账号">优先</span> ' : '';
   if (a.disabled) return prio + '<span class="tag bad"><span class="p"></span>禁用</span>';
   if (a.cooling) {
-    const left = a.until ? fmtDur(a.until) : '';
     const tip = (a.reason || '冷却中') + (a.until ? ' · 至 ' + fmtTime(a.until) : '');
-    return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却${left && left !== '已过期' ? ' ' + esc(left) : ''}</span>`;
+    return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却</span>`;
   }
   return prio + '<span class="tag ok"><span class="p"></span>可用</span>';
 }
 function tokenTag(a) {
   const t = a.token_state;
   if (t === 'ok') return '<span class="tag ok">有效</span>';
-  if (t === 'expiring') return '<span class="tag warn">即将到期</span>';
+  if (t === 'expiring') return '<span class="tag warn" title="5 分钟内到期">将到期</span>';
   if (t === 'expired') return '<span class="tag bad">已过期</span>';
   return '<span class="tag">未知</span>';
 }
@@ -793,6 +792,9 @@ function balCell(a) {
   return `<span class="bal-num ${t.cls}" title="${esc(balanceBreakdownText(a.balance))}">${esc(t.txt)}</span>${extra}`;
 }
 
+/* isNewAccount：入库时间在 7 天内 → 视为新入库账号（列表里标「新」）。 */
+function isNewAccount(a) { return !!(a.created_at && Date.now() - new Date(a.created_at).getTime() < 7 * 86400000); }
+
 /* 账号池「用量」单元格：799 次 184.8M tok 3.38s 64.9/s，一行紧凑排布。
    口径 = 该账号全历史累计（usage 是 usage.Recorder 的 Life 口径，窗口不滑动）。
    3.38s / 64.9/s 取最近一次成功样本（没有样本退回均值）；无调用记录显示 —，不显示假零。 */
@@ -854,6 +856,11 @@ function accRecentCell(a) {
    冷却倒计时已并入「冷却」标签本身，不再重复占一行。 */
 function accBadges(a) {
   const out = [];
+  // 冷却倒计时放副徽章行（主行只放状态标签，保证 优先/冷却 等并排一行不换行）
+  if (a.cooling && a.until) {
+    const left = fmtDur(a.until);
+    if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
+  }
   if (a.err_count > 0) out.push(`<span class="badge-mute" title="连续错误计数，成功一次清零">连续错 ${a.err_count}</span>`);
   return out.length ? `<div class="subbadges">${out.join('')}</div>` : '';
 }
@@ -884,6 +891,7 @@ async function viewAccounts(root) {
       return `<div class="acc-who"><b>${hl(nm || a.uid, kw)}</b>${a.realm && a.realm !== 'cn' ? ' <span class="tag mute">国际</span>' : ''}
         <div class="hint mono uid-line" title="${esc(extraRaw)}">${extra}</div></div>`;
     } },
+    { key: 'created_at', label: '入库时间', sortable: true, sortVal: a => a.created_at || '', render: a => a.created_at ? `<span class="mono hint ${isNewAccount(a) ? 'new-tag' : ''}" title="${esc(fmtTime(a.created_at))}"><span class="cr-full">${esc(fmtTimeShort(a.created_at))}</span><span class="cr-short">${esc(fmtDate(a.created_at).slice(5))}</span></span>` : '—' },
     { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `<div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div>` },
     { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => {
       const kt = a.key_state === 'ready'
@@ -893,14 +901,17 @@ async function viewAccounts(root) {
     } },
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; } /* 未刷新余额排最前（升序最危险） */, render: a => balCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
-    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
-    { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
+    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => {
+      // 第一行：累计成功 x 失败（+ 在途）；第二行：最近成功相对时间（原来单独一列，腾出列宽给入库时间）
+      const l1 = accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '');
+      return `<div class="ok-cell">${l1}<div class="ok-sub">${accRecentCell(a)}</div></div>`;
+    } },
     { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
       : `<span class="pwd-state"><span class="tag tag-plain"><span class="p"></span>未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
     { key: 'ops', label: '操作', right: true, render: a => `<div class="ops">
-      <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
-      <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
+      <button class="btn ghost sm opt" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
+      <button class="btn ghost sm opt" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
       ${a.disabled ? '' : `<button class="btn ghost sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优' : '优先'}</button>`}
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
