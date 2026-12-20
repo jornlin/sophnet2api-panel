@@ -886,11 +886,9 @@ async function viewAccounts(root) {
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
       : `<span class="pwd-state"><span class="tag tag-plain"><span class="p"></span>未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
     { key: 'ops', label: '操作', right: true, render: a => `<div class="ops">
-      <button class="btn ghost sm opt" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
-      <button class="btn ghost sm opt" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
-      ${a.cooling ? `<button class="btn ghost sm opt" data-act="acc-clear" data-uid="${esc(a.uid)}" title="清除冷却">清冷却</button>` : ''}
-      <button class="btn ghost sm opt" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优' : '优先'}</button>
-      <button class="btn ghost sm opt" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}" title="${a.disabled ? '启用账号' : '禁用账号'}">${a.disabled ? '启用' : '禁用'}</button>
+      <button class="btn ghost sm" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
+      <button class="btn ghost sm" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
+      ${a.disabled ? '' : `<button class="btn ghost sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优' : '优先'}</button>`}
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
   ];
