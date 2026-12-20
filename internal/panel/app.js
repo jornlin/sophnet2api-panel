@@ -1352,8 +1352,6 @@ async function accountAction(act, uid, btn) {
     }
     case 'pwd-set-random': {
       // 未设置 → 一键调上游首次设置随机密码并保存
-      const ok = await confirmModal('设置随机密码', '将为该账号调上游「首次设置登录密码」：自动生成随机密码并写入账号文件。是否继续？', '设置', true);
-      if (!ok) return;
       const pv = await runBatchTask('/panel/api/password/first-set-all', JSON.stringify({ uids: [uid] }), '设置随机密码');
       if (!pv) return; // 取消/收起/失败：进度区已展示错误
       const row = (pv.results || [])[0] || {};
@@ -1365,8 +1363,6 @@ async function accountAction(act, uid, btn) {
       return;
     }
     case 'pwd-first-set-all': {
-      const ok = await confirmModal('批量首次设置密码', '将为池中尚未设置密码的账号自动生成随机密码并调上游「首次设置密码」，成功后写入账号文件；已有密码的账号自动跳过。是否继续？', '开始', false);
-      if (!ok) return;
       const pv = await runBatchTask('/panel/api/password/first-set-all', '{}', '批量首次设置密码');
       if (!pv) return;
       toast('完成：成功 ' + (pv.ok ?? 0) + ' / 跳过 ' + (pv.skipped ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'warn' : 'ok'));
