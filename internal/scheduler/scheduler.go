@@ -30,6 +30,8 @@ type Config struct {
 	BalancePace Pace
 	// OnBalance 余额刷新后的回调（面板 / 其他观察者）。
 	OnBalance func(uid string, b *sophnet.Balance)
+	// OnBalanceDone 一轮全池余额刷新结束后的回调（面板用它在轮次结束后统一失效缓存）。
+	OnBalanceDone func()
 }
 
 // Pace 刷新节奏。
@@ -76,6 +78,8 @@ type Scheduler struct {
 	refreshLock sync.Mutex
 	// lastBalanceAt 记录最近一次余额刷新时刻（面板展示）。
 	lastBalanceAt atomic.Int64
+	// nextBalanceAt 下一次周期刷新时刻（毫秒；0 = 未排程/正在刷新）。
+	nextBalanceAt atomic.Int64
 }
 
 // New 构建。
@@ -127,8 +131,8 @@ func (s *Scheduler) Status() Status {
 	st := Status{
 		BalanceIntervalSec: int(s.cfg.BalanceRefreshInterval / time.Second),
 	}
-	if s.cfg.BalanceRefreshInterval > 0 {
-		st.BalanceNext = time.Now().Add(s.cfg.BalanceRefreshInterval).Format(time.RFC3339)
+	if v := s.nextBalanceAt.Load(); v > 0 {
+		st.BalanceNext = time.UnixMilli(v).Format(time.RFC3339)
 	}
 	if v := s.lastBalanceAt.Load(); v > 0 {
 		st.LastBalanceAt = time.UnixMilli(v).Format(time.RFC3339)
@@ -151,6 +155,7 @@ func (s *Scheduler) runLoop(ctx context.Context, interval func() time.Duration, 
 		d := interval()
 		if d <= 0 {
 			// 未启用：等待配置变更。
+			s.nextBalanceAt.Store(0)
 			select {
 			case <-ctx.Done():
 				return
@@ -159,14 +164,18 @@ func (s *Scheduler) runLoop(ctx context.Context, interval func() time.Duration, 
 			continue
 		}
 		timer := time.NewTimer(d)
+		s.nextBalanceAt.Store(time.Now().Add(d).UnixMilli())
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			s.nextBalanceAt.Store(0)
 			return
 		case <-s.wakeup():
 			timer.Stop()
 			// 配置变更：重新计算间隔。
 		case <-timer.C:
+			// 开始新一轮刷新；下一轮时间等本轮结束后重新排程。
+			s.nextBalanceAt.Store(0)
 			run()
 		}
 	}
@@ -242,8 +251,19 @@ func (s *Scheduler) RunBalanceRefreshPaced(pace Pace) BalanceRun {
 	}
 	wg.Wait()
 	s.lastBalanceAt.Store(time.Now().UnixMilli())
+	s.balanceDone()
 	run.ElapsedMs = time.Since(start).Milliseconds()
 	return run
+}
+
+// balanceDone 一轮全池余额刷新结束后通知观察者（面板统一失效缓存）。
+func (s *Scheduler) balanceDone() {
+	s.mu.RLock()
+	fn := s.cfg.OnBalanceDone
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
@@ -279,6 +299,13 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 func (s *Scheduler) SetOnBalance(fn func(uid string, b *sophnet.Balance)) {
 	s.mu.Lock()
 	s.cfg.OnBalance = fn
+	s.mu.Unlock()
+}
+
+// SetOnBalanceDone 设置一轮全池余额刷新结束后的回调。
+func (s *Scheduler) SetOnBalanceDone(fn func()) {
+	s.mu.Lock()
+	s.cfg.OnBalanceDone = fn
 	s.mu.Unlock()
 }
 

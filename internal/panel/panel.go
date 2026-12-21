@@ -249,10 +249,12 @@ type accountRow struct {
 	Usage *usage.Agg `json:"usage,omitempty"`
 	// UsageLast* 最近一次成功样本（来自 usage 台账）：耗时 / 吐字速率，
 	// 与 Usage 累计值同屏显示（账号池「799次 184.8M tok 3.38s 64.9/s」的后两项）。
-	UsageLastLatMs int64            `json:"usage_last_latency_ms,omitempty"`
-	UsageLastTPS   float64          `json:"usage_last_tokens_per_second,omitempty"`
-	Balance        *sophnet.Balance `json:"balance,omitempty"`
-	BalancedAt     string           `json:"balanced_at,omitempty"`
+	UsageLastLatMs int64   `json:"usage_last_latency_ms,omitempty"`
+	UsageLastTPS   float64 `json:"usage_last_tokens_per_second,omitempty"`
+	// UsageLastOK 台账记录的最后一次成功时间（RFC3339）；pool 的 last_success_at 丢失时兜底。
+	UsageLastOK string           `json:"usage_last_ok,omitempty"`
+	Balance     *sophnet.Balance `json:"balance,omitempty"`
+	BalancedAt  string           `json:"balanced_at,omitempty"`
 	// APIKeyHint 网关在用 Key 的打码形态（前 4 尾 4），永远不回显完整 Key。
 	APIKeyHint string `json:"api_key_hint,omitempty"`
 	// TokenState 会话态：ok / expiring（5 分钟内到期）/ expired（已过期）/ unknown。
@@ -365,6 +367,9 @@ func (p *Panel) writeOverview(w http.ResponseWriter) {
 		if ka, ok := usageKeyed[st.UID]; ok && ka != nil {
 			row.UsageLastLatMs = ka.LastLatMs
 			row.UsageLastTPS = ka.LastTPS
+			if !ka.LastOK.IsZero() {
+				row.UsageLastOK = ka.LastOK.Format(time.RFC3339)
+			}
 		}
 		accounts = append(accounts, row)
 	}
@@ -2390,7 +2395,7 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 // 命中即秒开；?refresh=1 强制刷新（前端「刷新」按钮）。
 const billingCacheTTL = 5 * time.Minute
 
-// billingAll 全账号区间账单汇总：?begin=&end=（缺省上月初~今天）。
+// billingAll 全账号区间账单汇总：?begin=&end=（缺省上月同日~今天）。
 // 每个账号一条（cost/tokens/projects/days 日序列），顶层合计给页面顶部汇总卡。
 // 带内存缓存（TTL 5 分钟，按 begin|end 分键替换）+ 账号并发（sem=4）；
 // ?refresh=1 强制刷新。首次未命中时全池账号并发拉取（约 1~2s）。
@@ -2657,6 +2662,15 @@ func (p *Panel) accountBillingMonth(w http.ResponseWriter, r *http.Request) {
 // 余额 / 用量 / 模型
 
 func (p *Panel) refreshBalance(a *auth.Auth) (*sophnet.Balance, error) {
+	return p.refreshBalanceWith(a, true)
+}
+
+// refreshBalanceBulk 批量刷新用：逐账号写快照但不逐条失效看板缓存（整批结束再失效）。
+func (p *Panel) refreshBalanceBulk(a *auth.Auth) (*sophnet.Balance, error) {
+	return p.refreshBalanceWith(a, false)
+}
+
+func (p *Panel) refreshBalanceWith(a *auth.Auth, invalidate bool) (*sophnet.Balance, error) {
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
 		return nil, err
 	}
@@ -2664,7 +2678,11 @@ func (p *Panel) refreshBalance(a *auth.Auth) (*sophnet.Balance, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.NoteBalance(a.UID, b)
+	if invalidate {
+		p.NoteBalance(a.UID, b)
+	} else {
+		p.NoteBalanceBulk(a.UID, b)
+	}
 	return b, nil
 }
 
@@ -2813,8 +2831,23 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": []any{}})
 }
 
-// NoteBalance 写入某账号的最新余额快照（调度器刷新回调 / 面板刷新共用）。
+// NoteBalance 写入某账号的最新余额快照并失效看板缓存（单账号刷新 / 测试）。
 func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
+	p.noteBalance(uid, b)
+	p.dashCache.invalidate()
+}
+
+// NoteBalanceBulk 批量/定时刷新时写入余额快照：不逐条失效看板缓存，整轮结束由调用方调用 InvalidateDashCache。
+func (p *Panel) NoteBalanceBulk(uid string, b *sophnet.Balance) {
+	p.noteBalance(uid, b)
+}
+
+// InvalidateDashCache 清空余额看板缓存（一轮全池余额刷新结束后调用）。
+func (p *Panel) InvalidateDashCache() {
+	p.dashCache.invalidate()
+}
+
+func (p *Panel) noteBalance(uid string, b *sophnet.Balance) {
 	if uid == "" || b == nil {
 		return
 	}
@@ -2826,8 +2859,6 @@ func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	usable := b.APIUsableBalance()
 	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 	p.balanceMu.Unlock()
-	// 余额刷新后，看板缓存失效（下月费用等与会话相关，下次读取重新拉）。
-	p.dashCache.invalidate()
 }
 
 // ---------------------------------------------------------------------------

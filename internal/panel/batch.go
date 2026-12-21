@@ -203,7 +203,7 @@ func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batc
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": kind})
 }
 
-// balanceAllAsync 批量刷新余额（进度版）：逐账号 refreshBalance 并 Inc。
+// balanceAllAsync 批量刷新余额（进度版）：逐账号 refreshBalanceBulk 并 Inc，整批结束后统一失效看板缓存。
 // 沿用调度器的节奏（并发/间隔）在账号间留 gap，避免连续请求触发上游风控。
 func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 	uidList := p.cfg.Pool.List()
@@ -223,7 +223,7 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
 				continue
 			}
-			b, err := p.refreshBalance(a)
+			b, err := p.refreshBalanceBulk(a)
 			if err != nil {
 				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: publicErr(err)})
 				continue

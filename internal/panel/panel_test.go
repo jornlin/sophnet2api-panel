@@ -13,6 +13,7 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 	"github.com/jornlin/sophnet2api-panel/internal/reqlog"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
+	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
 
 func newTestPanel(t *testing.T) *Panel {
@@ -443,5 +444,40 @@ func doBatch(t *testing.T, p *Panel, path, body string) BatchProgress {
 			t.Fatalf("batch %s timeout: %+v", path, pv)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// 概览里「最近成功」的台账兜底字段 usage_last_ok 随 usage 台账一起返回。
+func TestOverviewUsageLastOK(t *testing.T) {
+	p := newTestPanel(t)
+	rec := usage.New("")
+	later := time.Now().Add(-time.Minute).Truncate(time.Second)
+	rec.Add(later, "1", "m", usage.Delta{TotalTokens: 100, HasTotal: true, LatencyMs: 1000, HasLatency: true}, true)
+	p.cfg.Usage = rec
+
+	raw := `{"token":"` + testJWT + `","refreshToken":"rt","uid":"1","org_id":"1","project_id":"2"}`
+	if rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw); rec.Code != http.StatusOK {
+		t.Fatalf("import: %s", rec.Body.String())
+	}
+	out := doPanel(t, p, http.MethodGet, "/panel/api/overview", "")
+	if out.Code != http.StatusOK {
+		t.Fatalf("overview: %d %s", out.Code, out.Body.String())
+	}
+	var d struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Accounts) != 1 {
+		t.Fatalf("accounts: %v", d.Accounts)
+	}
+	got, _ := d.Accounts[0]["usage_last_ok"].(string)
+	if got == "" {
+		t.Fatalf("usage_last_ok missing: %v", d.Accounts[0])
+	}
+	ts, err := time.Parse(time.RFC3339, got)
+	if err != nil || !ts.Equal(later) {
+		t.Fatalf("usage_last_ok = %q, want %v (%v)", got, later, err)
 	}
 }

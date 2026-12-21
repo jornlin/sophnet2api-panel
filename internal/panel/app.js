@@ -797,12 +797,13 @@ function balanceTier(b) {
 }
 
 /* 余额单元格：数字按等级着色（红=欠费/负值、黄=低于预警阈值、正常色），
-   低于阈值时追加「预警」小标；悬停给完整构成。无余额数据返回 —。 */
+   低于阈值即黄色（预警状态也在 title 里注明）；悬停给完整构成。无余额数据返回 —。 */
 function balCell(a) {
   const t = balanceTier(a.balance);
   if (!t) return '<span class="dim">—</span>';
-  const extra = (a.balance_alert ? '<span class="bal-flag" title="低于预警阈值 ' + esc(fmtMoney(a.balance.balanceThreshold)) + '">预警</span>' : '');
-  return `<span class="bal-num ${t.cls}" title="${esc(balanceBreakdownText(a.balance))}">${esc(t.txt)}</span>${extra}`;
+  let tip = balanceBreakdownText(a.balance);
+  if (a.balance_alert) tip += ' · 低于预警阈值 ' + fmtMoney(a.balance.balanceThreshold);
+  return `<span class="bal-num ${t.cls}" title="${esc(tip)}">${esc(t.txt)}</span>`;
 }
 
 /* isNewAccount：入库时间在 7 天内 → 视为新入库账号（列表里标「新」）。 */
@@ -843,19 +844,18 @@ function accOkCell(a) {
   return `<span class="okfail" title="${esc(title)}"><b class="ok">${fmtNum(ok)}</b><i>x</i>${failHtml}</span>`;
 }
 
-/* 账号池「最近成功」列：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
+/* 账号池「最近成功」列：pool 的 last_success_at 与台账的 usage_last_ok 取较晚者（两者记录点不同）。
    Go 的 time.Time 零值不会被 omitempty 省略，序列化成 "0001-01-01T00:00:00Z"——必须按
-   "没记录" 处理，否则 new Date() 得到负时间戳会走错分支（u 为 null 时还直接报错）。 */
+   "没记录" 处理，否则 new Date() 得到负时间戳会走错分支。 */
 function validTime(s) {
   if (!s) return 0;
   const t = new Date(s).getTime();
   return (!isNaN(t) && t > 0) ? t : 0;
 }
 function accLastOk(a) {
-  const u = a.usage || null;
   const t1 = validTime(a.last_success_at);
-  const t2 = u ? validTime(u.last_ok) : 0;
-  if (t2 > t1) return u.last_ok;
+  const t2 = validTime(a.usage_last_ok);
+  if (t2 > t1) return a.usage_last_ok;
   return t1 ? a.last_success_at : '';
 }
 function accRecentCell(a) {
