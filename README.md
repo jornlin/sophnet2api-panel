@@ -312,6 +312,13 @@ VERSION=$(TZ=Asia/Shanghai date +%Y.%-m.%-d.%-H%M); git tag "v$VERSION" && git p
 
 （Windows / git-bash 无 tzdata 时见 `AGENTS.md` 的显式 +8 小时写法。）
 
+部署到远端宿主机（rsync 只同步 git 跟踪文件 + 远端 `docker compose up -d --build`，不动远端本机覆盖文件）：
+
+```bash
+scripts/deploy-remote.sh            # 默认 ssh 别名 wb（~/.ssh/config 里免密配置）
+scripts/deploy-remote.sh --dry-run  # 只看差异不写
+```
+
 ## License
 
 MIT，见 `LICENSE`。
