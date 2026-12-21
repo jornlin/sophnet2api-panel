@@ -120,7 +120,7 @@ docker compose up -d --build
 |---|---|---|
 | `listen` | `127.0.0.1:7867` | 监听地址（容器内用 `:7867`） |
 | `api_key` | `""` | `/v1/*` 与面板密钥；空 = 不鉴权（仅本机） |
-| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态；用量台账固定在 `state_file` 同目录的 `usage.json` |
+| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态；用量台账固定在 `state_file` 同目录的 `usage.json`；账号模型能力缓存在同目录的 `account_models.json` |
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
@@ -166,7 +166,7 @@ docker compose up -d --build
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/panel/api/overview` | 总览（账号含 `in_flight` / `success_count` / `fail_total` / `last_success_at`；`usage` 为全历史累计，`usage_last_*` 为最近一次成功样本，`usage_last_ok` 为台账最后一次成功时间；状态/调度器） |
+| GET | `/panel/api/overview` | 总览（账号含 `in_flight` / `success_count` / `fail_total` / `last_success_at` / `models_count` / `models_at`；`usage` 为全历史累计，`usage_last_*` 为最近一次成功样本，`usage_last_ok` 为台账最后一次成功时间；状态/调度器） |
 | POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |

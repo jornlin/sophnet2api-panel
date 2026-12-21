@@ -168,4 +168,13 @@ func TestClassifyModelUnsupported(t *testing.T) {
 	if got := classifyErrorText(`model X is not supported`); got != ErrModelUnsupported {
 		t.Errorf("classifyErrorText = %v", got)
 	}
+	// 参数级 "is not supported" 不能被当成模型不支持（否则会误删账号的模型能力）。
+	for _, body := range []string{
+		`{"error":{"message":"temperature is not supported"}}`,
+		`{"message":"stream_options is not supported"}`,
+	} {
+		if got := Classify(400, body); got == ErrModelUnsupported {
+			t.Errorf("Classify(%q) = ErrModelUnsupported, want client error", body)
+		}
+	}
 }
