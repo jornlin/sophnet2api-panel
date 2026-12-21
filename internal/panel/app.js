@@ -908,6 +908,7 @@ async function viewAccounts(root) {
       <button class="btn ghost sm opt" data-act="acc-refresh" data-uid="${esc(a.uid)}" title="续期会话">续期</button>
       <button class="btn ghost sm opt" data-act="acc-bal" data-uid="${esc(a.uid)}" title="刷新余额">余额</button>
       ${a.disabled ? '' : `<button class="btn ghost sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${esc(a.uid)}" title="优先消耗该账号额度，直至消耗完">${a.priority ? '取消优' : '优先'}</button>`}
+      <button class="btn ghost sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${esc(a.uid)}" title="${a.disabled ? '启用该账号' : '禁用该账号，网关不再调度它'}">${a.disabled ? '启用' : '禁用'}</button>
       <button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">管理</button>
     </div>` },
   ];
@@ -1380,8 +1381,8 @@ async function accountAction(act, uid, btn) {
       return;
     }
     case 'acc-refresh': await api(base + '/refresh', { method: 'POST' }); toast('会话已续期', 'ok'); break;
-    case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); break;
-    case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); break;
+    case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent(); return;
+    case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent(); return;
     case 'acc-clear': await api(base + '/clear-cooldown', { method: 'POST' }); toast('已清除冷却', 'ok'); break;
     case 'acc-priority': {
       const on = btn ? btn.dataset.on === '1' : true;
