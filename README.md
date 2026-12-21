@@ -133,6 +133,7 @@ docker compose up -d --build
 | `logging.*` | `request_client_info=true` / `request_archive_enabled=true` / 保留 `7` 天 / 上限 `64` MB | 请求来源记录 + JSONL 归档（目录默认同 `state_file` 同级的 `requests/`） |
 | `prompt.*` | `mode=passthrough` | 系统提示词改写（`Q2A_PROMPT_MODE` / `Q2A_PROMPT_FILE`） |
 | `session_sticky.*` | `enabled=true` / `ttl=30m` / `gc_interval=5m` | 同一会话粘同一账号 |
+| `model_routing.*` | `prefer_highspeed=true` / `highspeed_models=[DeepSeek-V4.1-Flash-1214]` / `account_models_ttl_minutes=60` | 请求基础模型时优先使用 `<model>-highspeed` 变体（账号支持时；连续两次失败回落基础模型）；白名单为模型 id（`*` = 所有存在变体的模型，空 = 不启用）；账号模型能力探测间隔。注意变体是独立计费模型（kimi/MiniMax highspeed 为 2 倍价） |
 
 ---
 
@@ -150,7 +151,7 @@ docker compose up -d --build
   - **账单流水**：本月费用概览与余额流水
   - **资料**：账号密码（保存/查看/复制/清除/修改密码——调上游 `/api/sys/user/me/password` 并保存新密码）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入
-- **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）
+- **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）。目录来源 = 管理面定价目录 + 公开能力信息 + 推理域 `GET /v1/models` 补缺（新上线模型/变体如 `deepseek-v4.1-flash-1214-highspeed` 优先出现在 `/v1/models`，定价目录可能滞后）：缺失条目价格显示「未定价」、`variant_of` 标出基础模型并继承其上下文/模态/推理能力；「支持账号」列来自「实测账号模型」按钮逐账号探测 `GET /v1/models` 的能力矩阵（也可由系统设置里的周期探测刷新）
 - **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；服务端 60s 缓存（`?refresh=1` 强制刷新），前端切页先渲染旧数据；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
@@ -212,7 +213,9 @@ docker compose up -d --build
 | POST | `/panel/api/balance` | 刷新全池余额（异步任务，返回 `{ok,task_id,total,kind}`；进度查 `/panel/api/batch/progress?id=`） |
 | GET | `/panel/api/balance` | 余额快照 |
 | GET | `/panel/api/dashboard` | 账户侧数据看板（各账号 `billing_board`，带 60s 缓存，`?refresh=1` 强制刷新） |
-| GET | `/panel/api/models` | 模型目录（自动刷新） |
+| GET | `/panel/api/models` | 模型目录（自动刷新；带 `variant_of` / `price_known` / `account_support`） |
+| POST | `/panel/api/models/probe` | 逐账号探测可用模型（`GET /v1/models`，异步批量任务，进度查 `/panel/api/batch/progress`；更新能力矩阵并把并集并入目录） |
+| POST | `/panel/api/accounts/{uid}/models/refresh` | 单账号刷新可用模型能力缓存 |
 | GET | `/panel/api/usage` | 本地用量台账（显示 ≈费用） |
 | GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/user_agent/retried/from/to` 筛选，`sort/order/page/limit` 排序分页；`retried=yes|no` 按是否发生换号重试筛选） |
 | GET | `/panel/api/logs` | 运行日志 |
@@ -292,6 +295,8 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；402 / 额度不足 → 12h 计划冷却；
   429 → 软冷却退避；5xx / 网关超时 → 不罚号；其余 4xx / 业务错误 → 不罚号
 - 流内 `{"error":…}` 不算成功
+- **模型不支持**（`model X is not supported` / `MODEL_NOT_SUPPORT` / `no deployment node exists`）：模型级/账号授权问题，不罚号，按宽预算换号；同时记入该账号的模型能力负反馈（下次选号跳过）。开启 `model_routing.prefer_highspeed` 时，若 highspeed 变体连续两次 not supported 则回落基础模型
+- **按模型能力选号**：每账号的可用模型清单来自 `GET /v1/models`（API Key 鉴权，周期探测 + 面板「实测账号模型」），能力未知的账号排在已知支持之后、用基础模型兜底；已知不支持所请求模型的账号直接跳过（全部跳过则回退为不看模型，交给上游裁决）
 - 请求记录/运行日志里可看到尝试次数与逐次尝试轨迹（`attempts` / `trail`），并可按 `retried=yes|no` 筛选
 - 优先消耗：账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可用的未试账号就继续轮转，不受固定预算截断
 

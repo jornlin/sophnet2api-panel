@@ -75,6 +75,17 @@ type Config struct {
 		MaxDelayMs int `json:"max_delay_ms"`
 	} `json:"retry"`
 
+	// ModelRouting 模型路由：
+	//   - PreferHighspeed 请求基础模型时，若账号支持 `<base>-highspeed` 变体则优先用变体（失败回落基础模型）；
+	//   - HighspeedModels 启用变体优先的模型白名单（基础模型 id，大小写不敏感；"*" = 全部有变体的模型；
+	//     空 = 不启用）；
+	//   - AccountModelsTTLMinutes 账号模型能力（GET /v1/models）的周期探测间隔（分钟，默认 60）。
+	ModelRouting struct {
+		PreferHighspeed         bool     `json:"prefer_highspeed"`
+		HighspeedModels         []string `json:"highspeed_models"`
+		AccountModelsTTLMinutes int      `json:"account_models_ttl_minutes"`
+	} `json:"model_routing"`
+
 	SessionSticky struct {
 		Enabled    bool   `json:"enabled"`
 		TTL        string `json:"ttl"`
@@ -135,6 +146,11 @@ func Default() *Config {
 	c.Retry.BusyRotate = 6
 	c.Retry.DelayMs = 250
 	c.Retry.MaxDelayMs = 2000
+	// 默认只给 DeepSeek-V4.1-Flash-1214 开启 highspeed 优先（控制台同价 ¥1/¥4 每 Mt）；
+	// kimi/MiniMax 的 highspeed 是 2 倍价，不默认开启，要启用请显式加进白名单。
+	c.ModelRouting.PreferHighspeed = true
+	c.ModelRouting.HighspeedModels = []string{"DeepSeek-V4.1-Flash-1214"}
+	c.ModelRouting.AccountModelsTTLMinutes = 60
 	c.SessionSticky.Enabled = true
 	c.SessionSticky.TTL = "30m"
 	c.SessionSticky.GCInterval = "5m"
@@ -336,6 +352,15 @@ func (c *Config) normalize() error {
 	}
 	if c.Logging.RequestArchiveRetentionDays <= 0 {
 		c.Logging.RequestArchiveRetentionDays = 7
+	}
+	if c.ModelRouting.AccountModelsTTLMinutes <= 0 {
+		c.ModelRouting.AccountModelsTTLMinutes = 60
+	}
+	if c.ModelRouting.AccountModelsTTLMinutes > 1440 {
+		c.ModelRouting.AccountModelsTTLMinutes = 1440
+	}
+	if c.ModelRouting.HighspeedModels == nil {
+		c.ModelRouting.HighspeedModels = []string{}
 	}
 	if c.Logging.RequestArchiveMaxMB <= 0 {
 		c.Logging.RequestArchiveMaxMB = 64

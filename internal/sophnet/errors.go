@@ -11,16 +11,17 @@ import (
 type ErrKind int
 
 const (
-	ErrNone          ErrKind = iota // 与账号无关（模型/参数/业务码）
-	ErrPlanLimit                    // 额度不足 → 计划硬冷却
-	ErrSoftRate                     // 限流 → 软冷却
-	ErrSessionDead                  // 登录态/Key 失效 → 连续达阈值才禁用
-	ErrNotFound                     // 404 → 短冷却
-	ErrServer                       // 5xx → 熔断计数
-	ErrClient                       // 其余 4xx → 换号重试、不罚号（基础预算）
-	ErrBusy                         // 上游排队 → 同号等待重发 + 换号不罚号
-	ErrReasoningLoop                // 思考链复读（模型侧问题）→ 中断且不罚号
-	ErrGateway                      // 502/504 网关超时 → 不罚号（基础预算换号）
+	ErrNone             ErrKind = iota // 与账号无关（模型/参数/业务码）
+	ErrPlanLimit                       // 额度不足 → 计划硬冷却
+	ErrSoftRate                        // 限流 → 软冷却
+	ErrSessionDead                     // 登录态/Key 失效 → 连续达阈值才禁用
+	ErrNotFound                        // 404 → 短冷却
+	ErrServer                          // 5xx → 熔断计数
+	ErrClient                          // 其余 4xx → 换号重试、不罚号（基础预算）
+	ErrBusy                            // 上游排队 → 同号等待重发 + 换号不罚号
+	ErrReasoningLoop                   // 思考链复读（模型侧问题）→ 中断且不罚号
+	ErrGateway                         // 502/504 网关超时 → 不罚号（基础预算换号）
+	ErrModelUnsupported                // 该账号不支持所请求的模型 → 换号/回落，不罚号
 )
 
 // String 供日志与面板展示。
@@ -44,6 +45,8 @@ func (k ErrKind) String() string {
 		return "reasoning_loop"
 	case ErrGateway:
 		return "gateway"
+	case ErrModelUnsupported:
+		return "model_unsupported"
 	default:
 		return "none"
 	}
@@ -120,6 +123,18 @@ func sessionDeadSignal(lower string) bool {
 	return false
 }
 
+// modelUnsupportedSignal 文案里是否在说「当前账号不支持该模型」（模型级错误，不是账号故障）。
+// 实测形态：
+//
+//	400 {"code":400,"msg":"model DeepSeek-V4-Pro is not supported"}
+//	400 {"status":20004,"message":"Model x not found, no deployment node exists","error":{"code":"MODEL_NOT_SUPPORT"...}}
+func modelUnsupportedSignal(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.Contains(lower, "is not supported") ||
+		strings.Contains(lower, "model_not_support") ||
+		strings.Contains(lower, "no deployment node exists")
+}
+
 // busySignal 文案里是否在说排队/暂不可服务。
 func busySignal(raw string) bool {
 	lower := strings.ToLower(raw)
@@ -166,6 +181,9 @@ func Classify(status int, body string) ErrKind {
 	if quotaSignal(lower) || status == 402 {
 		return ErrPlanLimit
 	}
+	if modelUnsupportedSignal(body) {
+		return ErrModelUnsupported
+	}
 	switch {
 	case status == 403:
 		if busySignal(body) || throttleSignal(body) {
@@ -203,6 +221,9 @@ func classifyErrorText(raw string) ErrKind {
 	if quotaSignal(lower) {
 		return ErrPlanLimit
 	}
+	if modelUnsupportedSignal(raw) {
+		return ErrModelUnsupported
+	}
 	if queueUnavailable(raw) {
 		return ErrBusy
 	}
@@ -233,6 +254,8 @@ func messageOf(kind ErrKind) string {
 		return "上游模型排队中（模型暂不可服务）"
 	case ErrServer:
 		return "上游服务异常"
+	case ErrModelUnsupported:
+		return "当前账号不支持该模型"
 	}
 	return "上游拒绝了本次请求"
 }

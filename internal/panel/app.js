@@ -1151,6 +1151,7 @@ function accountDrawerHTML(a) {
           <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
           <div class="k">最近成功</div><div class="v mono">${accLastOk(a) ? esc(fmtTime(accLastOk(a))) + ' <span class="hint">（' + esc(fmtAgo(accLastOk(a))) + '）</span>' : '—'}</div>
           <div class="k">成功 / 失败</div><div class="v mono">${accOkCell(a)}${a.in_flight ? ' <span class="tag cyan">在途 ' + a.in_flight + '</span>' : ''}</div>
+          <div class="k">支持模型</div><div class="v mono">${a.models_count ? esc(a.models_count) + ' 个' + (a.models_at ? ' <span class="hint">（' + esc(fmtAgo(a.models_at)) + '更新）</span>' : '') : '<span class="hint">未探测</span>'}</div>
         </div>
       </div>
     </div>
@@ -1159,6 +1160,7 @@ function accountDrawerHTML(a) {
       <div class="acc-btns">
         <button class="btn sec sm" data-act="acc-refresh" data-uid="${uid}">${S().refresh}续期会话</button>
         <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().money}刷新余额</button>
+        <button class="btn sec sm" data-act="acc-models-refresh" data-uid="${uid}" title="拉取该账号可用模型清单（GET /v1/models）">${S().key}刷新模型</button>
         <button class="btn sec sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
         <button class="btn sec sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${uid}">${a.priority ? '取消优先消耗' : '设为优先消耗'}</button>
         ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${uid}">清除冷却</button>` : ''}
@@ -1398,6 +1400,12 @@ async function accountAction(act, uid, btn) {
     case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent(); return;
     case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent(); return;
     case 'acc-clear': await api(base + '/clear-cooldown', { method: 'POST' }); toast('已清除冷却', 'ok'); break;
+    case 'acc-models-refresh': {
+      const r = await api(base + '/models/refresh', { method: 'POST' });
+      toast('该账号支持 ' + (r.count || 0) + ' 个模型', 'ok');
+      await refreshDrawer(uid);
+      return;
+    }
     case 'acc-priority': {
       const on = btn ? btn.dataset.on === '1' : true;
       await api(base + '/priority', { method: 'POST', body: JSON.stringify({ on }) });
@@ -1805,6 +1813,7 @@ function modCaps(m) {
   const tags = [];
   const catCls = cat === 'chat' ? 'accent' : 'cyan';
   tags.push(`<span class="tag ${catCls}">${esc(modCatLabel(cat))}</span>`);
+  if (m.variant_of) tags.push(`<span class="tag warn" title="变体（基于 ${esc(m.variant_of)}）">${/-highspeed$/i.test(m.id) ? '高速' : '变体'}</span>`);
   const ins = (m.input_modalities || []).filter(x => x !== 'text');
   const outs = (m.output_modalities || []).map(x => MOD_LABEL[x] || x);
   // 对话类：输入模态里带图像/视频才算多模态理解；生图/视频/语音类直接标生成方向。
@@ -1823,6 +1832,7 @@ function modCtx(m) {
   return '—';
 }
 function modPrice(m) {
+  if (m.price_known === false) return '<span class="hint" title="价格目录未收录（新模型或变体），≈费用暂不估算">未定价</span>';
   const cat = modCatOf(m);
   if (cat !== 'chat') {
     if (m.output_price > 0) return (m.input_price > 0 ? `${esc(m.input_price)} / ` : '') + `${esc(m.output_price)}`;
@@ -1881,6 +1891,7 @@ async function viewModels(root) {
     { key: 'id', label: 'ID', sortable: true, mono: true, render: m => `<b>${hl(m.id, kw)}</b><div class="hint mono">${esc(m.upstream_key || '')}</div>` },
     { key: 'name', label: '名称', sortable: true, render: m => `<span title="${esc(m.description || '')}">${hl(m.name || '', kw)}</span>${m.provider ? `<div class="hint">${esc(m.provider)}</div>` : ''}` },
     { key: 'category', label: '能力', sortable: true, render: m => modCaps(m) },
+    { key: 'account_support', label: '支持账号', sortable: true, right: true, mono: true, sortVal: m => (m.account_support == null ? -1 : m.account_support), render: m => (m.account_support == null ? '<span class="hint">—</span>' : esc(m.account_support)) },
     { key: 'context_length', label: '上下文', sortable: true, right: true, mono: true, sortVal: m => m.context_length || 0, render: modCtx },
     { key: 'max_output_tokens', label: '最大输出', sortable: true, right: true, mono: true, sortVal: m => m.max_output_tokens || 0, render: m => m.max_output_tokens > 0 ? fmtNum(m.max_output_tokens) : '—' },
     { key: 'input_price', label: '价格 入/出（元/M）', sortable: true, right: true, mono: true, sortVal: m => m.input_price || m.output_price || 0, render: modPrice },
@@ -1889,7 +1900,8 @@ async function viewModels(root) {
   const availOpts = [['all', '全部状态'], ['available', '可用'], ['unavailable', '不可用']];
   root.innerHTML = `
     <div class="box">
-      <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游模型目录 + 公开能力信息，10 分钟自动刷新</span></header>
+      <header><h3>${S().box}模型目录</h3><span class="grow"></span><span class="hint">数据来自上游模型目录 + 公开能力信息 + /v1/models，10 分钟自动刷新</span>
+        <button class="btn sec sm" data-act="mod-probe" title="逐账号拉取 GET /v1/models（可用模型清单），更新模型能力矩阵与「支持账号」列">${S().refresh}实测账号模型</button></header>
       <div class="toolbar">
         <div class="search w-md">${S().search}<input type="text" data-mod-q placeholder="搜索 ID / 名称 / 厂商 / 描述" value="${esc(st.q || '')}"></div>
         ${sel('data-mod-fn', fnOpts, st.fn || '', 'w-sm')}
@@ -2790,6 +2802,11 @@ const CFG_SCHEMA = [
     { path: 'retry.delay_ms', label: '换号退避基数', type: 'number', unit: '毫秒', min: 1, max: 10000, env: 'Q2A_RETRY_DELAY_MS', desc: '换号前的短退避（指数增长 + 随机抖动）。' },
     { path: 'retry.max_delay_ms', label: '单次退避上限', type: 'number', unit: '毫秒', min: 1, max: 30000, env: 'Q2A_RETRY_MAX_DELAY_MS', desc: '单次换号退避的最长等待。' },
   ] },
+  { key: 'model_routing', title: '模型路由（高速变体优先）', desc: '请求基础模型时优先使用 <model>-highspeed 变体（若账号支持）。变体是独立计费模型（如 kimi/MiniMax highspeed 为 2 倍价），仅对白名单生效。', icon: 'pulse', fields: [
+    { path: 'model_routing.prefer_highspeed', label: '启用高速变体优先', type: 'switch', desc: '开启后，请求白名单里的基础模型时，账号支持 <model>-highspeed 就发变体；不支持或两次失败则回落基础模型。' },
+    { path: 'model_routing.highspeed_models', label: '白名单模型', type: 'list', desc: '基础模型 id（逗号分隔，大小写不敏感）；"*" 表示所有存在 -highspeed 变体的模型；留空 = 不启用。', placeholder: 'DeepSeek-V4.1-Flash-1214' },
+    { path: 'model_routing.account_models_ttl_minutes', label: '账号模型探测间隔', type: 'number', unit: '分钟', min: 1, max: 1440, desc: '多久探测一次各账号可用模型（GET /v1/models），用于按模型能力选号。' },
+  ] },
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
     { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
@@ -2860,6 +2877,8 @@ function renderCfgField(f, cfg) {
   } else if (f.type === 'number' || f.type === 'float') {
     extra = f.unit ? `<span class="unit">${esc(f.unit)}</span>` : '';
     ctl = `<div class="wrap-in"><input type="number" data-cfg-in="${esc(f.path)}" value="${val == null ? '' : esc(val)}" ${f.min !== undefined ? 'min="' + f.min + '"' : ''} ${f.max !== undefined ? 'max="' + f.max + '"' : ''} ${f.step ? 'step="' + f.step + '"' : ''}>${extra}</div>`;
+  } else if (f.type === 'list') {
+    ctl = `<input type="text" data-cfg-list="${esc(f.path)}" value="${esc(Array.isArray(val) ? val.join(', ') : (val || ''))}" placeholder="${esc(f.placeholder || '逗号分隔')}">`;
   } else {
     ctl = `<input type="${f.type === 'textarea' ? 'text' : 'text'}" data-cfg-in="${esc(f.path)}" value="${val == null ? '' : esc(val)}" placeholder="${esc(f.placeholder || '')}">`;
   }
@@ -2922,6 +2941,7 @@ function bindCfgEvents(root) {
     const t = e.target;
     if (t.matches('[data-cfg-in]')) { const p = t.dataset.cfgIn; setPath(cfgData, p, t.value); markCfgDirty(); const el = t.closest('[data-fld]'); const f = CFG_SCHEMA.flatMap(g => g.fields).find(x => x.path === p); const err = f ? cfgFieldValid(f, t.value) : ''; if (el) { el.classList.toggle('invalid', !!err); const bad = el.querySelector('[data-bad]'); if (bad) bad.textContent = err; } }
     else if (t.matches('[data-cfg-text]')) { const p = t.dataset.cfgText; setPath(cfgData, p, t.value.trim()); markCfgDirty(); }
+    else if (t.matches('[data-cfg-list]')) { const p = t.dataset.cfgList; setPath(cfgData, p, t.value.split(/[,，\n]/).map(x => x.trim()).filter(Boolean)); markCfgDirty(); }
     else if (t.matches('[data-cfg-dur]')) { if (!t.value) return; const p = t.dataset.cfgDur; setPath(cfgData, p, t.value); const txt = root.querySelector(`[data-cfg-text="${CSS.escape(p)}"]`); if (txt) txt.value = t.value; markCfgDirty(); }
     else if (t.matches('[data-cfg-sel]')) { setPath(cfgData, t.dataset.cfgSel, t.value); markCfgDirty(); }
     else if (t.matches('[data-cfg-sw]')) { const p = t.dataset.cfgSw; setPath(cfgData, p, t.checked); markCfgDirty(); const row = t.closest('.switch-row'); if (row) { const h = row.querySelector('.hint'); if (h) h.textContent = t.checked ? '已开启' : '已关闭'; } }
@@ -2967,6 +2987,7 @@ function resetGroupDefaults(grpKey) {
     'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m',
     'cooldown.plan_credit': '12h', 'cooldown.soft_rate': '10s', 'cooldown.soft_rate_max': '60s',
     'retry.max_rotate': 3, 'retry.busy_rotate': 6, 'retry.delay_ms': 250, 'retry.max_delay_ms': 2000,
+    'model_routing.prefer_highspeed': true, 'model_routing.highspeed_models': ['DeepSeek-V4.1-Flash-1214'], 'model_routing.account_models_ttl_minutes': 60,
     'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5,
     'schedule.balance_refresh.concurrency': 1, 'schedule.balance_refresh.gap_min_seconds': 1, 'schedule.balance_refresh.gap_max_seconds': 2,
     'session_sticky.enabled': true, 'session_sticky.ttl': '30m', 'session_sticky.gc_interval': '5m',
@@ -3191,6 +3212,12 @@ async function dispatchAct(act, btn, uid) {
     await accountAction(act, uid, btn); return;
   }
   if (act.startsWith('add-')) { await addAccountAction(act); return; }
+  if (act === 'mod-probe') {
+    const pv = await runBatchTask('/panel/api/models/probe', '{}', '实测账号模型');
+    if (!pv) return;
+    toast('完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'warn' : 'ok'));
+    reloadCurrent(); return;
+  }
   if (act === 'mod-clear-filters') { QS.models = { page: 1, size: QS.models ? QS.models.size || 20 : 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all', avail: 'all' }; reloadCurrent(); return; }
   if (act === 'inv-clear-filters') { const st = qs('invite', {}); st.q = ''; st.page = 1; const q = document.querySelector('#viewRoot [data-inv-q]'); if (q) q.value = ''; filterInviteTable(); return; }
   if (act === 'bill-clear-filters') { QS.billing.q = ''; QS.billing.page = 1; reloadCurrent(); return; }

@@ -46,6 +46,10 @@ type Config struct {
 	// 是否填调用来源（IP/UA）——比 token 计数敏感，运营可自行决定是否落盘。
 	RequestLog        *reqlog.Recorder
 	RequestClientInfo bool
+	// PreferHighspeed 请求基础模型时优先使用 `<base>-highspeed` 变体（若目录里有且账号支持）。
+	// HighspeedModels 是白名单（大小写不敏感；空 = 不启用任何模型；"*" = 所有存在变体的模型）。
+	PreferHighspeed bool
+	HighspeedModels []string
 	// 冷却/熔断/在途等池参数不在这里：它们在 pool.Limits（pool.ApplyLimits 热改），
 	// 由 pool 自己持有，避免"参数在 handler、执行在 pool"的两处漂移。
 }
@@ -156,6 +160,9 @@ type Runtime struct {
 	BusyRotate    int
 	RetryDelay    time.Duration
 	RetryMaxDelay time.Duration
+	// 模型路由：-highspeed 变体优先（整份覆盖，可热改）。
+	PreferHighspeed bool
+	HighspeedModels []string
 }
 
 // ApplyRuntime 立即改默认模型、出站提示词改写、API 密钥与重试策略（面板保存配置时调用）。
@@ -179,21 +186,60 @@ func (h *Handler) ApplyRuntime(rt Runtime) {
 	if rt.RetryMaxDelay > 0 {
 		h.cfg.RetryMaxDelay = rt.RetryMaxDelay
 	}
+	h.cfg.PreferHighspeed = rt.PreferHighspeed
+	h.cfg.HighspeedModels = append([]string(nil), rt.HighspeedModels...)
 }
 
 func (h *Handler) runtime() Runtime {
 	h.rtMu.RLock()
 	defer h.rtMu.RUnlock()
 	return Runtime{
-		DefaultModel:  h.cfg.DefaultModel,
-		PromptMode:    h.cfg.PromptMode,
-		PromptText:    h.cfg.PromptText,
-		APIKey:        h.cfg.APIKey,
-		MaxRotate:     h.cfg.MaxRotate,
-		BusyRotate:    h.cfg.BusyRotate,
-		RetryDelay:    h.cfg.RetryDelay,
-		RetryMaxDelay: h.cfg.RetryMaxDelay,
+		DefaultModel:    h.cfg.DefaultModel,
+		PromptMode:      h.cfg.PromptMode,
+		PromptText:      h.cfg.PromptText,
+		APIKey:          h.cfg.APIKey,
+		MaxRotate:       h.cfg.MaxRotate,
+		BusyRotate:      h.cfg.BusyRotate,
+		RetryDelay:      h.cfg.RetryDelay,
+		RetryMaxDelay:   h.cfg.RetryMaxDelay,
+		PreferHighspeed: h.cfg.PreferHighspeed,
+		HighspeedModels: append([]string(nil), h.cfg.HighspeedModels...),
 	}
+}
+
+// preferModels 返回本次请求的候选模型顺序：[highspeed 变体, 基础模型]（未开启或不存在变体时只有基础模型）。
+// -highspeed 是上游独立的计费模型，只有显式开启并命中白名单才自动升级；
+// 白名单为空 = 不启用；"*" = 所有存在 -highspeed 变体的模型。
+func (h *Handler) preferModels(base string) []string {
+	rt := h.runtime()
+	if !rt.PreferHighspeed || len(rt.HighspeedModels) == 0 {
+		return []string{base}
+	}
+	allowed := false
+	for _, m := range rt.HighspeedModels {
+		m = strings.TrimSpace(m)
+		if m == "*" || strings.EqualFold(m, base) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return []string{base}
+	}
+	if v, ok := h.cfg.Upstream.HighspeedVariant(base); ok && !strings.EqualFold(v, base) {
+		return []string{v, base}
+	}
+	return []string{base}
+}
+
+// modelUnsupported 是否是「当前账号不支持该模型」错误（模型级，不是账号故障）。
+func modelUnsupported(err error) bool {
+	var ue *sophnet.Error
+	if errors.As(err, &ue) && ue.Kind == sophnet.ErrModelUnsupported {
+		return true
+	}
+	var se *sophnet.StreamError
+	return errors.As(err, &se) && se.Kind() == sophnet.ErrModelUnsupported
 }
 
 // applyPrompt 出站前按模式改写系统提示词；passthrough（默认）原样返回。
@@ -306,6 +352,10 @@ func (h *Handler) modelList() []map[string]any {
 			"credits":           mi.Credits,
 			"input_price":       mi.InputPrice,
 			"output_price":      mi.OutputPrice,
+			"price_known":       mi.PriceKnown,
+		}
+		if mi.VariantOf != "" {
+			entry["variant_of"] = mi.VariantOf
 		}
 		// 生图/视频等能力类模型：不在「可用清单」里的仍保留条目（标 available:false，
 		// 便于后续恢复；不删条目），下单会被网关拒绝并提示。
@@ -350,6 +400,8 @@ func (h *Handler) modelList() []map[string]any {
 // 思考档位、倍率、上下文）。与 /v1/models 分开，避免把面板字段混进 OpenAI 契约。
 func (h *Handler) Models() []map[string]any {
 	catalog := h.cfg.Upstream.Catalog()
+	support := h.cfg.Pool.ModelSupportCounts()
+	probed := h.cfg.Pool.ModelsProbed()
 	out := make([]map[string]any, 0, len(catalog))
 	for _, mi := range catalog {
 		entry := map[string]any{
@@ -373,6 +425,13 @@ func (h *Handler) Models() []map[string]any {
 			"input_price":             mi.InputPrice,
 			"output_price":            mi.OutputPrice,
 			"input_cached_price":      mi.InputCachedPrice,
+			"price_known":             mi.PriceKnown,
+		}
+		if mi.VariantOf != "" {
+			entry["variant_of"] = mi.VariantOf
+		}
+		if probed > 0 {
+			entry["account_support"] = support[strings.ToLower(mi.ID)]
 		}
 		// 限免：让面板能直接标出来（credit_rate 已经是 0，这里补文案/原倍率）。
 		if mi.BillingStatus != "" {
@@ -584,6 +643,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 两边口径不同是故意的。
 	setTraceModel()
 	peek.Model = configName
+	// 候选模型顺序：开启 -highspeed 优先时 [变体, 基础模型]，否则只有基础模型。
+	// 选号时按账号能力挑（支持变体的账号用变体，其余用基础模型）。
+	preferModels := h.preferModels(configName)
 
 	// 池里没有任何带 API Key 的账号 → 推理必然失败（SophNet 推理只认 scak- Key），
 	// 直接给清楚的 503，避免逐个账号打上游 401 再把它们记成失效。
@@ -598,10 +660,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// `reasoning_effort` 在上游是空转参数（实测对 reasoning_tokens 无影响），
 	// 真正生效的是 extra_body.thinking；思考 token 也算在 max_tokens 里，
 	// 小额度会让正文回空。三条协议（chat/messages/responses）最后都汇到这里。
-	body = prepareChatBody(body, configName)
+	// 每个候选模型预生成一份出站 body（最多 2 份），按所选账号的模型直接取用。
+	bodies := make(map[string][]byte, len(preferModels))
+	for _, m := range preferModels {
+		bodies[m] = prepareChatBody(body, m)
+	}
 
 	tried := map[string]bool{}
 	var lastErr error
+	variantFails := 0
 	for attempt := 0; ; attempt++ {
 		if r.Context().Err() != nil {
 			return
@@ -612,12 +679,21 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if attempt >= h.retryBudget(lastErr) && !(lastErr != nil && perAccountCatastrophic(lastErr) && hasUntriedHealthy(h.cfg.Pool, tried, realm)) {
 			break
 		}
-		// 按地区选号：国际版模型只有国际号能做，反之亦然。
-		acct, release := h.acquireAccount(r.Context(), tried, sessKey, realm)
+		// 按地区 + 模型能力选号：国际版模型只有国际号能做；有 highspeed 变体时优先能服务变体的账号。
+		acct, chosenModel, release := h.acquireAccountForModels(r.Context(), tried, sessKey, realm, preferModels)
 		if acct == nil {
 			break
 		}
 		tried[acct.UID] = true
+		if chosenModel == "" {
+			chosenModel = configName
+		}
+		attemptBody := bodies[chosenModel]
+		if attemptBody == nil {
+			attemptBody = bodies[configName]
+			chosenModel = configName
+		}
+		peek.Model = chosenModel
 		// defer 而不是顺序调用：attempt 内任何 panic（上游客户端、续写器）都会跳过顺序
 		// 调用，把这一号的在途名额永久漏掉；闭包让每个号各 defer 一次。
 		var done bool
@@ -639,13 +715,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 			func() {
 				defer release()
-				done, err = h.attempt(r.Context(), w, acct, body, peek, sessKey, traceFrom(r))
+				attemptPeek := peek
+				attemptPeek.Model = chosenModel
+				done, err = h.attempt(r.Context(), w, acct, attemptBody, attemptPeek, sessKey, traceFrom(r))
 			}()
 			if done || err == nil || !isQueueError(err) || queueHopeless(err) || retry >= 2 {
 				break
 			}
 			delay := queueDelay(err)
-			log.Printf("排队 %s：模型 %s 暂不可服务，%s 后重发（第 %d/2 次）", acct.UID, peek.Model, delay, retry+1)
+			log.Printf("排队 %s：模型 %s 暂不可服务，%s 后重发（第 %d/2 次）", acct.UID, chosenModel, delay, retry+1)
 			select {
 			case <-r.Context().Done():
 				return
@@ -656,6 +734,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
+			// 模型级错误：该账号不支持所请求的模型 → 记能力负反馈（下次不再选它），
+			// 若是 highspeed 变体连续失败则回落基础模型；都不是账号故障，不罚号。
+			if modelUnsupported(err) {
+				if h.cfg.Pool.NoteModelUnsupported(acct.UID, chosenModel) {
+					_ = h.cfg.Pool.SaveModels()
+				}
+				if chosenModel != configName {
+					variantFails++
+					if variantFails >= 2 {
+						preferModels = []string{configName}
+					}
+				}
+			}
 			// 不再对 4xx/业务错误 fail-fast：一律换号重试（预算由错误类型决定）。
 			// 换号前短退避，避免并发请求同步撞上游；客户端断开则立即停止。
 			lastErr = err
@@ -731,38 +822,50 @@ func queueDelay(err error) time.Duration {
 // acquireMu 保证「粘性命中 → 选号」对池状态视图一致；只包住选号临界区，不覆盖等待空位的循环。
 var acquireMu sync.Mutex
 
-// acquireAccount 挑一个账号并占用在途名额：会话粘性命中优先，否则按权重挑。
+// acquireAccount 挑一个账号并占用在途名额（不看模型能力；非对话接口沿用）。
+func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, sessKey, realm string) (*auth.Auth, func()) {
+	acct, _, release := h.acquireAccountForModels(ctx, tried, sessKey, realm, nil)
+	return acct, release
+}
+
+// acquireAccountForModels 挑一个账号并占用在途名额：会话粘性命中优先，否则按权重挑。
 //
 // 返回的 release 必须在这次尝试结束（无论成败）后调用一次——在途名额泄漏会把账号
 // 慢慢挤出池（达到 max_in_flight 后不再可选）。
-func (h *Handler) acquireAccount(ctx context.Context, tried map[string]bool, sessKey, realm string) (*auth.Auth, func()) {
+// prefer 非空时按模型能力选号，并返回该账号应使用的模型名。
+func (h *Handler) acquireAccountForModels(ctx context.Context, tried map[string]bool, sessKey, realm string, prefer []string) (*auth.Auth, string, func()) {
 	// 池子只是被占满（还有可等的号）时短暂等空位，而不是立刻 503；
 	// 池子真空了（全部冷却/禁用）或本轮已试过账号，则立即返回。
 	deadline := time.Now().Add(poolCapacityWait)
 	for {
-		if a, done := h.tryAcquire(tried, sessKey, realm); done {
+		if a, model, done := h.tryAcquire(tried, sessKey, realm, prefer); done {
 			uid := a.UID
-			return a, func() { h.cfg.Pool.Release(uid) }
+			return a, model, func() { h.cfg.Pool.Release(uid) }
 		}
-		if len(tried) > 0 || !h.hasWaitableHealthy(tried, realm) || !time.Now().Before(deadline) {
-			return nil, func() {}
+		if len(tried) > 0 || !h.hasWaitableHealthy(tried, realm, prefer) || !time.Now().Before(deadline) {
+			return nil, "", func() {}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, func() {}
+			return nil, "", func() {}
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
 
 // hasWaitableHealthy 池里是否还有没试过、此刻 healthy 的账号（可能只是暂时在途满，值得等一个空位）。
-// 只看 healthy，不看在途：调用方正是要等空位。按 tried（和 realm）过滤，避免等一个这一轮不能用的号。
-func (h *Handler) hasWaitableHealthy(tried map[string]bool, realm string) bool {
-	return hasUntriedHealthy(h.cfg.Pool, tried, realm)
+// 只看 healthy，不看在途：调用方正是要等空位。按 tried（和 realm/模型能力）过滤，避免等一个这一轮不能用的号。
+func (h *Handler) hasWaitableHealthy(tried map[string]bool, realm string, prefer []string) bool {
+	return hasUntriedHealthyFor(h.cfg.Pool, tried, realm, prefer)
 }
 
 // hasUntriedHealthy 池里是否还有没试过、此刻可用（未冷却/禁用）的账号；realm 非空时只看该地区。
 func hasUntriedHealthy(p *pool.Pool, tried map[string]bool, realm string) bool {
+	return hasUntriedHealthyFor(p, tried, realm, nil)
+}
+
+// hasUntriedHealthyFor 同 hasUntriedHealthy，另按模型能力过滤（已知不支持 prefer 全部模型的不算）。
+func hasUntriedHealthyFor(p *pool.Pool, tried map[string]bool, realm string, prefer []string) bool {
 	for _, st := range p.List() {
 		if tried[st.UID] || st.Disabled || st.Cooling {
 			continue
@@ -772,6 +875,9 @@ func hasUntriedHealthy(p *pool.Pool, tried map[string]bool, realm string) bool {
 				continue
 			}
 		}
+		if len(prefer) > 0 && !p.AccountCanServe(st.UID, prefer) {
+			continue
+		}
 		return true
 	}
 	return false
@@ -779,25 +885,27 @@ func hasUntriedHealthy(p *pool.Pool, tried map[string]bool, realm string) bool {
 
 // tryAcquire 单次选号尝试：会话粘性命中优先，否则按池子权重挑（原子占用在途名额）。
 // 优先消耗账号可用时，粘性到普通账号的旧绑定作废，保证优先账号先把额度用完。
-func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string) (*auth.Auth, bool) {
+func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string, prefer []string) (*auth.Auth, string, bool) {
 	acquireMu.Lock()
 	defer acquireMu.Unlock()
-	prior := h.cfg.Pool.HasAvailablePriority(tried, realm)
+	prior := h.cfg.Pool.HasAvailablePriorityFor(tried, realm, prefer)
 	if sessKey != "" && h.cfg.Session != nil {
 		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) {
-			if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
-				if realm == "" || a.Realm() == realm {
-					return a, true
+			if h.cfg.Pool.AccountCanServe(uid, prefer) {
+				if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
+					if realm == "" || a.Realm() == realm {
+						return a, h.cfg.Pool.PreferredModel(uid, prefer), true
+					}
+					// 粘住的号地区不符（换模型/换地区了）→ 还回在途名额再解绑，别白占着。
+					h.cfg.Pool.Release(uid)
 				}
-				// 粘住的号地区不符（换模型/换地区了）→ 还回在途名额再解绑，别白占着。
-				h.cfg.Pool.Release(uid)
 			}
-			// 粘住的号不可用（冷却/禁用/在途满/地区不符）或优先账号可用但粘的是普通号 → 解绑，重新分配。
+			// 粘住的号不可用（冷却/禁用/在途满/地区不符/不支持该模型）或优先账号可用但粘的是普通号 → 解绑，重新分配。
 			h.cfg.Session.Unbind(sessKey)
 		}
 	}
-	a, ok := h.cfg.Pool.PickAcquireExcludingRealm(tried, realm)
-	return a, ok
+	a, model, ok := h.cfg.Pool.PickAcquireExcludingRealmForModels(tried, realm, prefer)
+	return a, model, ok
 }
 
 // poolCapacityWait 是「号池被占满」时等待空位的最长时间。真没号（全冷却/禁用）
@@ -910,6 +1018,9 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 		ok := serr == nil && !streamErr
 		h.noteUsage(acct.UID, peek.Model, attemptStart, ok, usg, tr)
 		if ok {
+			if h.cfg.Pool.NoteModelSupported(acct.UID, peek.Model) {
+				_ = h.cfg.Pool.SaveModels()
+			}
 			h.bindSession(sessKey, acct.UID)
 		} else if sessKey != "" && h.cfg.Session != nil {
 			h.cfg.Session.Unbind(sessKey)
@@ -937,6 +1048,9 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 		return true, err
 	}
 	h.cfg.Pool.NoteSuccess(acct.UID)
+	if h.cfg.Pool.NoteModelSupported(acct.UID, peek.Model) {
+		_ = h.cfg.Pool.SaveModels()
+	}
 	if tr != nil {
 		tr.ToolCalls = toolCallCount(resp)
 	}
@@ -979,6 +1093,10 @@ func (h *Handler) noteFailure(uid string, kind sophnet.ErrKind, retryAfterSecs i
 		// no-op
 	case sophnet.ErrReasoningLoop:
 		// 思考链复读是模型侧问题，换号也未必更好；不罚号，客户端自己决定要不要重试。
+		// no-op
+	case sophnet.ErrModelUnsupported:
+		// 该账号不支持所请求的模型：模型级/账号授权问题，不是账号故障。不罚号；
+		// 能力负反馈在 chatCompletions 主循环里记（换号或回落基础模型）。
 		// no-op
 	default:
 		h.cfg.Pool.NoteDegrade(uid)

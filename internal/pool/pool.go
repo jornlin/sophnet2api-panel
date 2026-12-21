@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,9 @@ type Status struct {
 	SuccessTotal  int64      `json:"success_count"`
 	FailTotal     int64      `json:"fail_total"`
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	// ModelsCount / ModelsAt：账号可用模型数（来自上游 /v1/models 能力探测）与探测时间。
+	ModelsCount int    `json:"models_count,omitempty"`
+	ModelsAt    string `json:"models_at,omitempty"`
 }
 
 type entry struct {
@@ -115,23 +119,52 @@ type stateFile struct {
 	Accounts map[string]stateAccount `json:"accounts"`
 }
 
+// modelCap 某账号的模型能力缓存：小写 model id 集合 + 探测时间。
+type modelCap struct {
+	set map[string]struct{}
+	at  time.Time
+}
+
+type modelsFile struct {
+	Accounts map[string]struct {
+		Models []string  `json:"models"`
+		At     time.Time `json:"at"`
+	} `json:"accounts"`
+}
+
 // Pool 账号/Key 池。
 type Pool struct {
 	mu      sync.RWMutex
 	byUID   map[string]*entry
 	stateFp string
 	lim     Limits
+	// modelsFp 账号模型能力缓存文件（与 state.json 同目录的 account_models.json）。
+	// 单独存盘：state.json 每次成功请求都会重写，塞进 90+ 个模型 id 会让每次请求都多写几百 KB。
+	modelsFp  string
+	modelCaps map[string]*modelCap
+	// modelsMu 串行化能力缓存的落盘。
+	modelsMu sync.Mutex
 	// saveMu 串行化 save：并发请求同时改状态时，旧快照不能覆盖新快照（否则丢优先标记/禁用态）。
 	saveMu sync.Mutex
 }
 
 // New 构建池；stateFp 非空时加载旧状态。
 func New(stateFp string) *Pool {
-	p := &Pool{byUID: map[string]*entry{}, stateFp: stateFp, lim: DefaultLimits()}
+	p := &Pool{byUID: map[string]*entry{}, stateFp: stateFp, lim: DefaultLimits(), modelCaps: map[string]*modelCap{}}
 	if stateFp != "" {
+		p.modelsFp = siblingPath(stateFp, "account_models.json")
 		p.load()
+		p.loadModels()
 	}
 	return p
+}
+
+func siblingPath(base, name string) string {
+	dir := filepath.Dir(base)
+	if dir == "" || dir == "." {
+		return name
+	}
+	return filepath.Join(dir, name)
 }
 
 func (p *Pool) nonce(n int64) int64 {
@@ -183,6 +216,7 @@ func (p *Pool) SyncToDir(auths []*auth.Auth) {
 	for uid := range p.byUID {
 		if !keep[uid] {
 			delete(p.byUID, uid)
+			delete(p.modelCaps, uid)
 		}
 	}
 	p.mu.Unlock()
@@ -198,6 +232,7 @@ func (p *Pool) Remove(uid string) (*auth.Auth, bool) {
 		return nil, false
 	}
 	delete(p.byUID, uid)
+	delete(p.modelCaps, uid)
 	p.mu.Unlock()
 	p.save()
 	return e.a, true
@@ -226,20 +261,40 @@ func (e *entry) healthy(now time.Time) bool {
 
 // pickLockedRealm 选池中可用凭证（调用方持写锁）：healthy → 未达在途上限 → 抽签。
 func (p *Pool) pickLockedRealm(tried map[string]bool, realm string) *entry {
-	e := p.pickLockedRead(tried, realm)
+	e, _ := p.pickLockedRealmForModels(tried, realm, nil)
+	return e
+}
+
+// pickLockedRealmForModels 同 pickLockedRealm，另外按 prefer 模型顺序偏好支持该模型的账号。
+func (p *Pool) pickLockedRealmForModels(tried map[string]bool, realm string, prefer []string) (*entry, string) {
+	e, model := p.pickLockedReadForModels(tried, realm, prefer)
 	if e != nil && p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
-		return nil
+		return nil, ""
 	}
 	if e != nil {
 		e.lastUsed = time.Now()
 	}
+	return e, model
+}
+
+type pickCand struct {
+	e   *entry
+	uid string
+}
+
+// pickLockedRead 只读选出一个候选（不看模型能力；兼容旧调用方）。
+func (p *Pool) pickLockedRead(tried map[string]bool, realm string) *entry {
+	e, _ := p.pickLockedReadForModels(tried, realm, nil)
 	return e
 }
 
-// pickLockedRead 只读选出候选（不修改 lastUsed，调用方持锁）：healthy → 在途名额 → 优先消耗 → 有 Key 优先 → 最小权重抽签。
-func (p *Pool) pickLockedRead(tried map[string]bool, realm string) *entry {
+// pickLockedReadForModels 只读选出候选（不修改 lastUsed，调用方持锁）：
+// healthy → 在途名额 → 模型能力 → 优先消耗 → 有 Key 优先 → 最小权重抽签。
+// prefer 非空时：先挑「支持 prefer 中越靠前模型」的账号（能力未知的账号用最后一项即基础模型）；
+// 已知一个都不支持的账号先排除；若全部候选都被排除，则回退为不看模型（让上游给准确错误）。
+func (p *Pool) pickLockedReadForModels(tried map[string]bool, realm string, prefer []string) (*entry, string) {
 	now := time.Now()
-	var cands []*entry
+	cands := make([]pickCand, 0, len(p.byUID))
 	for uid, e := range p.byUID {
 		if tried != nil && tried[uid] {
 			continue
@@ -253,17 +308,50 @@ func (p *Pool) pickLockedRead(tried map[string]bool, realm string) *entry {
 		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
 			continue
 		}
-		cands = append(cands, e)
+		cands = append(cands, pickCand{e: e, uid: uid})
 	}
 	if len(cands) == 0 {
-		return nil
+		return nil, ""
+	}
+	chosenModel := ""
+	if len(prefer) > 0 {
+		matched := make([]pickCand, 0, len(cands))
+		tiers := make(map[string]int, len(cands))
+		minTier := len(prefer) + 1
+		for _, c := range cands {
+			tier, _ := p.matchModelLocked(c.uid, prefer)
+			if tier < 0 {
+				continue
+			}
+			tiers[c.uid] = tier
+			if tier < minTier {
+				minTier = tier
+			}
+			matched = append(matched, c)
+		}
+		if len(matched) > 0 {
+			kept := matched[:0]
+			for _, c := range matched {
+				if tiers[c.uid] == minTier {
+					kept = append(kept, c)
+				}
+			}
+			cands = kept
+			if minTier >= len(prefer) {
+				minTier = len(prefer) - 1
+			}
+			chosenModel = prefer[minTier]
+		} else {
+			// 全部已知不支持 → 回退不按模型过滤（可能能力缓存过期，交给上游裁决）
+			chosenModel = prefer[len(prefer)-1]
+		}
 	}
 	// 有 API Key 的凭证优先（SophNet 推理要 scak- Key：没有 Key 的账号只会 401）。
-	filter := func(keep func(*entry) bool) []*entry {
-		out := make([]*entry, 0, len(cands))
-		for _, e := range cands {
-			if keep(e) {
-				out = append(out, e)
+	filter := func(list []pickCand, keep func(*entry) bool) []pickCand {
+		out := make([]pickCand, 0, len(list))
+		for _, c := range list {
+			if keep(c.e) {
+				out = append(out, c)
 			}
 		}
 		return out
@@ -271,23 +359,23 @@ func (p *Pool) pickLockedRead(tried map[string]bool, realm string) *entry {
 	hasKey := func(e *entry) bool { return e.a != nil && e.a.APIKeyValue() != "" }
 	// 优先消耗账号优先：只要还有可用的优先账号，就只在它们之间轮转，直至全部冷却/禁用/满在途。
 	// 优先账号里再优先带 API Key 的（SophNet 推理要 scak- Key：没有 Key 的账号只会 401）。
-	if prio := filter(func(e *entry) bool { return e.priority }); len(prio) > 0 {
+	if prio := filter(cands, func(e *entry) bool { return e.priority }); len(prio) > 0 {
 		cands = prio
 	}
-	if withKey := filter(hasKey); len(withKey) > 0 {
+	if withKey := filter(cands, hasKey); len(withKey) > 0 {
 		cands = withKey
 	}
 	// 最小权重 (in-flight, 最近使用) 优先，同权重随机。
 	best := cands[0]
-	score := func(e *entry) (int, int64) { return e.inFlight, e.lastUsed.UnixNano() }
-	for _, e := range cands[1:] {
+	score := func(c pickCand) (int, int64) { return c.e.inFlight, c.e.lastUsed.UnixNano() }
+	for _, c := range cands[1:] {
 		bi, bt := score(best)
-		ci, ct := score(e)
+		ci, ct := score(c)
 		if ci < bi || (ci == bi && (ct < bt || (ct == bt && p.nonce(2) == 0))) {
-			best = e
+			best = c
 		}
 	}
-	return best
+	return best.e, chosenModel
 }
 
 // PickAcquireExcluding 选一个未在 tried 里的可用账号并原子占用一个在途名额。
@@ -298,14 +386,21 @@ func (p *Pool) PickAcquireExcluding(tried map[string]bool) (*auth.Auth, bool) {
 
 // PickAcquireExcludingRealm 同 PickAcquireExcluding，但只在符合 realm 的账号里选（空 = 不限）。
 func (p *Pool) PickAcquireExcludingRealm(tried map[string]bool, realm string) (*auth.Auth, bool) {
+	a, _, ok := p.PickAcquireExcludingRealmForModels(tried, realm, nil)
+	return a, ok
+}
+
+// PickAcquireExcludingRealmForModels 同 PickAcquireExcludingRealm，但按 prefer 模型顺序偏好
+// 支持该模型的账号，并返回该账号应使用的模型名（prefer 空时模型名为 ""）。
+func (p *Pool) PickAcquireExcludingRealmForModels(tried map[string]bool, realm string, prefer []string) (*auth.Auth, string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	e := p.pickLockedRealm(tried, realm)
+	e, model := p.pickLockedRealmForModels(tried, realm, prefer)
 	if e == nil {
-		return nil, false
+		return nil, "", false
 	}
 	e.inFlight++
-	return e.a, true
+	return e.a, model, true
 }
 
 // Peek 只读探询一个可用账号（不占用名额），用于模型目录刷新等轻量调用。
@@ -569,6 +664,12 @@ func (p *Pool) IsPriority(uid string) bool {
 // HasAvailablePriority 是否存在「此刻真能选」的优先账号：有 Key、未试过、healthy、在途未满、地区相符。
 // 优先账号只在真的可被选时才压过会话粘性——否则（全部在途满/冷却）普通账号的粘性照常生效。
 func (p *Pool) HasAvailablePriority(tried map[string]bool, realm string) bool {
+	return p.HasAvailablePriorityFor(tried, realm, nil)
+}
+
+// HasAvailablePriorityFor 同 HasAvailablePriority，但只看「能服务 prefer 模型」的优先账号：
+// 已知不支持 prefer 全部模型的优先账号不算可用（避免它压住普通账号的会话粘性却选不中）。
+func (p *Pool) HasAvailablePriorityFor(tried map[string]bool, realm string, prefer []string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	now := time.Now()
@@ -584,6 +685,11 @@ func (p *Pool) HasAvailablePriority(tried map[string]bool, realm string) bool {
 		}
 		if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
 			continue
+		}
+		if len(prefer) > 0 {
+			if tier, _ := p.matchModelLocked(uid, prefer); tier < 0 {
+				continue
+			}
 		}
 		return true
 	}
@@ -681,6 +787,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 	if !e.lastErrorAt.IsZero() {
 		st.LastErrorAt = e.lastErrorAt.Format(time.RFC3339)
 	}
+	st.ModelsCount, st.ModelsAt = p.modelCapInfo(uid)
 	return st
 }
 
@@ -711,6 +818,194 @@ func (p *Pool) load() {
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
 		e.successTotal, e.failTotal, e.lastSuccess = sa.SuccessTotal, sa.FailTotal, sa.LastSuccess
 	}
+}
+
+// loadModels 读取账号模型能力缓存（account_models.json）；不存在/损坏则从空开始。
+func (p *Pool) loadModels() {
+	if p.modelsFp == "" {
+		return
+	}
+	raw, err := safefile.Read(p.modelsFp, nil)
+	if err != nil {
+		return
+	}
+	var mf modelsFile
+	if err := json.Unmarshal(raw, &mf); err != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for uid, mc := range mf.Accounts {
+		set := make(map[string]struct{}, len(mc.Models))
+		for _, id := range mc.Models {
+			if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+				set[id] = struct{}{}
+			}
+		}
+		p.modelCaps[uid] = &modelCap{set: set, at: mc.At}
+	}
+}
+
+// SaveModels 把账号模型能力缓存写盘（account_models.json）。
+func (p *Pool) SaveModels() error {
+	if p.modelsFp == "" {
+		return nil
+	}
+	p.modelsMu.Lock()
+	defer p.modelsMu.Unlock()
+	p.mu.RLock()
+	mf := modelsFile{Accounts: make(map[string]struct {
+		Models []string  `json:"models"`
+		At     time.Time `json:"at"`
+	}, len(p.modelCaps))}
+	for uid, mc := range p.modelCaps {
+		ids := make([]string, 0, len(mc.set))
+		for id := range mc.set {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		mf.Accounts[uid] = struct {
+			Models []string  `json:"models"`
+			At     time.Time `json:"at"`
+		}{Models: ids, At: mc.at}
+	}
+	p.mu.RUnlock()
+	data, err := json.MarshalIndent(mf, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p.modelsFp)
+	if dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o700)
+	}
+	return safefile.Write(p.modelsFp, data, 0o600)
+}
+
+// SetAccountModels 写入某账号的可用模型集合（id 小写去重）。
+func (p *Pool) SetAccountModels(uid string, ids []string) {
+	uid = strings.TrimSpace(uid)
+	if uid == "" {
+		return
+	}
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	p.mu.Lock()
+	p.modelCaps[uid] = &modelCap{set: set, at: time.Now()}
+	p.mu.Unlock()
+}
+
+// NoteModelUnsupported 运行时负反馈：该账号刚返回「模型不支持」，从能力集合里移除，
+// 后续选号不再优先/尝试它（下次探测会重新校准）。返回是否有变化。
+func (p *Pool) NoteModelUnsupported(uid, model string) bool {
+	key := strings.ToLower(strings.TrimSpace(model))
+	if key == "" {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	mc := p.modelCaps[uid]
+	if mc == nil {
+		return false
+	}
+	if _, ok := mc.set[key]; !ok {
+		return false
+	}
+	delete(mc.set, key)
+	return true
+}
+
+// NoteModelSupported 运行时正反馈：成功调用即认为该账号支持此模型（仅对已有能力集合的账号追加）。
+func (p *Pool) NoteModelSupported(uid, model string) bool {
+	key := strings.ToLower(strings.TrimSpace(model))
+	if key == "" {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	mc := p.modelCaps[uid]
+	if mc == nil {
+		return false
+	}
+	if _, ok := mc.set[key]; ok {
+		return false
+	}
+	mc.set[key] = struct{}{}
+	return true
+}
+
+// ModelSupportCounts 每模型（小写 id）→ 已知支持它的账号数（只统计探测过的账号）。
+func (p *Pool) ModelSupportCounts() map[string]int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := map[string]int{}
+	for _, mc := range p.modelCaps {
+		for id := range mc.set {
+			out[id]++
+		}
+	}
+	return out
+}
+
+// ModelsProbed 已探测过的账号数。
+func (p *Pool) ModelsProbed() int {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.modelCaps)
+}
+
+// AccountCanServe 账号是否可能服务 prefer 中的某个模型：能力未知 → true；
+// 已知支持任一 prefer → true；已知且都不支持 → false。
+func (p *Pool) AccountCanServe(uid string, prefer []string) bool {
+	if len(prefer) == 0 {
+		return true
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	tier, _ := p.matchModelLocked(uid, prefer)
+	return tier >= 0
+}
+
+// PreferredModel 给定候选模型顺序，返回该账号应使用的模型名；prefer 为空返回 ""。
+func (p *Pool) PreferredModel(uid string, prefer []string) string {
+	if len(prefer) == 0 {
+		return ""
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	_, model := p.matchModelLocked(uid, prefer)
+	return model
+}
+
+// matchModelLocked 账号在 prefer 列表中的匹配结果：返回 (层级, 应使用模型)。
+// 层级 = prefer 下标（越小越优先）；能力未知的账号排在最后（用 prefer 最后一项，即基础模型）；
+// 已知且一个都不支持 → (-1, "")。
+func (p *Pool) matchModelLocked(uid string, prefer []string) (int, string) {
+	if len(prefer) == 0 {
+		return 0, ""
+	}
+	mc := p.modelCaps[uid]
+	if mc == nil {
+		return len(prefer), prefer[len(prefer)-1]
+	}
+	for i, m := range prefer {
+		if _, ok := mc.set[strings.ToLower(strings.TrimSpace(m))]; ok {
+			return i, m
+		}
+	}
+	return -1, ""
+}
+
+// modelCapInfo 账号能力摘要（数量/时间）。
+func (p *Pool) modelCapInfo(uid string) (int, string) {
+	mc := p.modelCaps[uid]
+	if mc == nil {
+		return 0, ""
+	}
+	return len(mc.set), mc.at.Format(time.RFC3339)
 }
 
 // save 持久化池状态（尽力而为；失败不影响服务）。

@@ -77,6 +77,8 @@ type Panel struct {
 	billingCache panelResourceCache
 
 	batch *BatchManager
+	// probeMu 串行化账号模型能力探测（手动批量 / 定时循环互斥）。
+	probeMu sync.Mutex
 }
 
 // New 构建面板。
@@ -162,6 +164,8 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingAll))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
+	p.mux.HandleFunc("POST /panel/api/models/probe", p.withAuth(p.modelsProbe))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/models/refresh", p.withAuth(p.accountModelsRefresh))
 
 	return p
 }

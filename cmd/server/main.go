@@ -182,6 +182,8 @@ func main() {
 		Usage:             rec,
 		RequestLog:        rlog,
 		RequestClientInfo: cfg.Logging.RequestClientInfo,
+		PreferHighspeed:   cfg.ModelRouting.PreferHighspeed,
+		HighspeedModels:   cfg.ModelRouting.HighspeedModels,
 	})
 	var pn *panel.Panel
 	pn = panel.New(panel.Config{
@@ -219,14 +221,16 @@ func main() {
 			*cfg = *next
 			p.ApplyLimits(limitsOf(next))
 			h.ApplyRuntime(server.Runtime{
-				DefaultModel:  next.DefaultModel,
-				PromptMode:    next.Prompt.Mode,
-				PromptText:    next.PromptText,
-				APIKey:        next.APIKey,
-				MaxRotate:     next.Retry.MaxRotate,
-				BusyRotate:    next.Retry.BusyRotate,
-				RetryDelay:    time.Duration(next.Retry.DelayMs) * time.Millisecond,
-				RetryMaxDelay: time.Duration(next.Retry.MaxDelayMs) * time.Millisecond,
+				DefaultModel:    next.DefaultModel,
+				PromptMode:      next.Prompt.Mode,
+				PromptText:      next.PromptText,
+				APIKey:          next.APIKey,
+				MaxRotate:       next.Retry.MaxRotate,
+				BusyRotate:      next.Retry.BusyRotate,
+				RetryDelay:      time.Duration(next.Retry.DelayMs) * time.Millisecond,
+				RetryMaxDelay:   time.Duration(next.Retry.MaxDelayMs) * time.Millisecond,
+				PreferHighspeed: next.ModelRouting.PreferHighspeed,
+				HighspeedModels: next.ModelRouting.HighspeedModels,
 			})
 			sch.ApplySchedule(next.BalanceRefreshInt, paceOf(next))
 			pn.ApplyAPIKey(next.APIKey)
@@ -244,6 +248,12 @@ func main() {
 	defer stop()
 	go sch.Run(ctx)
 	go sch.CatchUp()
+	// 周期探测各账号可用模型（GET /v1/models），供按模型能力选号。
+	go pn.ModelProbeLoop(ctx, func() time.Duration {
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		return time.Duration(cfg.ModelRouting.AccountModelsTTLMinutes) * time.Minute
+	})
 	// 启动时尽力刷一次模型目录（账户侧 /orgs/{id}/models）。
 	go func() {
 		if a := p.Peek(); a != nil {

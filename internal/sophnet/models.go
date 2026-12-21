@@ -50,6 +50,11 @@ type ModelInfo struct {
 	OutputPrice      float64 `json:"output_price,omitempty"`
 	InputCachedPrice float64 `json:"input_cached_price,omitempty"`
 	Discount         float64 `json:"discount,omitempty"`
+	// VariantOf 变体模型的基础模型 id（如 deepseek-v4.1-flash-1214-highspeed → DeepSeek-V4.1-Flash-1214）；
+	// 仅由目录推断（去掉 -highspeed/-global/-ac01 等后缀后能对上目录里的基础模型）。
+	VariantOf string `json:"variant_of,omitempty"`
+	// PriceKnown 该模型在价格目录里有条目（false = 只出现在 /v1/models 列表里的新模型，价格未知）。
+	PriceKnown bool `json:"price_known,omitempty"`
 }
 
 // staticModels 目录拉不到时的兜底（避免面板空表）。
@@ -90,6 +95,8 @@ func (c *Client) ResolveModel(model, _ string) (ModelInfo, bool) {
 //   - 优先管理面 /v1/models/pricing（含折扣）；需要组织管理员 API Key。
 //   - 兜底账户侧 /api/orgs/{id}/models（需会话）。
 //   - 公开能力接口 /api/public/model-external-info 按 modelFamily 归并上下文/模态/思考。
+//   - 推理域 /v1/models（API Key）补缺：pricing 往往滞后于新模型上线（如 -highspeed 变体），
+//     这里把列表里有、pricing 没有的 id 补进目录（价格未知，能力从基础模型继承）。
 //   - force=false 时 10 分钟内复用缓存。
 func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	c.catMu.RLock()
@@ -120,8 +127,125 @@ func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	if e2 == nil && len(ext) > 0 {
 		dir = mergeCatalog(dir, ext)
 	}
+	if a != nil && a.APIKeyValue() != "" {
+		if ids, e3 := c.fetchV1ModelIDs(a.APIKeyValue()); e3 == nil && len(ids) > 0 {
+			dir = mergeModelIDs(dir, ids)
+		}
+	}
+	dir = finalizeCatalog(dir)
 	c.setCatalog(dir)
 	return c.Catalog(), nil
+}
+
+// fetchV1ModelIDs 推理域 GET /v1/models（API Key 鉴权）：返回该账号可见的全部模型 id。
+// 与价格目录不同，它是账号真正能调用的模型清单（含 -highspeed/-global 等变体与刚上线的新模型）。
+func (c *Client) fetchV1ModelIDs(apiKey string) ([]string, error) {
+	return c.AccountModels(apiKey)
+}
+
+// mergeModelIDs 把 /v1/models 的 id 列表并入目录：只补缺失条目（价格未知，能力随后由
+// finalizeCatalog 从基础模型继承）。已有条目保持 pricing 完整字段。
+func mergeModelIDs(dir []ModelInfo, ids []string) []ModelInfo {
+	have := make(map[string]bool, len(dir))
+	for i := range dir {
+		have[strings.ToLower(strings.TrimSpace(dir[i].ID))] = true
+	}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || have[strings.ToLower(id)] {
+			continue
+		}
+		have[strings.ToLower(id)] = true
+		dir = append(dir, ModelInfo{ID: id, Name: id, Realm: RegionCN, Visible: true,
+			Function: "sophnet", Category: "chat", Source: "sophnet", UpstreamKey: id, PriceKnown: false})
+	}
+	return dir
+}
+
+// variantSuffixes 目录里变体模型的后缀（去掉后能对上基础模型即记为 VariantOf）。
+var variantSuffixes = []string{"-highspeed", "-global", "-ac01", "-ac03", "-cd01", "-dq01", "-ba01", "-cx01", "-bb01", "-ce01", "-qc"}
+
+// finalizeCatalog 推断变体关系（VariantOf）并从基础模型继承缺失的能力字段；
+// pricing 里已有完整能力信息的条目不受影响（ContextWindow>0 时跳过继承）。
+func finalizeCatalog(list []ModelInfo) []ModelInfo {
+	byLower := make(map[string]int, len(list))
+	for i := range list {
+		byLower[strings.ToLower(strings.TrimSpace(list[i].ID))] = i
+	}
+	for i := range list {
+		lower := strings.ToLower(list[i].ID)
+		for _, suf := range variantSuffixes {
+			if !strings.HasSuffix(lower, suf) {
+				continue
+			}
+			if idx, ok := byLower[strings.TrimSuffix(lower, suf)]; ok && idx != i {
+				list[i].VariantOf = list[idx].ID
+				break
+			}
+		}
+	}
+	for i := range list {
+		if list[i].VariantOf == "" || list[i].ContextWindow > 0 {
+			continue
+		}
+		idx, ok := byLower[strings.ToLower(list[i].VariantOf)]
+		if !ok {
+			continue
+		}
+		base := list[idx]
+		list[i].ContextWindow = base.ContextWindow
+		list[i].ContextHint = base.ContextHint
+		if list[i].MaxOutput == 0 {
+			list[i].MaxOutput = base.MaxOutput
+		}
+		list[i].Reasoning = base.Reasoning
+		list[i].VL = base.VL
+		if len(list[i].InputModalities) == 0 {
+			list[i].InputModalities = append([]string(nil), base.InputModalities...)
+		}
+		if len(list[i].OutputModalities) == 0 {
+			list[i].OutputModalities = append([]string(nil), base.OutputModalities...)
+		}
+		if list[i].Provider == "" {
+			list[i].Provider = base.Provider
+		}
+	}
+	return list
+}
+
+// MergeModelIDs 把一批模型 id 并入当前目录缓存（用于账号能力矩阵探测出的并集，补齐
+// 单账号 /v1/models 看不到的稀有模型）。只补缺失项，不删除已有条目。
+func (c *Client) MergeModelIDs(ids []string) {
+	c.catMu.RLock()
+	base := c.catalog
+	if len(base) == 0 {
+		base = staticModels()
+	}
+	list := make([]ModelInfo, len(base))
+	copy(list, base)
+	c.catMu.RUnlock()
+	before := len(list)
+	list = mergeModelIDs(list, ids)
+	if len(list) == before {
+		return
+	}
+	list = finalizeCatalog(list)
+	c.setCatalog(list)
+}
+
+// HighspeedVariant 查找基础模型对应的 -highspeed 变体（大小写不敏感），返回目录里的规范 id。
+func (c *Client) HighspeedVariant(base string) (string, bool) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", false
+	}
+	want := base + "-highspeed"
+	for _, mi := range c.Catalog() {
+		if strings.EqualFold(mi.ID, want) {
+			return mi.ID, true
+		}
+	}
+	return "", false
 }
 
 func (c *Client) setCatalog(list []ModelInfo) {
@@ -233,7 +357,7 @@ func parseModelsPayload(raw []byte) ([]ModelInfo, error) {
 		}
 		mi := ModelInfo{ID: m.ModelFamily, Name: orDefault(m.DisplayName, m.ModelFamily),
 			Realm: RegionCN, Visible: true, Function: "sophnet", Category: "chat",
-			Source: "sophnet", UpstreamKey: m.ModelFamily}
+			Source: "sophnet", UpstreamKey: m.ModelFamily, PriceKnown: true}
 		disc := 0.0
 		if d, ok := asFloat(m.Discount); ok && d > 0 {
 			mi.Discount = d
@@ -258,7 +382,7 @@ func parseModelsPayload(raw []byte) ([]ModelInfo, error) {
 		cat := aigcCategory(m.Category)
 		mi := ModelInfo{ID: m.ModelFamily, Name: orDefault(m.DisplayName, m.ModelFamily),
 			Realm: RegionCN, Visible: true, Function: "aigc:" + m.Category, Category: cat,
-			Source: "aigc:" + m.Category, UpstreamKey: m.ModelFamily}
+			Source: "aigc:" + m.Category, UpstreamKey: m.ModelFamily, PriceKnown: true}
 		if d, ok := asFloat(m.Discount); ok && d > 0 {
 			mi.Discount = d
 		}

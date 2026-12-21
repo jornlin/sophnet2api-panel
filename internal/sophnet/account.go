@@ -533,6 +533,53 @@ func (c *Client) TestAPIKey(apiKey string) (int, string) {
 	return resp.StatusCode, ""
 }
 
+// AccountModels 用账号 API Key 拉该账号在推理域可见的模型 id 列表（GET {llm}/v1/models）。
+// 这是按账号授权不同的"可调用模型清单"（实测 86~92 个，含 -highspeed/-global 等变体）；
+// 与价格目录 /v1/models/pricing 不同——后者可能滞后，不含刚上线的新模型。
+func (c *Client) AccountModels(apiKey string) ([]string, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, &Error{Kind: ErrSessionDead, Status: 401, Msg: "缺少 API Key"}
+	}
+	base := strings.TrimRight(c.llmBase, "/")
+	u := base + "/v1/models"
+	if strings.HasSuffix(base, "/v1") {
+		u = base + "/models"
+	}
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, &Error{Kind: ErrServer, Status: 500, Msg: "构造请求失败"}
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.currentUA())
+	ctx, cancel := c.shortCtx(nil)
+	defer cancel()
+	resp, err := c.httpClient().Do(req.WithContext(ctx))
+	if err != nil {
+		return nil, &Error{Kind: ErrServer, Status: 502, Msg: "无法连接 SophNet 推理域"}
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode >= 400 {
+		return nil, &Error{Kind: Classify(resp.StatusCode, string(raw)), Status: resp.StatusCode, Msg: errorText(raw)}
+	}
+	var env struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(env.Data))
+	for _, m := range env.Data {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
 // Billing 是账户侧 /api/orgs/{org}/billing?beginTime=&endTime= 的月度账单响应（实测）。
 type Billing struct {
 	Locale                any                  `json:"locale"`

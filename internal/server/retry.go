@@ -82,7 +82,7 @@ func busyLike(err error) bool {
 	var ue *sophnet.Error
 	if errors.As(err, &ue) {
 		switch ue.Kind {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported:
 			return true
 		}
 		return false
@@ -90,7 +90,7 @@ func busyLike(err error) bool {
 	var se *sophnet.StreamError
 	if errors.As(err, &se) {
 		switch se.Kind() {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported:
 			return true
 		}
 	}
