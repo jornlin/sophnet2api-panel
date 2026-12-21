@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,5 +184,77 @@ func TestSetProfile(t *testing.T) {
 	}
 	if a.SetProfile("用户A", "", "") {
 		t.Fatal("same values should not change")
+	}
+}
+
+func TestMojibakeReversesLatin1UTF8(t *testing.T) {
+	// 「用户6629」的 UTF-8 字节（e7 94 a8 e6 88 b7）被按 Latin-1 解码后的乱码。
+	bad := "\u00e7\u0094\u00a8\u00e6\u0088\u00b76629"
+	if got := Mojibake(bad); got != "用户6629" {
+		t.Fatalf("Mojibake(%q) = %q", bad, got)
+	}
+	// 正常昵称、空串、含不可逆字符的串都不能被误改。
+	for _, s := range []string{"", "用户6629", "User6629", "日本語", "ç中"} {
+		if got := Mojibake(s); got != "" {
+			t.Fatalf("Mojibake(%q) should be empty, got %q", s, got)
+		}
+	}
+}
+
+func TestJWTName(t *testing.T) {
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjE4MDAwNSwibmFtZSI6IueUqOaItzY2MjkiLCJleHAiOjE3OTc4NDU0Mzl9.x"
+	if got := JWTName(tok); got != "用户6629" {
+		t.Fatalf("JWTName = %q", got)
+	}
+	if JWTName("not-a-jwt") != "" {
+		t.Fatal("bad token should yield empty name")
+	}
+}
+
+func TestParseMojibakeNicknameFallsBackToJWTName(t *testing.T) {
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjE4MDAwNSwibmFtZSI6IueUqOaItzY2MjkiLCJleHAiOjE3OTc4NDU0Mzl9.x"
+	badJSON := "\u00e7\u0094\u00a8\u00e6\u0088\u00b76629"
+	a, err := Parse([]byte(`{"token":"` + tok + `","uid":"180005","nickname":"` + badJSON + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Nickname != "用户6629" {
+		t.Fatalf("nickname = %q", a.Nickname)
+	}
+	// 没有 JWT name 时退回 Latin-1 反转还原。
+	a, err = Parse([]byte(`{"token":"tok","uid":"180005","nickname":"` + badJSON + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Nickname != "用户6629" {
+		t.Fatalf("nickname = %q", a.Nickname)
+	}
+}
+
+func TestLoadDirRepairsMojibakeNickname(t *testing.T) {
+	dir := t.TempDir()
+	// 磁盘上的历史坏数据：昵称是 UTF-8 字节被按 Latin-1 解码后的字符（U+00E7 U+0094 …）。
+	bad := "\u00e7\u0094\u00a8\u00e6\u0088\u00b76629"
+	src, _ := json.Marshal(map[string]any{
+		"token": "tok", "uid": "180005", "nickname": bad, "created_at": "2026-12-21T15:30:40+08:00",
+	})
+	path := filepath.Join(dir, FileNameFor("180005"))
+	if err := os.WriteFile(path, src, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := LoadDir(dir)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("LoadDir: %v %d", err, len(list))
+	}
+	if list[0].Nickname != "用户6629" {
+		t.Fatalf("nickname = %q", list[0].Nickname)
+	}
+	// 已自动写回磁盘（json 里 \u00e7 形态的解码后即「用户6629」）。
+	raw, _ := os.ReadFile(path)
+	var back struct {
+		Nickname string `json:"nickname"`
+	}
+	if err := json.Unmarshal(raw, &back); err != nil || back.Nickname != "用户6629" {
+		t.Fatalf("disk not repaired: %s", raw)
 	}
 }

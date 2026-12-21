@@ -2565,13 +2565,13 @@ func (p *Panel) accountMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // syncProfile 异步用 /me 回填账号的昵称/手机/邮箱（列表页数据统一来源）。
-// 每账号 10 分钟内最多一次；只在账号缺失昵称（等于 uid）或手机号时触发。
+// 每账号 10 分钟内最多一次；只在账号缺失昵称（等于 uid）、昵称是乱码或手机号时触发。
 func (p *Panel) syncProfile(a *auth.Auth) {
 	if a == nil {
 		return
 	}
 	d := a.Snapshot()
-	if d.Nickname != "" && d.Nickname != d.UID && d.Phone != "" {
+	if d.Nickname != "" && d.Nickname != d.UID && d.Phone != "" && auth.Mojibake(d.Nickname) == "" {
 		return
 	}
 	p.profileMu.Lock()

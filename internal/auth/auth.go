@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // tmpSeq 让同一个账号文件的临时名在进程内唯一（见 SaveAtomic）。
@@ -440,6 +441,20 @@ func Parse(raw []byte) (*Auth, error) {
 	if token == "" && refresh == "" {
 		return nil, errors.New("缺少 token（或 refreshToken）")
 	}
+	uid := firstNonEmpty(anyStr(in.UID), anyStr(in.UserID), anyStr(in.UserID2), anyStr(in.P.UID), anyStr(in.P.UserID), userInfoID(in.UserInfo))
+	nick := firstNonEmpty(in.Nickname, in.Name, in.Username, userInfoStr(in.UserInfo, "name"))
+	if nick == "" {
+		nick = firstNonEmpty(in.P.Nickname, in.P.Username)
+	}
+	// 导入数据的 nickname 可能是 UTF-8 被按 Latin-1 解码的乱码（如「ç\x94¨æ\x88·6629」），
+	// 或干脆缺失：用 JWT 里的 name 声明兜底（token 本身就是 UTF-8 JSON，权威且不受导入方转码影响）。
+	if nick == "" || Mojibake(nick) != "" {
+		if jn := JWTName(token); jn != "" {
+			nick = jn
+		} else if fixed := Mojibake(nick); fixed != "" {
+			nick = fixed
+		}
+	}
 	if len(token) > MaxTokenLength {
 		return nil, errors.New("token 过长")
 	}
@@ -453,12 +468,6 @@ func Parse(raw []byte) (*Auth, error) {
 	}
 	exp := stringifyTime(expVal, in.ExpiresAt)
 	rexp := stringifyTime(rexpVal, nil)
-
-	uid := firstNonEmpty(anyStr(in.UID), anyStr(in.UserID), anyStr(in.UserID2), anyStr(in.P.UID), anyStr(in.P.UserID), userInfoID(in.UserInfo))
-	nick := firstNonEmpty(in.Nickname, in.Name, in.Username, userInfoStr(in.UserInfo, "name"))
-	if nick == "" {
-		nick = firstNonEmpty(in.P.Nickname, in.P.Username)
-	}
 
 	a := &Auth{Data: Data{
 		UID:            uid,
@@ -541,11 +550,22 @@ func LoadDir(dir string) ([]*Auth, error) {
 		}
 		a.FilePath = path
 		// 老账号文件没有 created_at：用文件 mtime 补齐并回写，之后不再变动。
+		// 历史导入数据里的 Latin-1 乱码昵称：Parse 已在内存里还原，这里按原始 JSON 判断并写回。
+		rewrite := false
 		if strings.TrimSpace(a.CreatedAt) == "" {
 			if fi, err := os.Stat(path); err == nil {
 				a.CreatedAt = fi.ModTime().Format(time.RFC3339)
-				_ = a.SaveAtomic()
+				rewrite = true
 			}
+		}
+		var rawNick struct {
+			Nickname string `json:"nickname"`
+		}
+		if json.Unmarshal(raw, &rawNick) == nil && Mojibake(rawNick.Nickname) != "" {
+			rewrite = true
+		}
+		if rewrite {
+			_ = a.SaveAtomic()
 		}
 		out = append(out, a)
 	}
@@ -679,6 +699,48 @@ func JWTUserID(token string) string {
 					return s
 				}
 			}
+		}
+	}
+	return ""
+}
+
+// JWTName 从 JWT 的 name 声明解出昵称；不可解返回空。
+func JWTName(token string) string {
+	claims := jwtClaims(token)
+	if claims == nil {
+		return ""
+	}
+	raw, ok := claims["name"]
+	if !ok {
+		return ""
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+// Mojibake 尝试把「UTF-8 字节被按 Latin-1 解码」的乱码（如「ç\x94¨æ\x88·6629」）还原成原文；
+// 不是这种乱码或无法还原时返回空串（正常昵称不能被误伤，所以这里只做可逆校验）。
+// 纯 ASCII 串按 Latin-1 反转仍是它自己，不算乱码：要求反转后至少含一个非 ASCII 字符。
+func Mojibake(s string) string {
+	if s == "" {
+		return ""
+	}
+	b := make([]byte, 0, len(s))
+	for _, r := range s {
+		if r > 0xFF {
+			return ""
+		}
+		b = append(b, byte(r))
+	}
+	if !utf8.Valid(b) {
+		return ""
+	}
+	for _, r := range b {
+		if r >= 0x80 {
+			return string(b)
 		}
 	}
 	return ""

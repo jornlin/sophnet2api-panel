@@ -63,3 +63,23 @@ func TestImportRefreshOnlyFormatRefreshes(t *testing.T) {
 		t.Fatalf("token not filled: %+v", a)
 	}
 }
+
+// 导入数据里 nickname 是 UTF-8 被按 Latin-1 解码的乱码时，用 JWT 的 name 声明兜底。
+func TestImportMojibakeNicknameRepaired(t *testing.T) {
+	p := newTestPanel(t)
+	// JWT payload: {"userId":180005,"name":"用户6629","exp":1797845439}
+	tok := "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VySWQiOjE4MDAwNSwibmFtZSI6IueUqOaItzY2MjkiLCJleHAiOjE3OTc4NDU0Mzl9.x"
+	bad := "\u00e7\u0094\u00a8\u00e6\u0088\u00b76629"
+	raw := `{"token":"` + tok + `","uid":"180005","nickname":"` + bad + `"}`
+	rec := doPanel(t, p, http.MethodPost, "/panel/api/accounts/import", raw)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+	}
+	a := p.cfg.Pool.AuthByUID("180005")
+	if a == nil {
+		t.Fatalf("account not added")
+	}
+	if a.Nickname != "用户6629" {
+		t.Fatalf("nickname not repaired: %q", a.Nickname)
+	}
+}
