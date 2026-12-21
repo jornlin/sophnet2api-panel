@@ -479,6 +479,18 @@ function closeOverlay() {
   if (cp) cp(null);
 }
 
+// 账号详情弹窗「改动后需刷新列表」标记：弹窗内任何写操作成功后置位，
+// 关闭弹窗（x / 遮罩 / Esc）时若已置位则刷新当前视图，避免列表停留在旧快照上。
+let overlayDirty = false;
+function markOverlayDirty() { overlayDirty = true; }
+function closeDrawer() {
+  const dirty = overlayDirty;
+  overlayDirty = false;
+  drawerUid = null;
+  closeOverlay();
+  if (dirty) reloadCurrent();
+}
+
 function confirmModal(title, msg, okText, danger) {
   return new Promise(resolve => {
     const root = $('overlayRoot');
@@ -610,6 +622,7 @@ function switchView(v) {
   if (!VIEW_TITLES[v]) v = 'overview';
   currentView = v;
   batchHide();
+  overlayDirty = false;
   closeOverlay(); drawerUid = null;
   renderNav();
   $('vtitle').textContent = VIEW_TITLES[v];
@@ -979,6 +992,7 @@ async function openAccount(uid) {
   }
   if (!a) { toast('账号不在当前快照中，刷新后重试', 'err'); return; }
   drawerUid = uid;
+  overlayDirty = false;
   __accUid = uid;
   __accTab = 'overview';
   await ensureModelsForSelfTest();
@@ -1000,7 +1014,7 @@ async function refreshDrawer(uid) {
     const d = await api('/panel/api/overview');
     lastOverview = d;
     const a = (d.accounts || []).find(x => x.uid === uid);
-    if (!a) { closeOverlay(); drawerUid = null; return; }
+    if (!a) { closeDrawer(); return; }
     __accUid = uid;
     const body = document.querySelector('.acc-modal .mbody');
     if (body) { body.innerHTML = accountDrawerHTML(a); } else { openModalWide('账号详情', accountDrawerHTML(a), null, 'acc-modal'); }
@@ -1377,23 +1391,23 @@ async function accountAction(act, uid, btn) {
     case 'acc-bal': {
       const r = await api(base + '/balance', { method: 'POST' });
       toast('API 可用余额：' + fmtMoney(usableBalance(r.balance)), 'ok');
-      if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent();
+      if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent();
       return;
     }
     case 'acc-refresh': await api(base + '/refresh', { method: 'POST' }); toast('会话已续期', 'ok'); break;
-    case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent(); return;
-    case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent(); return;
+    case 'acc-disable': await api(base + '/disable', { method: 'POST' }); toast('已禁用', 'ok'); if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent(); return;
+    case 'acc-enable': await api(base + '/enable', { method: 'POST' }); toast('已启用', 'ok'); if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent(); return;
     case 'acc-clear': await api(base + '/clear-cooldown', { method: 'POST' }); toast('已清除冷却', 'ok'); break;
     case 'acc-priority': {
       const on = btn ? btn.dataset.on === '1' : true;
       await api(base + '/priority', { method: 'POST', body: JSON.stringify({ on }) });
       toast(on ? '已设为优先消耗' : '已取消优先消耗', 'ok');
-      if (drawerUid === uid) await refreshDrawer(uid); else reloadCurrent();
+      if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); } else reloadCurrent();
       return;
     }
     case 'acc-remove': {
       if (!(await confirmModal('删除账号', '确认删除账号 ' + uid + '？会同时删除 accounts/' + uid + '.json 文件，不可恢复。', '删除', true))) { await refreshDrawer(uid); return; }
-      await api(base + '/remove', { method: 'POST' }); toast('已删除', 'ok'); drawerUid = null; closeOverlay(); reloadCurrent(); return;
+      await api(base + '/remove', { method: 'POST' }); toast('已删除', 'ok'); overlayDirty = false; closeDrawer(); reloadCurrent(); return;
     }
     case 'acc-deactivate': {
       if (!(await confirmModal('注销账号', '确认注销账号 ' + uid + '？30 天内重新登录官方客户端可恢复。', '注销', true))) { await refreshDrawer(uid); return; }
@@ -1422,6 +1436,7 @@ async function accountAction(act, uid, btn) {
         if (r.reused) toast(d + '新 Key 创建失败，已复用本地旧 Key（' + (copied ? '已复制到剪贴板' : '仍可用') + '）', 'warn');
         else toast(d + f + (copied ? '新 Key 已创建并绑定，完整 Key 已复制到剪贴板' : '新 Key 已创建并绑定'), 'ok');
       }
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1431,6 +1446,7 @@ async function accountAction(act, uid, btn) {
       const r = await api(base + '/key', { method: 'PUT', body: JSON.stringify({ api_key: val }) });
       if (!r.ok) { toast(r.error || 'Key 验证未通过', 'err'); return; }
       toast('Key 验证通过并已绑定', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1487,6 +1503,7 @@ async function accountAction(act, uid, btn) {
       if (!v) { toast('请输入密码', 'err'); return; }
       await api(base + '/password', { method: 'PUT', body: JSON.stringify({ password: v }) });
       toast('密码已保存', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1501,6 +1518,7 @@ async function accountAction(act, uid, btn) {
       const r = await api(base + '/password/change', { method: 'POST', body: JSON.stringify({ old_password: (oldPw || '').trim(), new_password: newPw.trim() }) });
       if (!r.ok) { toast(r.error || '修改密码失败', 'err'); await refreshDrawer(uid); return; }
       toast('密码已修改并保存到账号文件', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1535,6 +1553,7 @@ async function accountAction(act, uid, btn) {
       if (!(await confirmModal('清除密码', '清除本地保存的账号登录密码，确认继续？', '清除', true))) return;
       await api(base + '/password', { method: 'DELETE' });
       toast('密码已清除', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1542,6 +1561,7 @@ async function accountAction(act, uid, btn) {
       const hint = btn.dataset.hint || '';
       await api(base + '/key/use?hint=' + encodeURIComponent(hint), { method: 'POST', body: '{}' });
       toast('已切换网关使用的 Key', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1550,6 +1570,7 @@ async function accountAction(act, uid, btn) {
       if (!(await confirmModal('移除本地记录', '只删除本地保存的明文记录，不会删除上游 Key，确认继续？', '移除', true))) return;
       await api(base + '/key/record?hint=' + encodeURIComponent(hint), { method: 'DELETE' });
       toast('已移除本地记录', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
@@ -1566,21 +1587,23 @@ async function accountAction(act, uid, btn) {
         return;
       }
       toast('已从上游删除 API Key', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
     case 'key-clear': {
       if (!(await confirmModal('解除绑定', '只清除服务器里保存的 Key，不会删除上游的 Key。解除后该账号无法用于推理，确认继续？', '解除', true))) { await refreshDrawer(uid); return; }
       await api(base + '/key', { method: 'DELETE' }); toast('已解除绑定', 'ok');
+      markOverlayDirty();
       await refreshDrawer(uid);
       return;
     }
     case 'keys-reload': await loadAccountKeys(uid); return;
     case 'bal-details': await loadBalanceDetails(uid); return;
-    case 'acc-billing-detail': QS.billing = Object.assign(qs('billing', {}), { uid }); closeOverlay(); drawerUid = null; switchView('billing'); return;
+    case 'acc-billing-detail': QS.billing = Object.assign(qs('billing', {}), { uid }); overlayDirty = false; closeOverlay(); drawerUid = null; switchView('billing'); return;
   }
   // 其余账号级动作：刷新账号详情弹窗 + 当前列表
-  if (drawerUid === uid) await refreshDrawer(uid);
+  if (drawerUid === uid) { markOverlayDirty(); await refreshDrawer(uid); }
   else reloadCurrent();
 }
 
@@ -1689,6 +1712,7 @@ async function reauthVerify(uid) {
     window.__reauthAction = null;
     closeOverlay();
     // 回到账号详情并刷新（refreshDrawer 会保持当前 tab）
+    markOverlayDirty();
     await refreshDrawer(drawerUid || uid);
   } catch (e) {
     // 删了部分旧 Key 后出错时，同步账号详情状态（网关绑定可能已被解除）。
@@ -2610,6 +2634,7 @@ async function doRewardExchange(uid) {
   try {
     await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/reward/exchange', { method: 'POST', body: JSON.stringify({ amount: amt, type: typ ? typ.value : 'balance' }) });
     toast('兑换成功', 'ok');
+    overlayDirty = false;
     closeOverlay();
     await refreshInviteAfterAction(uid);
   } catch (e) { toast(e.message || '兑换失败', 'err'); }
@@ -3045,7 +3070,7 @@ function handleClick(e) {
   const go = e.target.closest('[data-go]');
   if (go) { switchView(go.dataset.go); return; }
   // 覆盖层关闭
-  if (e.target.matches('[data-ovl]') || e.target.closest('[data-ovl-close]')) { closeOverlay(); drawerUid = null; return; }
+  if (e.target.matches('[data-ovl]') || e.target.closest('[data-ovl-close]')) { closeDrawer(); return; }
   // 确认弹窗（按钮必须先于 backdrop 判断）
   const cm = e.target.closest('[data-cm]');
   if (cm) {
@@ -3151,7 +3176,7 @@ async function dispatchAct(act, btn, uid) {
   // 账号/Key 动作
   if (act.startsWith('acc-') || act.startsWith('key-') || act.startsWith('keys-') || act.startsWith('reauth-') || act.startsWith('pwd-')) {
     if (act === 'acc-open') { openAccount(uid); return; }
-    if (act === 'acc-invite') { closeOverlay(); drawerUid = null; openInviteDetail(uid); return; }
+    if (act === 'acc-invite') { overlayDirty = false; closeOverlay(); drawerUid = null; openInviteDetail(uid); return; }
     if (act === 'acc-new') { openAddAccount(); return; }
     if (act === 'acc-clear-filters') { const r = document.querySelector('#viewRoot'); if (r && r._accClear) r._accClear(); return; }
     if (act === 'acc-reload') { reloadCurrent(); return; }
@@ -3279,7 +3304,7 @@ function initEvents() {
   $('overlayRoot').addEventListener('click', handleClick);
   $('overlayRoot').addEventListener('change', handleChange);
   $('overlayRoot').addEventListener('keydown', e => { const t = e.target; if (t.id === 'cPrompt' && e.key === 'Enter') { const cp = document.querySelector('[data-cp="1"]'); if (cp) cp.click(); } });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const ov = document.querySelector('[data-ovl],[data-cmodal]'); if (ov) { drawerUid = null; closeOverlay(); } } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { const ov = document.querySelector('[data-ovl],[data-cmodal]'); if (ov) { if (ov.hasAttribute('data-ovl')) closeDrawer(); else closeOverlay(); } } });
   $('btnRefresh').addEventListener('click', () => reloadCurrent());
   $('btnLogout').addEventListener('click', () => { clearKey(); closeOverlay(); showGate(''); });
   $('btnTheme').addEventListener('click', cycleTheme);
