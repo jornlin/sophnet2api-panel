@@ -786,11 +786,12 @@ function accFilter(list, st) {
 
 /* 余额分级：负值(欠费)红 / 低于预警阈值黄 / 正常灰。返回 {cls, txt}；
    余额未刷新（无 balance）返回 null，由单元格显示 —。
-   阈值来自 balance.balanceThreshold（面板可改，默认 10）；0/缺失按 10 算。 */
+   阈值来自 balance.balanceThreshold（面板可改，默认 1）；0/缺失按 1 算。 */
+const DEFAULT_BAL_THRESHOLD = 1;
 function balanceTier(b) {
   const v = usableBalance(b);
   if (v == null) return null;
-  const thr = (+b.balanceThreshold || 0) > 0 ? +b.balanceThreshold : 10;
+  const thr = (+b.balanceThreshold || 0) > 0 ? +b.balanceThreshold : DEFAULT_BAL_THRESHOLD;
   if (v < 0) return { cls: 'bal-bad', txt: fmtMoney(v), v };
   if (v < thr) return { cls: 'bal-warn', txt: fmtMoney(v), v };
   return { cls: 'bal-ok', txt: fmtMoney(v), v };
@@ -2400,7 +2401,7 @@ async function drawBalanceDetail(uid) {
       <div class="acc-card">
         <div class="t">${S().sliders}余额提醒阈值</div>
         <div class="row">
-          <input class="w-md mono" id="balThrInput" type="number" min="0" step="1" value="${b ? (b.balanceThreshold || 0) : ''}" placeholder="阈值">
+          <input class="w-md mono" id="balThrInput" type="number" min="0" step="0.5" value="${b ? (b.balanceThreshold || 0) : DEFAULT_BAL_THRESHOLD}" placeholder="阈值">
           <button class="btn sm" data-act="bal-threshold-set" data-uid="${esc(uid)}">保存阈值</button>
           <span class="hint">API 可用余额（不含限 SophTeam 的信控额度，已扣欠费）低于阈值时触发预警</span>
         </div>
@@ -3248,7 +3249,7 @@ async function dispatchAct(act, btn, uid) {
   }
   if (act === 'bal-threshold') {
     const cur = btn.dataset.cur || '0';
-    const v = await promptModal('设置余额提醒阈值', '输入当余额低于此值时提醒的金额（CNY）', '例如 10', cur);
+    const v = await promptModal('设置余额提醒阈值', '输入当余额低于此值时提醒的金额（CNY）', '例如 1', cur);
     if (v === null) return;
     const n = Number(v); if (isNaN(n) || n < 0) { toast('请输入有效金额', 'err'); return; }
     await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/threshold', { method: 'POST', body: JSON.stringify({ threshold: n }) });
