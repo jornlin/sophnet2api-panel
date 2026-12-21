@@ -254,7 +254,7 @@ func main() {
 		defer cfgMu.Unlock()
 		return time.Duration(cfg.ModelRouting.AccountModelsTTLMinutes) * time.Minute
 	})
-	// 启动时尽力刷一次模型目录（账户侧 /orgs/{id}/models）。
+	// 启动时尽力刷一次模型目录（pricing + 公开能力 + 推理域 /v1/models 补缺）。
 	go func() {
 		if a := p.Peek(); a != nil {
 			_, _ = up.RefreshModels(a, true)
