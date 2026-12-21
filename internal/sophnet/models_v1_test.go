@@ -159,6 +159,7 @@ func TestClassifyModelUnsupported(t *testing.T) {
 	}{
 		{400, `{"code":400,"msg":"model DeepSeek-V4-Pro is not supported"}`},
 		{400, `{"status":20004,"message":"Model qwen3.6-plus not found, no deployment node exists","error":{"code":"MODEL_NOT_SUPPORT"}}`},
+		{400, `{"status":10011,"message":"The resource you are trying to access was not found","error":{"code":"ENTITY_NOT_FOUND"}}`},
 	}
 	for _, c := range cases {
 		if got := Classify(c.status, c.body); got != ErrModelUnsupported {

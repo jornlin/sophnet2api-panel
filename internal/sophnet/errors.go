@@ -128,12 +128,14 @@ func sessionDeadSignal(lower string) bool {
 //
 //	400 {"code":400,"msg":"model DeepSeek-V4-Pro is not supported"}
 //	400 {"status":20004,"message":"Model x not found, no deployment node exists","error":{"code":"MODEL_NOT_SUPPORT"...}}
+//	400 {"status":10011,"message":"The resource you are trying to access was not found","error":{"code":"ENTITY_NOT_FOUND"...}}
 //
 // 注意 "is not supported" 单独出现可能是参数不支持（如 "temperature is not supported"），
 // 必须同时提到 model 才算模型级不支持，避免误把账号的模型能力标成不支持。
 func modelUnsupportedSignal(raw string) bool {
 	lower := strings.ToLower(raw)
-	if strings.Contains(lower, "model_not_support") || strings.Contains(lower, "no deployment node exists") {
+	if strings.Contains(lower, "model_not_support") || strings.Contains(lower, "no deployment node exists") ||
+		strings.Contains(lower, "entity_not_found") {
 		return true
 	}
 	return strings.Contains(lower, "model") && strings.Contains(lower, "is not supported")
