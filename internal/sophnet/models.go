@@ -1,10 +1,12 @@
-// models.go 模型目录：SophNet 公开 /v1/models 只返回 2 个模型，完整目录必须走管理面
-// （/api/open-apis/v1/models/pricing 含折扣）或账户侧 /api/orgs/{id}/models。
-//
-// 这两套目录只给价格；上下文窗口、模态、思考能力在公开接口
+// models.go 模型目录：完整目录走管理面 /api/open-apis/v1/models/pricing（含折扣）或
+// 账户侧 /api/orgs/{id}/models；这两套目录只给价格，上下文窗口/模态/思考能力在公开接口
 // /api/public/model-external-info（免鉴权，按 modelFamily 归并）。
 //
-// 这里实现：Catalog()/ResolveModel()/RefreshModels()，形状对齐 server 的消费方式。
+// 价格目录会滞后于新模型上线（如 -highspeed 变体）：推理域 GET /v1/models（API Key 鉴权）
+// 返回账号可见的全部模型 id，RefreshModels 会把其中缺的补进目录（价格未知，能力从基础模型继承）。
+//
+// 这里实现：Catalog()/ResolveModel()/RefreshModels()/AccountModels()/HighspeedVariant()，
+// 形状对齐 server 的消费方式。
 package sophnet
 
 import (
