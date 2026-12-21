@@ -190,24 +190,24 @@ td.right, th.right { text-align: right; }
 /* 账号池账号表：固定列宽、右对齐数字列成组、余额按等级着色（余额/阈值） */
 #accTable .tbl-wrap { padding: 0 4px; }
 #accTable table { font-size: 12.5px; table-layout: fixed; width: 100%; }
-#accTable th, #accTable td { padding-left: 10px; padding-right: 10px; vertical-align: middle; }
+#accTable th, #accTable td { padding-left: 6px; padding-right: 6px; vertical-align: middle; }
 #accTable td { padding-top: 10px; padding-bottom: 10px; }
 #accTable th { font-size: 11px; white-space: nowrap; }
 #accTable td.right, #accTable th.right { white-space: nowrap; }
 
-/* 列宽：10 列固定宽度（合计 1312px，容器 1314px），数值列排成整齐的右对齐组；
-   ≤1360px 断点见下方 media query（入库时间缩 MM-DD、密码只留标签、操作列收进「管理」） */
-#accTable .c-account { width: 192px; }
-#accTable .c-created_at { width: 100px; white-space: nowrap; }
-#accTable .c-status { width: 120px; }
-#accTable .c-key { width: 212px; }
-#accTable .c-balance { width: 112px; }
+/* 列宽：10 列固定宽度（合计 1314px，容器 1314px），数值列排成整齐的右对齐组；
+   单元格左右 padding 6px；≤1360px 断点见下方 media query（入库时间缩 MM-DD、
+   密码只留标签、操作列收进「管理」） */
+#accTable .c-account { width: 184px; }
+#accTable .c-created_at { width: 92px; white-space: nowrap; }
+#accTable .c-status { width: 112px; }
+#accTable .c-key { width: 204px; }
+#accTable .c-balance { width: 96px; }
 #accTable .c-usage { width: 200px; }
-#accTable .c-ok { width: 112px; }
-#accTable .c-password { width: 104px; }
-#accTable .c-ops { width: 162px; }
-#accTable .ok-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-#accTable .ok-cell .ok-sub { font-size: 10.5px; line-height: 1.2; }
+#accTable .c-ok { width: 104px; }
+#accTable .c-last { width: 74px; }
+#accTable .c-password { width: 100px; }
+#accTable .c-ops { width: 148px; }
 #accTable .new-tag { color: var(--ok); }
 #accTable .cr-short { display: none; }
 #accTable .st-cell { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
@@ -219,10 +219,11 @@ td.right, th.right { text-align: right; }
   #accTable .c-status { width: 112px; }
   #accTable .c-key { width: 124px; }
   #accTable .c-balance { width: 96px; }
-  #accTable .c-usage { width: 200px; }
-  #accTable .c-ok { width: 92px; }
+  #accTable .c-usage { width: 196px; }
+  #accTable .c-ok { width: 84px; }
+  #accTable .c-last { width: 70px; }
   #accTable .c-password { width: 70px; }
-  #accTable .c-ops { width: 100px; }
+  #accTable .c-ops { width: 96px; }
   #accTable .kv-row .mono { display: none; }
   #accTable .cr-full { display: none; }
   #accTable .cr-short { display: inline; }
@@ -251,7 +252,7 @@ td.right, th.right { text-align: right; }
 .acc-tbl .kvstack > div:last-child { opacity: .85; }
 .acc-tbl .kv-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
 .acc-tbl .kv-row .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 2px; white-space: nowrap; font: 600 11px var(--mono); font-variant-numeric: tabular-nums; }
+.acc-tbl .us-line { display: inline-flex; align-items: baseline; gap: 2px; white-space: nowrap; font: 600 10.5px var(--mono); font-variant-numeric: tabular-nums; }
 .acc-tbl .us-line em { font: 400 9.5px var(--sans); font-style: normal; color: var(--ink-3); margin-right: 2px; }
 .acc-tbl .us-line .c-cnt { color: var(--accent); }
 .acc-tbl .us-line .c-tok { color: var(--ink-2); }
@@ -264,7 +265,7 @@ td.right, th.right { text-align: right; }
 .acc-tbl .okfail .dim { color: var(--ink-3); }
 .acc-tbl .okfail i { font-style: normal; font-weight: 400; color: var(--ink-3); font-size: 10px; }
 .acc-tbl .ops { display: inline-flex; gap: 1px; justify-content: flex-end; flex-wrap: nowrap; }
-.acc-tbl .ops .btn.sm { padding: 2px 4px; font-size: 11px; border-radius: 5px; letter-spacing: -.02em; }
+.acc-tbl .ops .btn.sm { padding: 2px 3px; font-size: 11px; border-radius: 5px; letter-spacing: -.02em; }
 .acc-tbl .ago { white-space: nowrap; }
 
 /* 弹层 / 抽屉 */

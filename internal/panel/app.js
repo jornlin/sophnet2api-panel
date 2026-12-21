@@ -365,7 +365,7 @@ function fmtMs(ms) {
   return Math.round(ms) + 'ms';
 }
 function fmtRate(v) { return v > 0 ? (v >= 100 ? Math.round(v) : v.toFixed(1)) + '/s' : '—'; }
-/* 相对时间（成功 / 失败列第二行的「最近成功」）：刚刚 / N 分钟前 / N 小时前 / N 天前。零值时间按没记录处理。 */
+/* 相对时间（「最近成功」列）：刚刚 / N 分钟前 / N 小时前 / N 天前。零值时间按没记录处理。 */
 function fmtAgo(t) {
   if (!t) return '—';
   const d = new Date(t);
@@ -830,7 +830,7 @@ function accOkCell(a) {
   return `<span class="okfail" title="${esc(title)}"><b class="ok">${fmtNum(ok)}</b><i>x</i>${failHtml}</span>`;
 }
 
-/* 账号池「最近成功」：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
+/* 账号池「最近成功」列：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
    Go 的 time.Time 零值不会被 omitempty 省略，序列化成 "0001-01-01T00:00:00Z"——必须按
    "没记录" 处理，否则 new Date() 得到负时间戳会走错分支（u 为 null 时还直接报错）。 */
 function validTime(s) {
@@ -899,11 +899,8 @@ async function viewAccounts(root) {
     } },
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; } /* 未刷新余额排最前（升序最危险） */, render: a => balCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
-    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => {
-      // 第一行：累计成功 x 失败（+ 在途）；第二行：最近成功相对时间
-      const l1 = accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '');
-      return `<div class="ok-cell">${l1}<div class="ok-sub">${accRecentCell(a)}</div></div>`;
-    } },
+    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
+    { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
     { key: 'password', label: '密码', sortable: true, sortVal: a => a.has_password ? 1 : 0, render: a => a.has_password
       ? `<span class="pwd-state"><span class="tag ok"><span class="p"></span>已设置</span><button class="pwd-ic" data-act="pwd-eye" data-uid="${esc(a.uid)}" title="查看密码" aria-label="查看密码">${S().eye}</button></span>`
       : `<span class="pwd-state"><span class="tag tag-plain"><span class="p"></span>未设置</span><button class="pwd-ic" data-act="pwd-set-random" data-uid="${esc(a.uid)}" title="设置随机密码" aria-label="设置随机密码">${S().gear}</button></span>` },
