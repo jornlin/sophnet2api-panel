@@ -365,7 +365,7 @@ function fmtMs(ms) {
   return Math.round(ms) + 'ms';
 }
 function fmtRate(v) { return v > 0 ? (v >= 100 ? Math.round(v) : v.toFixed(1)) + '/s' : '—'; }
-/* 相对时间（「最近成功」列）：刚刚 / N 分钟前 / N 小时前 / N 天前。零值时间按没记录处理。 */
+/* 相对时间（成功 / 失败列第二行的「最近成功」）：刚刚 / N 分钟前 / N 小时前 / N 天前。零值时间按没记录处理。 */
 function fmtAgo(t) {
   if (!t) return '—';
   const d = new Date(t);
@@ -830,7 +830,7 @@ function accOkCell(a) {
   return `<span class="okfail" title="${esc(title)}"><b class="ok">${fmtNum(ok)}</b><i>x</i>${failHtml}</span>`;
 }
 
-/* 账号池「最近成功」列：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
+/* 账号池「最近成功」：pool 的 last_success_at 与台账的 last_ok 取较晚者（两者记录点不同）。
    Go 的 time.Time 零值不会被 omitempty 省略，序列化成 "0001-01-01T00:00:00Z"——必须按
    "没记录" 处理，否则 new Date() 得到负时间戳会走错分支（u 为 null 时还直接报错）。 */
 function validTime(s) {
@@ -851,12 +851,10 @@ function accRecentCell(a) {
   const title = fmtTimeSec(t);
   return `<span class="mono hint ago" title="${esc(title)}">${esc(fmtAgo(t))}</span>`;
 }
-/* 状态列：主状态标签 + 次级徽章（优先 / 冷却倒计时 / 连续错误），减少列占用。 */
-/* 状态列副徽章：只放主标签（优先/可用/冷却/禁用）放不下的补充信息（连续错误）。
-   冷却倒计时已并入「冷却」标签本身，不再重复占一行。 */
+/* 状态列副徽章（主行状态标签放不下的补充信息）：冷却倒计时 / 连续错误。
+   主行只放 优先/可用/冷却/禁用 标签，保证「优先 冷却」等并排一行不换行。 */
 function accBadges(a) {
   const out = [];
-  // 冷却倒计时放副徽章行（主行只放状态标签，保证 优先/冷却 等并排一行不换行）
   if (a.cooling && a.until) {
     const left = fmtDur(a.until);
     if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
@@ -902,7 +900,7 @@ async function viewAccounts(root) {
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; } /* 未刷新余额排最前（升序最危险） */, render: a => balCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
     { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => {
-      // 第一行：累计成功 x 失败（+ 在途）；第二行：最近成功相对时间（原来单独一列，腾出列宽给入库时间）
+      // 第一行：累计成功 x 失败（+ 在途）；第二行：最近成功相对时间
       const l1 = accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '');
       return `<div class="ok-cell">${l1}<div class="ok-sub">${accRecentCell(a)}</div></div>`;
     } },

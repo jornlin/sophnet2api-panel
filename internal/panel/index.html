@@ -195,9 +195,10 @@ td.right, th.right { text-align: right; }
 #accTable th { font-size: 11px; white-space: nowrap; }
 #accTable td.right, #accTable th.right { white-space: nowrap; }
 
-/* 列宽：账号列自适应（吃掉剩余宽度），其余固定宽度让数值列排成整齐的右对齐组 */
+/* 列宽：10 列固定宽度（合计 1312px，容器 1314px），数值列排成整齐的右对齐组；
+   ≤1360px 断点见下方 media query（入库时间缩 MM-DD、密码只留标签、操作列收进「管理」） */
 #accTable .c-account { width: 192px; }
-#accTable .c-created_at { width: 100px; }
+#accTable .c-created_at { width: 100px; white-space: nowrap; }
 #accTable .c-status { width: 120px; }
 #accTable .c-key { width: 212px; }
 #accTable .c-balance { width: 112px; }
@@ -208,7 +209,6 @@ td.right, th.right { text-align: right; }
 #accTable .ok-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 #accTable .ok-cell .ok-sub { font-size: 10.5px; line-height: 1.2; }
 #accTable .new-tag { color: var(--ok); }
-#accTable .c-created_at { white-space: nowrap; }
 #accTable .cr-short { display: none; }
 #accTable .st-cell { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
 #accTable .st-cell .subbadges { flex-basis: 100%; }
