@@ -43,6 +43,7 @@
 - **Key 列表接口只返回打码值**（如 `scak****zRfA`），任何接口都拿不到完整明文；完整 Key 只在创建响应里出现一次。因此面板的闭环是：账号详情里「创建新 Key 并绑定」→ 先删除上游项目下所有旧 Key（删/建之间留有延迟避免风控），再创建一把新 Key 并自动写入 `accounts/<uid>.json` 的 `api_key`；或把官方控制台保存的完整 Key「验证并绑定」进来（先调 `/v1/models` 验证通过再落盘）。已绑定 Key 在概览/详情只显示 `scak****xxxx` 打码值。
 - 每个账号在 `accounts/<uid>.json` 里存：会话 `token/refreshToken/expires/refreshExpires`、组织/项目上下文 `org_id/project_id`、`userInfo`，以及可选 `api_key`（当前在用）、`api_keys`（历史全部明文）、`password` + `password_set_at`（本地保存的登录密码与最近一次通过面板设置/修改的时间）、`created_at`（入库时间：首次导入/登录落盘时写入，老文件启动时用文件 mtime 补齐，之后不被重新导入覆盖）。
 - 没有 API Key 的账号不能推理：`/v1/chat/completions` 会返回 `503 no_api_key` 并给出指引。
+- 账号池中 `disabled` 的账号不再被调度；`reason` 记录禁用原因（面板手动禁用 / 验活失败：HTTP 422：… / 登录态连续失效等），启用时一并清空。
 
 ---
 
@@ -141,12 +142,13 @@ docker compose up -d --build
 
 面板为单页控制台（`/panel/`），深浅主题、搜索/排序/分页，全部事件委托、无外部依赖。账号详情与添加账号均为居中弹窗。
 
-批量操作（刷新全部余额、邀请签到/领取/提现/兑换、批量首次设置密码、单账号设随机密码、一键领取任务）均为异步任务：POST 返回 `task_id`，前端轮询 `/panel/api/batch/progress`，在**当前列表页表格上方**显示进度区（标签、done/total、成功/失败/跳过、耗时、进度条、逐账号结果），完成后保留，可点「收起」；不弹窗。
+批量操作（刷新全部余额、批量账号验活、邀请签到/领取/提现/兑换、批量首次设置密码、单账号设随机密码、一键领取任务、实测账号模型）均为异步任务：POST 返回 `task_id`，前端轮询 `/panel/api/batch/progress`，在**当前列表页表格上方**显示进度区（标签、done/total、成功/失败/跳过、耗时、进度条、逐账号结果），完成后保留，可点「收起」；不弹窗。
 
 - **概览**：账号数 / 可用 Key / 总可用余额（API 可用）/ 禁用冷却与在途 / 近 24h 请求与 Token、请求趋势图、最近请求、账号状态（含累计用量/成功失败/最近成功）、调度器状态（下次刷新时间与上次刷新时间）、余额预警提示
-- **账号与 Key**（融合）：账号池列表（搜索 + 状态/会话/余额/用量/运行态/密码多维筛选、排序、分页；列：账号、入库时间（默认 MM-DD HH:mm，7 天内新入库标绿；≤1360px 只显示 MM-DD，可排序）、状态（优先标签 + 冷却倒计时/连续错误副徽章）、Key 与会话、余额（按等级着色：负值红 / 低于预警阈值黄 / 正常，悬停看构成与阈值）、累计用量、成功 / 失败、最近成功、密码、操作（续期 / 余额 / 优先·取消优 / 禁用·启用 / 管理；≤1360px 隐藏续期/余额，收进「管理」）；累计用量一行式 `799 次 184.8M tok 3.38s 64.9/s`，取最近一次成功样本，悬停看全历史明细；成功 / 失败为只增累计值，失败 0 弱化，在途请求数仅在 >0 时挂在同列；默认按累计用量倒序；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
-  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量（含最近一次成功耗时与速率）/会话剩余/入库时间，账号信息与操作（续期、刷新余额、刷新模型、优先消耗、启停、清冷却、注销、恢复、删除、邀请奖励），并展示最近成功时间、成功/失败累计与在途数、支持模型数（探测时间）
+- **账号与Key**：账号池列表（搜索 + 状态/会话/余额/用量/运行态/密码多维筛选、排序、分页；列：账号、入库时间（默认 MM-DD HH:mm，7 天内新入库标绿；≤1360px 只显示 MM-DD，可排序）、状态（优先标签 + 冷却倒计时/连续错误副徽章；禁用时标签直接带原因，如「禁用 · 验活失败：HTTP 422…」）、Key 与会话、余额（按等级着色：负值红 / 低于预警阈值黄 / 正常，悬停看构成与阈值）、累计用量、成功 / 失败、最近成功、密码、操作（续期 / 余额 / 优先·取消优 / 禁用·启用 / 管理；≤1360px 隐藏续期/余额，收进「管理」）；累计用量一行式 `799 次 184.8M tok 3.38s 64.9/s`，取最近一次成功样本，悬停看全历史明细；成功 / 失败为只增累计值，失败 0 弱化，在途请求数仅在 >0 时挂在同列；默认按累计用量倒序；密码列显示 已设置/未设置 文字标签 + 小图标：已设置点👁查看/复制密码、未设置点⚙一键设随机密码），点击进入**账号详情弹窗**（Tab 分组：概览 / 自检 / Key 与项目 / 账单流水 / 资料）：
+  - 概览：API 可用余额（充值/赠送/信控/欠费构成）/累计用量（含最近一次成功耗时与速率）/会话剩余/入库时间，账号信息（禁用时显示禁用原因）与操作（续期、刷新余额、刷新模型、验活、优先消耗、启停、清冷却、注销、恢复、删除、邀请奖励），并展示最近成功时间、成功/失败累计与在途数、支持模型数（探测时间）
   - **自检**：选择模型与类型（文本 / 视觉 / 推理·思考 / 生图），用账号的 Key 直接打上游验证，返回耗时与回复
+  - **批量验活**（账号页头部按钮）：逐账号发一次最小推理请求；401 / API Key 被禁用 / 组织已停用（如 `HTTP 422：当前组织已被停用`）/ 授权信息不正确 等账号级失效自动禁用并写入原因；限流、5xx、模型不支持、余额不足只报失败不禁用
   - **Key 与项目**：创建新 Key 并绑定（先删除上游项目下所有旧 Key，再新建并绑定，删除/创建之间留有延迟；`SUDO_REQUIRED` 时弹窗二次验证，验证后自动删除旧 Key 并创建绑定）、粘贴已有完整 Key 验证并绑定；项目下的 Key 统一列表（含该 Key 的**额度/配额**列：无限制或周期配额已用/限额 + 百分比），网关在用的行高亮并带行内 查看/复制/测试/解绑，其余 Key 可 查看/复制/测试/设为在用/移除记录，以及**从上游删除**（`DELETE /api/projects/apikey/{id}`，网关正在用的 Key 需先切换/解绑才能删，删除会同步清理本地明文记录）；上游只返回打码值，本地保存的明文不丢
   - **账单流水**：本月费用概览与余额流水
   - **资料**：账号密码（保存/查看/复制/清除/修改密码——调上游 `/api/sys/user/me/password` 并保存新密码）、用户中心资料与导出账号 JSON
@@ -167,7 +169,8 @@ docker compose up -d --build
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/panel/api/overview` | 总览（账号含 `in_flight` / `success_count` / `fail_total` / `last_success_at` / `models_count` / `models_at`；`usage` 为全历史累计，`usage_last_*` 为最近一次成功样本，`usage_last_ok` 为台账最后一次成功时间；状态/调度器） |
-| POST | `/panel/api/login/device/start` / `poll` | 设备授权登录 |
+| POST | `/panel/api/login/device/start` | 设备授权登录：启动（返回验证链接与 code） |
+| POST | `/panel/api/login/device/poll` | 设备授权登录：轮询换 token 并落盘账号 |
 | POST | `/panel/api/accounts/import` | 导入账号 JSON（原始体或 `{json:"..."}`） |
 | GET | `/panel/api/accounts/{uid}/json` | 导出账号 JSON |
 | GET | `/panel/api/accounts/{uid}/key?hint=` | 查看本地保存的完整 Key（缺省为网关当前在用；按打码值 hint 指定某把） |
@@ -177,8 +180,8 @@ docker compose up -d --build
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间、配额/额度、权限） |
 | POST | `/panel/api/accounts/{uid}/key/test?hint=` | 测指定/在用 API Key 连通性 |
 | POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
-| POST | `/panel/api/accounts/{uid}/verify` | 单账号验活：发一次最小推理请求；401 / Key 被禁用 / 组织已停用等账号级失效自动禁用并写入原因（`?disable=0` 关闭自动禁用） |
-| POST | `/panel/api/accounts/verify-all` | 批量账号验活（异步任务，进度同 `/panel/api/batch/progress`，`kind=verify`）；账号级失效自动禁用并标注原因，限流/5xx/余额不足只报失败不禁用 |
+| POST | `/panel/api/accounts/{uid}/verify` | 单账号验活（最小推理请求）：账号级失效自动禁用并写原因；`?disable=0` 关闭自动禁用 |
+| POST | `/panel/api/accounts/verify-all` | 批量账号验活（异步任务，`kind=verify`，进度查 `/panel/api/batch/progress`）；沿用同一判定口径 |
 | POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 重建 Key 一步完成（验证后同样先删除旧 Key 再创建，`{method, channel, code, password}`） |
 | GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
 | GET | `/panel/api/accounts/{uid}/checkin` | 签到福利（签到状态/日历/任务/Token 汇总） |
@@ -193,11 +196,15 @@ docker compose up -d --build
 | POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（无可提现账号跳过；异步同上） |
 | POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；无可兑换账号跳过；异步同上） |
 | GET | `/panel/api/batch/progress?id=` | 批量任务进度（`done/total/ok/failed/skipped/elapsed_ms/finished/results`）；同 kind 并发返回 `{busy:true}` |
-| POST | `/panel/api/accounts/{uid}/deactivate` / `restore` | 注销（需 `{confirm:true}`）/ 恢复账号 |
+| POST | `/panel/api/accounts/{uid}/deactivate` | 注销账号（需 `{confirm:true}`） |
+| POST | `/panel/api/accounts/{uid}/restore` | 恢复已注销账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
 | GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 日序列 + 顶层合计；账号间并发 4、带 5 分钟缓存，`?refresh=1` 强制刷新；响应附带 `cached` / `cached_at`） |
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
-| POST | `/panel/api/accounts/{uid}/disable` / `enable` / `remove` / `clear-cooldown` | 账号操作 |
+| POST | `/panel/api/accounts/{uid}/disable` | 禁用账号（写原因「面板手动禁用」，网关不再调度） |
+| POST | `/panel/api/accounts/{uid}/enable` | 启用账号（清禁用/原因/冷却） |
+| POST | `/panel/api/accounts/{uid}/remove` | 删除账号（同时删除 `accounts/<uid>.json`） |
+| POST | `/panel/api/accounts/{uid}/clear-cooldown` | 清除冷却 |
 | POST | `/panel/api/accounts/{uid}/priority` | 设置/取消「优先消耗」（`{on:true|false}`）。优先级账号可用时只在它们之间轮转（会话粘性也不拉回普通号），直至全部冷却/禁用/满在途后回落普通账号；变更会清空会话粘性 |
 | GET/POST | `/panel/api/accounts/{uid}/balance` | 刷新余额 |
 | POST | `/panel/api/accounts/{uid}/key` | 重建账户 API Key：先删除上游项目下全部旧 Key（留延迟防风控），再新建一把并绑定；SUDO_REQUIRED 时返回 202 + `sudu_required` |
@@ -282,7 +289,6 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - 上游独立的 `/easyllms/speechtotext/non-stream` 当前 500、WebSocket 流式 1008，不可用，未接入
 - 支持音频格式：mp3 / wav / m4a / webm / ogg / flac / aac / pcm（按上传文件名扩展名推断）
 
-
 ---
 
 ## 错误口径
@@ -301,6 +307,7 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - **按模型能力选号**：每账号的可用模型清单来自 `GET /v1/models`（API Key 鉴权，周期探测 + 面板「实测账号模型」），能力未知的账号排在已知支持之后、用基础模型兜底；已知不支持所请求模型的账号直接跳过（全部跳过则回退为不看模型，交给上游裁决）
 - 请求记录/运行日志里可看到尝试次数与逐次尝试轨迹（`attempts` / `trail`），并可按 `retried=yes|no` 筛选
 - 优先消耗：账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可用的未试账号就继续轮转，不受固定预算截断
+- **验活口径**（`POST /panel/api/accounts/{uid}/verify`、`verify-all`）：直连上游发最小 `chat/completions`，不经网关换号路径、不计入用量；401 / `APIKEY_DISABLED` / `APIKEY_ERROR` / `API Key 已被禁用` / `当前组织已被停用` / `授权信息不正确` / `status:20012` / `status:20014` 等 → 自动禁用并写 `验活失败：HTTP <code>：<原因>`；402 / 余额不足、429、5xx、模型不支持、网络错误 → 只报失败不禁用
 
 ---
 

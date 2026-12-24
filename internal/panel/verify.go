@@ -7,7 +7,7 @@
 //     注：探测模型取目录第一个 chat 模型（兜底 DeepSeek-Flash），若某账号不支持该模型会返回「模型不支持」，
 //     此时计入失败但不自动禁用，避免误杀。
 //   - 401、或正文命中 APIKEY_DISABLED / APIKEY_ERROR / API Key 被禁用 / 组织已停用 /
-//     授权信息不正确 / 20012 / status:20014 等账号级失效信号 → 自动禁用；
+//     授权信息不正确 / status:20012 / status:20014 等账号级失效信号 → 自动禁用（10012 是改密旧密码错，与验活无关）；
 //   - 余额/额度不足（402、积分不足等）→ 不自动禁用，只标失败（充值后还能用）；
 //   - 模型不支持、限流、排队、5xx、网络错误 → 不自动禁用，只标失败（账号本身没问题）。
 package panel
@@ -51,7 +51,7 @@ func accountDeadSignal(status int, body string) bool {
 	for _, s := range []string{
 		"apikey_disabled", "apikey_error", "api key已被禁用", "api key 已被禁用",
 		"当前组织已被停用", "组织已被停用", "组织已停用", "账号已被停用", "账号已停用",
-		"授权信息不正确", `"status":20012`, `"status":20014`, `"status":10012`,
+		"授权信息不正确", `"status":20012`, `"status":20014`,
 		"invalid token", "token expired", "token is expired",
 		"登录态已失效", "凭证已失效", "该apikey",
 	} {

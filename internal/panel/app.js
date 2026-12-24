@@ -1146,6 +1146,7 @@ function accountDrawerHTML(a) {
       <div class="acc-info-grid">
         <div class="kv">
           <div class="k">UID</div><div class="v mono">${esc(a.uid)}</div>
+          ${a.disabled ? `<div class="k">状态</div><div class="v"><span class="tag bad"><span class="p"></span>禁用</span> <span class="hint">${esc(a.reason || '未记录原因')}</span></div>` : ''}
           <div class="k">手机</div><div class="v mono">${esc(a.phone || '—')}</div>
           <div class="k">组织 / 项目</div><div class="v mono">${esc(a.org_id || '—')} / ${esc(a.project_id || '—')}</div>
           <div class="k">网关 Key</div><div class="v">${keyTag(a)}</div>
