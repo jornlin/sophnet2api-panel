@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -199,5 +200,31 @@ func TestLifetimeCounters(t *testing.T) {
 	stU2, _ := p2.Status("u2")
 	if stU2.SuccessTotal != 0 || stU2.FailTotal != 0 {
 		t.Fatalf("u2 counters = %+v", stU2)
+	}
+}
+
+// 禁用原因：Status.Reason 优先取 disabledWhy（而非冷却残留的 reason），且落盘后重启仍保留。
+func TestDisableReasonAndPersistence(t *testing.T) {
+	fp := t.TempDir() + "/state.json"
+	p := New(fp)
+	p.Add(mk("a"))
+	p.CooldownSoft("a", "429 rate limit", time.Minute)
+	p.Disable("a", "验活失败：HTTP 422：当前组织已被停用")
+	st, _ := p.Status("a")
+	if !st.Disabled || !strings.Contains(st.Reason, "当前组织已被停用") {
+		t.Fatalf("status = %+v", st)
+	}
+	if st.Reason == "429 rate limit" {
+		t.Fatalf("disabled reason shadowed by cooldown reason: %q", st.Reason)
+	}
+	p2 := New(fp)
+	p2.Add(mk("a"))
+	st2, _ := p2.Status("a")
+	if !st2.Disabled || !strings.Contains(st2.Reason, "当前组织已被停用") {
+		t.Fatalf("after reload status = %+v", st2)
+	}
+	p2.Enable("a")
+	if st3, _ := p2.Status("a"); st3.Disabled || st3.Reason != "" {
+		t.Fatalf("after enable status = %+v", st3)
 	}
 }

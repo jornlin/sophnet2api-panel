@@ -124,6 +124,9 @@ func (c *Client) ManageBase() string { return c.manageBase }
 // AccountBase 返回账户侧基址。
 func (c *Client) AccountBase() string { return c.accountBase }
 
+// UserAgent 返回当前请求身份头（验活等直连请求与网关请求保持一致）。
+func (c *Client) UserAgent() string { return c.currentUA() }
+
 func (c *Client) currentUA() string {
 	c.uaMu.RLock()
 	defer c.uaMu.RUnlock()

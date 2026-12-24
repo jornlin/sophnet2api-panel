@@ -777,10 +777,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		st.LastSuccessAt = &t
 	}
 	st.Until = e.until
-	st.Reason = e.reason
-	if st.Disabled && st.Reason == "" {
-		st.Reason = e.disabledWhy
-	}
+	st.Reason = reasonOf(e)
 	if !e.lastUsed.IsZero() {
 		st.LastUsedAt = e.lastUsed.Format(time.RFC3339)
 	}

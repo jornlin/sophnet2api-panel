@@ -4,6 +4,8 @@
 //
 // 判定口径（与网关请求路径无关，仅用于验活）：
 //   - 2xx 且能解析出 choices → 存活；
+//     注：探测模型取目录第一个 chat 模型（兜底 DeepSeek-Flash），若某账号不支持该模型会返回「模型不支持」，
+//     此时计入失败但不自动禁用，避免误杀。
 //   - 401、或正文命中 APIKEY_DISABLED / APIKEY_ERROR / API Key 被禁用 / 组织已停用 /
 //     授权信息不正确 / 20012 / status:20014 等账号级失效信号 → 自动禁用；
 //   - 余额/额度不足（402、积分不足等）→ 不自动禁用，只标失败（充值后还能用）；
@@ -41,6 +43,7 @@ func (p *Panel) verifyModel() string {
 // accountDeadSignal 正文是否明确表明账号/Key 已被停用、无法恢复。
 // 与 sophnet.Classify 的 ErrSessionDead 不同：这里只认账号级失效，不把普通 401 文案以外的东西算进来。
 func accountDeadSignal(status int, body string) bool {
+	// 401 在推理域基本只表示 Key 无效/已失效（账号封禁类错误多为 422 + 业务码），据此自动禁用。
 	if status == http.StatusUnauthorized {
 		return true
 	}
@@ -48,7 +51,8 @@ func accountDeadSignal(status int, body string) bool {
 	for _, s := range []string{
 		"apikey_disabled", "apikey_error", "api key已被禁用", "api key 已被禁用",
 		"当前组织已被停用", "组织已被停用", "组织已停用", "账号已被停用", "账号已停用",
-		"授权信息不正确", "20012", "20014", "invalid token", "token expired", "token is expired",
+		"授权信息不正确", `"status":20012`, `"status":20014`, `"status":10012`,
+		"invalid token", "token expired", "token is expired",
 		"登录态已失效", "凭证已失效", "该apikey",
 	} {
 		if strings.Contains(lower, s) {
@@ -86,6 +90,9 @@ func (p *Panel) verifyAccount(ctx context.Context, a *auth.Auth, model string) (
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if ua := p.cfg.Upstream.UserAgent(); ua != "" {
+		req.Header.Set("User-Agent", ua)
+	}
 	client := p.cfg.Upstream.HTTP
 	if client == nil {
 		client = http.DefaultClient
