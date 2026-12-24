@@ -148,6 +148,8 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/billing_month", p.withAuth(p.accountBillingMonth))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/key/test", p.withAuth(p.accountKeyTest))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/selftest", p.withAuth(p.accountSelfTest))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/verify", p.withAuth(p.accountVerify))
+	p.mux.HandleFunc("POST /panel/api/accounts/verify-all", p.withAuth(p.accountsVerifyAll))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/invite", p.withAuth(p.accountInvite))
 	p.mux.HandleFunc("GET /panel/api/accounts/{uid}/checkin", p.withAuth(p.accountCheckin))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/checkin/do", p.withAuth(p.accountCheckinDo))

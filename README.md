@@ -177,6 +177,8 @@ docker compose up -d --build
 | GET | `/panel/api/accounts/{uid}/keys` | 列项目 API Key（含最后使用时间、配额/额度、权限） |
 | POST | `/panel/api/accounts/{uid}/key/test?hint=` | 测指定/在用 API Key 连通性 |
 | POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
+| POST | `/panel/api/accounts/{uid}/verify` | 单账号验活：发一次最小推理请求；401 / Key 被禁用 / 组织已停用等账号级失效自动禁用并写入原因（`?disable=0` 关闭自动禁用） |
+| POST | `/panel/api/accounts/verify-all` | 批量账号验活（异步任务，进度同 `/panel/api/batch/progress`，`kind=verify`）；账号级失效自动禁用并标注原因，限流/5xx/余额不足只报失败不禁用 |
 | POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 重建 Key 一步完成（验证后同样先删除旧 Key 再创建，`{method, channel, code, password}`） |
 | GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
 | GET | `/panel/api/accounts/{uid}/checkin` | 签到福利（签到状态/日历/任务/Token 汇总） |

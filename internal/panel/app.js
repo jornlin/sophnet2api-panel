@@ -713,7 +713,11 @@ let lastOverview = null;
 
 function acctStatusTag(a) {
   const prio = a.priority ? '<span class="tag accent" title="优先消耗额度：新请求优先打到这些账号">优先</span> ' : '';
-  if (a.disabled) return prio + '<span class="tag bad"><span class="p"></span>禁用</span>';
+  if (a.disabled) {
+    const why = (a.reason || '').trim();
+    const short = why ? (why.length > 24 ? why.slice(0, 24) + '…' : why) : '';
+    return prio + `<span class="tag bad" title="${esc(why || '已禁用')}"><span class="p"></span>禁用${short ? ' · ' + esc(short) : ''}</span>`;
+  }
   if (a.cooling) {
     const tip = (a.reason || '冷却中') + (a.until ? ' · 至 ' + fmtTime(a.until) : '');
     return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却</span>`;
@@ -944,6 +948,7 @@ async function viewAccounts(root) {
         <button class="btn sm" data-act="acc-new">${S().plus}添加账号</button>
         <button class="btn sec sm" data-act="acc-reload">${S().refresh}刷新</button>
         <button class="btn sec sm" data-act="acc-refresh-all">${S().refresh}刷新全部余额</button>
+        <button class="btn sec sm" data-act="acc-verify-all" title="逐个账号发一次最小推理请求，确认能否正常响应；401 / Key 被禁用 / 组织已停用等账号级失效会自动禁用并标注原因">${S().pulse}批量验活</button>
         <button class="btn sec sm" data-act="pwd-first-set-all" title="为尚无密码的账号自动设置随机密码并保存">${S().key}批量首次设置密码</button>
       </header>
       <div class="toolbar">
@@ -1162,6 +1167,7 @@ function accountDrawerHTML(a) {
         <button class="btn sec sm" data-act="acc-refresh" data-uid="${uid}">${S().refresh}续期会话</button>
         <button class="btn sec sm" data-act="acc-bal" data-uid="${uid}">${S().money}刷新余额</button>
         <button class="btn sec sm" data-act="acc-models-refresh" data-uid="${uid}" title="拉取该账号可用模型清单（GET /v1/models）">${S().key}刷新模型</button>
+        <button class="btn sec sm" data-act="acc-verify" data-uid="${uid}" title="发一次最小推理请求，确认该账号能否正常响应；账号级失效会自动禁用并标注原因">${S().pulse}验活</button>
         <button class="btn sec sm" data-act="${a.disabled ? 'acc-enable' : 'acc-disable'}" data-uid="${uid}">${a.disabled ? '启用账号' : '禁用账号'}</button>
         <button class="btn sec sm" data-act="acc-priority" data-on="${a.priority ? '0' : '1'}" data-uid="${uid}">${a.priority ? '取消优先消耗' : '设为优先消耗'}</button>
         ${a.cooling ? `<button class="btn sec sm" data-act="acc-clear" data-uid="${uid}">清除冷却</button>` : ''}
@@ -3207,6 +3213,25 @@ async function dispatchAct(act, btn, uid) {
       if (!pv) return;
       toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
       reloadCurrent(); return;
+    }
+    if (act === 'acc-verify-all') {
+      const pv = await runBatchTask('/panel/api/accounts/verify-all', '{}', '批量账号验活');
+      if (!pv) return;
+      const auto = (pv.results || []).filter(x => (x.message || '').includes('已自动禁用')).length;
+      toast('验活完成：存活 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0) + (auto ? '（自动禁用 ' + auto + ' 个）' : ''), (pv.failed ? 'warn' : 'ok'));
+      reloadCurrent(); return;
+    }
+    if (act === 'acc-verify') {
+      if (btn) btn.disabled = true;
+      try {
+        const r = await api('/panel/api/accounts/' + encodeURIComponent(uid) + '/verify', { method: 'POST', body: '{}' });
+        if (r.ok) toast('验活通过：账号正常响应', 'ok');
+        else toast('验活失败：' + (r.message || '未知错误') + (r.disabled ? '（已自动禁用）' : ''), 'err');
+        await refreshDrawer(uid);
+        reloadCurrent();
+      } catch (e) { toast('验活失败：' + (e.message || e), 'err'); }
+      finally { if (btn) btn.disabled = false; }
+      return;
     }
     if (act === 'reauth-options') { openReauthModal(uid, '需要二次验证'); return; }
     if (act === 'reauth-verify') { await reauthVerify(uid); return; }
