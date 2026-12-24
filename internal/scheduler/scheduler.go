@@ -41,7 +41,7 @@ type Pace struct {
 	GapMax      time.Duration
 }
 
-// Normalize 兜底成保守形状（串行、1~2s）。
+// Normalize 兜底成保守形状（串行、无停顿；默认节奏由配置给出 1 并发、1~2s 间隔）。
 func (p Pace) Normalize() Pace {
 	if p.Concurrency <= 0 {
 		p.Concurrency = 1
@@ -206,6 +206,9 @@ func (s *Scheduler) RunBalanceRefresh() BalanceRun {
 }
 
 // RunBalanceRefreshPaced 按指定节奏刷新全池余额。
+// 节奏语义：concurrency 个 worker 并发，每个 worker 在每次请求前等待 [GapMin,GapMax]；
+// 因此全局请求间隔≈gap/concurrency。此前的实现把 sleep 放在获取信号量之前，
+// 导致无论并发数设多少都退化成串行，一轮总耗时被 98×1~2s 的全局停顿钉死。
 func (s *Scheduler) RunBalanceRefreshPaced(pace Pace) BalanceRun {
 	start := time.Now()
 	pace = pace.Normalize()
@@ -223,10 +226,7 @@ func (s *Scheduler) RunBalanceRefreshPaced(pace Pace) BalanceRun {
 	sem := make(chan struct{}, pace.Concurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	for i, uid := range uidList {
-		if i > 0 {
-			time.Sleep(pace.Gap())
-		}
+	for _, uid := range uidList {
 		acct := s.cfg.Pool.AuthByUID(uid)
 		if acct == nil {
 			continue
@@ -236,6 +236,9 @@ func (s *Scheduler) RunBalanceRefreshPaced(pace Pace) BalanceRun {
 		go func(a *auth.Auth) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if d := pace.Gap(); d > 0 {
+				time.Sleep(d)
+			}
 			ok, alert := s.refreshBalanceOne(a)
 			mu.Lock()
 			if ok {

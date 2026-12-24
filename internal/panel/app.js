@@ -2818,9 +2818,9 @@ const CFG_SCHEMA = [
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
     { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
-    { path: 'schedule.balance_refresh.concurrency', label: '刷新并发数', type: 'number', unit: '个', min: 1, max: 8, desc: '同时刷新多少个账号（上限 8）。' },
-    { path: 'schedule.balance_refresh.gap_min_seconds', label: '账号间最小间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '两个账号刷新之间的最短停顿。' },
-    { path: 'schedule.balance_refresh.gap_max_seconds', label: '账号间最大间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '随机停顿上限，不能小于最小间隔。' },
+    { path: 'schedule.balance_refresh.concurrency', label: '刷新并发数', type: 'number', unit: '个', min: 1, max: 8, desc: '周期刷新余额时同时刷新多少个账号（上限 8）；面板手动「刷新全部余额」固定并发 4。' },
+    { path: 'schedule.balance_refresh.gap_min_seconds', label: '账号间最小间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '周期刷新时每个 worker 两次请求之间的最短停顿。' },
+    { path: 'schedule.balance_refresh.gap_max_seconds', label: '账号间最大间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '周期刷新时随机停顿上限，不能小于最小间隔。' },
   ] },
   { key: 'session', title: '会话粘性', desc: '同一会话的请求优先落到同一账号，命中缓存。', icon: 'layers', fields: [
     { path: 'session_sticky.enabled', label: '启用会话粘性', type: 'switch', desc: '' },

@@ -8,8 +8,10 @@ import (
 
 	"github.com/jornlin/sophnet2api-panel/internal/auth"
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
-	"github.com/jornlin/sophnet2api-panel/internal/scheduler"
 )
+
+// balanceBulkConcurrency 面板「刷新全部余额」并发数（与验活/模型探测同量级）。
+const balanceBulkConcurrency = 4
 
 // 批量任务进度：后台执行、前端轮询。所有批量操作共用同一套进度结构。
 //
@@ -203,42 +205,45 @@ func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batc
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": kind})
 }
 
-// balanceAllAsync 批量刷新余额（进度版）：逐账号 refreshBalanceBulk 并 Inc，整批结束后统一失效看板缓存。
-// 沿用调度器的节奏（并发/间隔）在账号间留 gap，避免连续请求触发上游风控。
+// balanceAllAsync 批量刷新余额（进度版）：并发刷新各账号余额并逐条 Inc，整批结束后统一失效看板缓存。
+//
+// 并发（而非旧版的串行 + 账号间 1~2s 停顿）：单账号余额接口实测约 0.15s，99 个账号在
+// 并发 4 下十来秒即可完成；串行等待（98×1~2s≈2~3 分钟）才是「刷新全部余额」慢的根因。
+// 与验活/模型探测同一并发量级，账户侧 GET 请求压力与上游风控无本质区别。
 func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 	uidList := p.cfg.Pool.List()
-	var pace scheduler.Pace
-	if p.cfg.Scheduler != nil {
-		pace = p.cfg.Scheduler.Pace().Normalize()
-	}
 	id, err := p.startBatch("balance", "刷新全部余额", len(uidList), func(t *batchTask) {
-		for i, st := range uidList {
-			if i > 0 {
-				if d := pace.Gap(); d > 0 {
-					time.Sleep(d)
-				}
-			}
+		sem := make(chan struct{}, balanceBulkConcurrency)
+		var wg sync.WaitGroup
+		for _, st := range uidList {
 			a := p.cfg.Pool.AuthByUID(st.UID)
 			if a == nil {
 				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
 				continue
 			}
-			b, err := p.refreshBalanceBulk(a)
-			if err != nil {
-				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: publicErr(err)})
-				continue
-			}
-			usable := b.APIUsableBalance()
-			alert := b != nil && b.BalanceThreshold > 0 && usable < b.BalanceThreshold
-			msg := "已刷新"
-			if alert {
-				msg = "已刷新（余额低于阈值）"
-			}
-			if b != nil {
-				msg = fmt.Sprintf("API 可用 ¥%.2f（阈值 ¥%.2f）", usable, b.BalanceThreshold)
-			}
-			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(a *auth.Auth, st pool.Status) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				b, err := p.refreshBalanceBulk(a)
+				if err != nil {
+					t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: publicErr(err)})
+					return
+				}
+				usable := b.APIUsableBalance()
+				alert := b != nil && b.BalanceThreshold > 0 && usable < b.BalanceThreshold
+				msg := "已刷新"
+				if alert {
+					msg = "已刷新（余额低于阈值）"
+				}
+				if b != nil {
+					msg = fmt.Sprintf("API 可用 ¥%.2f（阈值 ¥%.2f）", usable, b.BalanceThreshold)
+				}
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
+			}(a, st)
 		}
+		wg.Wait()
 		p.dashCache.invalidate()
 	})
 	if err != nil {
