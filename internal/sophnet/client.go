@@ -64,9 +64,10 @@ type Client struct {
 	HTTP       *http.Client
 	StreamHTTP *http.Client
 
-	catMu   sync.RWMutex
-	catalog []ModelInfo
-	catAt   time.Time
+	catMu     sync.RWMutex
+	catalog   []ModelInfo
+	catAt     time.Time
+	refreshMu sync.Mutex // 目录刷新单飞：并发刷新只跑一个，其余直接用当前目录
 	// OnCatalog 目录刷新后的回调（main 用来把价格灌进 usage 估算）。
 	OnCatalog func([]ModelInfo)
 }

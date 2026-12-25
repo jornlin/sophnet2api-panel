@@ -707,10 +707,10 @@ function ovAccTable(list, st, kw) {
   return clientTable(rows, ovCols(), st, kw || '', { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid', colgroup: true });
 }
 async function viewOverview(root) {
-  const [d, usage, reqs] = await Promise.all([
+  // 先只拉内存态快照（overview + usage 都是进程内数据，约 10ms）；最近请求（读归档约 0.6s）异步后填。
+  const [d, usage] = await Promise.all([
     api('/panel/api/overview'),
     api('/panel/api/usage?hours=24').catch(() => null),
-    api('/panel/api/request_logs?limit=8').catch(() => null),
   ]);
   lastOverview = d;
   $('ver').textContent = d.version || 'dev';
@@ -721,7 +721,7 @@ async function viewOverview(root) {
   const totalBal = accs.reduce((s, a) => s + (a.balance ? usableBalance(a.balance) || 0 : 0), 0);
   const restrictedCredit = accs.reduce((s, a) => s + (a.balance && !creditUsableForAPI(a.balance) ? (+a.balance.creditLimit || 0) : 0), 0);
   const tot = (usage && usage.totals) || {};
-  const m = (reqs && reqs.metrics) || {};
+  const successRate = (tot.requests || 0) > 0 ? Math.round(((tot.requests - (tot.errors || 0)) / tot.requests) * 100) + '%' : '—';
   $('sigDot').className = 'dot' + (d.health === 'ok' ? '' : (d.health === 'empty' ? ' warn' : ' bad'));
   $('sigText').textContent = d.health === 'ok' ? '运行正常' : (d.health === 'empty' ? '无账号' : d.health);
 
@@ -740,7 +740,7 @@ async function viewOverview(root) {
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
       ${statCard('总可用余额', fmtMoney(totalBal), 'accent', restrictedCredit > 0 ? `API 可用 · 另有受限信控 ${fmtMoney(restrictedCredit)} 未计入` : '各账号 API 可用余额之和', 'money')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
-      ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + (m.success_rate != null ? Math.round(m.success_rate) + '%' : '—'), 'pulse')}
+      ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + successRate, 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
     </div>
     ${ready === 0 && accs.length > 0 ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>当前没有账号绑定网关用 API Key，推理请求会返回 <code>503 no_api_key</code>。到「账号与Key」页点击某个账号，创建 Key 或粘贴已有的完整 Key（<code>scak-…</code>）。</div></div>` : ''}
@@ -753,7 +753,7 @@ async function viewOverview(root) {
       </div>
       <div class="box">
         <header><h3>${S().clock}最近请求</h3><span class="grow"></span><button class="btn ghost sm" data-go="requests">查看全部</button></header>
-        <div class="tbl-wrap">${(reqs && reqs.entries && reqs.entries.length) ? `<table><tbody>${reqs.entries.slice(0, 8).map(e => `<tr><td class="mono">${esc((e.time || '').slice(11, 19))}</td><td class="mono">${esc(e.model || '—')}</td><td><span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || e.outcome || '—'}</span></td><td class="mono right">${e.duration_ms != null ? fmtSec(e.duration_ms) : '—'}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${S().empty}<span>暂无请求记录</span></div>`}</div>
+        <div id="ovRecent"><div class="empty"><span class="spin"></span><span>正在加载最近请求…</span></div></div>
       </div>
     </div>
     <div class="box">
@@ -771,6 +771,20 @@ async function viewOverview(root) {
     </div>`;
   const ovAlert = root.querySelector('#ovBalAlert');
   if (ovAlert) ovAlert.addEventListener('toggle', () => { __ovBalAlertOpen = ovAlert.open; });
+  // 最近请求异步填充（不阻塞概览首屏）
+  const ovReqGen = (root._ovReqGen = (root._ovReqGen || 0) + 1);
+  api('/panel/api/request_logs?limit=8').then(reqs => {
+    if (currentView !== 'overview' || root._ovReqGen !== ovReqGen) return;
+    const box = $('ovRecent'); if (!box) return;
+    const entries = (reqs && reqs.entries) || [];
+    box.innerHTML = entries.length
+      ? `<div class="tbl-wrap"><table><tbody>${entries.slice(0, 8).map(e => `<tr><td class="mono">${esc((e.time || '').slice(11, 19))}</td><td class="mono">${esc(e.model || '—')}</td><td><span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || e.outcome || '—'}</span></td><td class="mono right">${e.duration_ms != null ? fmtSec(e.duration_ms) : '—'}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">${S().empty}<span>暂无请求记录</span></div>`;
+  }).catch(() => {
+    if (currentView === 'overview' && root._ovReqGen === ovReqGen) {
+      const box = $('ovRecent'); if (box) box.innerHTML = `<div class="empty">${S().empty}<span>最近请求加载失败</span></div>`;
+    }
+  });
   // 排序 / 翻页 / 改每页条数：只重绘账号表，不重拉整页数据
   const redrawOvAcc = () => {
     const host = root.querySelector('#ovAccTable'); if (!host) return;
@@ -2133,7 +2147,7 @@ async function viewRequests(root) {
           <span class="grow"></span>
           <button class="btn ghost sm" data-act="req-clear">清空筛选</button>
         </div>
-        <div id="reqTable"></div>
+        <div id="reqTable"><div class="empty"><span class="spin"></span><span>正在加载请求记录…</span></div></div>
       </div>`;
   // 局部刷新：只更新统计/表头计数/表格，不重绘 toolbar（输入框保持焦点）
   const refresh = () => loadReqData(st);
@@ -2434,29 +2448,22 @@ async function openBillDetail(uid) {
 }
 
 /* ── 视图：余额看板 ───────────────────────────────────── */
-// 余额看板的内存缓存（stale-while-revalidate）：切回本页先渲染上次数据，后台再刷新。
-let __balData = null; // {d, dash, at, cached}
-let __balForce = false; // 下次进入余额看板时强制刷新 dashboard 缓存
+// 全账号 dashboard 聚合慢（200+ 账号 × 上游 billing_board，服务端并发 16 仍要几秒）：
+// 进页面立即渲染骨架，优先浏览器本地缓存（localStorage）秒开；要最新数据点「刷新」。
+let __balData = null; // 内存缓存（同会话内切页不重复请求）
+const BAL_CACHE_KEY = 's2a_balance_cache_v1';
+function balCacheLoad() {
+  try { const o = JSON.parse(localStorage.getItem(BAL_CACHE_KEY) || 'null'); return (o && Array.isArray(o.rows)) ? o : null; } catch (e) { return null; }
+}
+function balCacheSave(entry) { try { localStorage.setItem(BAL_CACHE_KEY, JSON.stringify(entry)); } catch (e) { /* 配额满/隐私模式忽略 */ } }
 async function viewBalance(root) {
   const st = qs('balance', { page: 1, size: 20, sort: 'currentBalance', dir: 'desc', q: '' });
-  const drawAll = (d, dash, ov) => {
-    if (ov) lastOverview = ov;
-    const dashMap = {}; ((dash && dash.accounts) || []).forEach(r => { dashMap[r.uid] = r; });
-    const rows = d.accounts || [];
-    const accInfo = {};
-    ((lastOverview && lastOverview.accounts) || []).forEach(a => { accInfo[a.uid] = a; });
-    const num = (r, k) => r.balance ? +r.balance[k] || 0 : 0;
-    const tot = rows.reduce((s, r) => s + (r.balance ? usableBalance(r.balance) || 0 : 0), 0);
-    const recharge = rows.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
-    const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
-    const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
-    const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
-    const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
-    const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
-    const alertCnt = rows.filter(r => isBalanceAlert(r.balance)).length;
+  let rows = [], dashRows = [], names = {};
+  const rowName = uid => { const nm = names[uid]; return (nm && nm !== uid) ? nm : uid; };
+  const num = (r, k) => r && r.balance ? +r.balance[k] || 0 : 0;
+  const drawTable = () => {
+    const tb = $('balTable'); if (!tb) return;
     const kw = (st.q || '').trim().toLowerCase();
-    const rowName = uid => { const a = accInfo[uid]; const nm = a && a.nickname && a.nickname !== uid ? a.nickname : ''; return nm || uid; };
-    const list = rows.filter(r => !kw || [r.uid, rowName(r.uid), r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
     const cols = [
       { key: 'uid', label: '账号', sortable: true, sortVal: r => rowName(r.uid) + r.uid, render: r => { const nm = rowName(r.uid); return `<div><b>${hl(nm, kw)}</b></div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}`; } },
       { key: 'currentBalance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? usableBalance(r.balance) : -1, render: r => r.balance ? `<b>${fmtMoney(usableBalance(r.balance))}</b>` : '—' },
@@ -2474,42 +2481,107 @@ async function viewBalance(root) {
       { key: 'alert', label: '提醒', sortable: true, sortVal: r => isBalanceAlert(r.balance) ? 1 : 0, render: r => isBalanceAlert(r.balance) ? '<span class="tag warn"><span class="p"></span>预警</span>' : '<span class="hint">正常</span>' },
       { key: 'ops', label: '', right: true, render: r => `<button class="btn sec sm" data-act="bal-open" data-uid="${esc(r.uid)}">详情</button>` },
     ];
-    root.innerHTML = `
-      <div class="stats">
+    const list = rows.filter(r => !kw || [r.uid, rowName(r.uid), r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
+    tb.innerHTML = clientTable(list, cols, st, kw, { empty: rows.length ? '无匹配账号' : '暂无余额数据，点击「刷新」拉取', rowClick: true, rowKey: 'uid' });
+    root._balFilter = drawTable;
+  };
+  const applyData = (rowsIn, dashIn, namesIn, meta) => {
+    rows = rowsIn || []; dashRows = dashIn || []; names = namesIn || {};
+    const dashMap = {}; dashRows.forEach(r => { dashMap[r.uid] = r; });
+    const tot = rows.reduce((s, r) => s + (r.balance ? usableBalance(r.balance) || 0 : 0), 0);
+    const recharge = rows.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
+    const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
+    const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
+    const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
+    const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
+    const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
+    const todayFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0);
+    const alertCnt = rows.filter(r => isBalanceAlert(r.balance)).length;
+    $('balStats').innerHTML = `
         ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号 · API 可用' + (restricted > 0 ? `，受限信控 ${fmtMoney(restricted)} 未计入` : ''), 'money')}
         ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
         ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
-        ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0)), 'bill')}
+        ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(todayFee), 'bill')}
         ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit) + (restricted > 0 ? `（受限 ${fmtMoney(restricted)}）` : ''), 'alert')}
-        ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'clock')}
-      </div>
-      <div class="box">
-        <header><h3>${S().money}账号余额</h3><span class="grow"></span>
-          <button class="btn sec sm" data-act="bal-reload">${S().refresh}刷新</button>
-          <button class="btn sm" data-act="bal-refresh">${S().refresh}同步全部账号余额</button></header>
-        <div class="toolbar">
-          <div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
-          <span class="grow"></span>
-          <span class="hint" id="balMeta"></span>
-          <button class="btn ghost sm" data-act="bal-clear-filters">清空筛选</button>
-        </div>
-        <div id="balTable">${clientTable(list, cols, st, kw, { empty: '暂无余额数据，点击「立即刷新全部」', rowClick: true, rowKey: 'uid' })}</div>
-      </div>`;
-    const drawBal = () => { const k2 = (st.q || '').trim().toLowerCase(); const t2 = $('balTable'); if (t2) t2.innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, rowName(r.uid)].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' }); };
-    root._balFilter = drawBal;
-    const el = root.querySelector('[data-bal-q]');
-    if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; drawBal(); });
+        ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'clock')}`;
+    drawTable();
+    const m = $('balMeta');
+    if (m) {
+      if (meta && meta.kind === 'local') m.innerHTML = `<span title="浏览器本地缓存；点「刷新」重新拉取余额看板">本地缓存 · ${esc(fmtTimeShort(new Date(meta.savedAt || Date.now()).toISOString()))}</span>`;
+      else if (meta && meta.kind === 'server-cached') m.textContent = '看板缓存 ' + fmtTime(meta.at).slice(11);
+      else if (meta && meta.at) m.textContent = '更新于 ' + fmtTime(meta.at).slice(11);
+      else m.textContent = '';
+    }
   };
-  // 先渲染内存缓存（无空白闪烁），再后台拉取
-  if (__balData) drawAll(__balData.d, __balData.dash, null);
-  const forceDash = __balForce; __balForce = false;
-  const [d, dash, ov] = await Promise.all([api('/panel/api/balance'), api('/panel/api/dashboard' + (forceDash ? '?refresh=1' : '')).catch(() => null), api('/panel/api/overview').catch(() => null)]);
-  __balData = { d, dash, at: (dash && dash.cached_at) || new Date().toISOString(), cached: !!(dash && dash.cached) };
-  drawAll(d, dash, ov);
-  const m = $('balMeta');
-  if (m) {
-    const t = fmtTime(__balData.at).slice(11);
-    m.textContent = (__balData.cached ? '看板缓存 ' : '更新于 ') + t;
+  const fetchBal = async forceDash => {
+    const [d, dash, ov] = await Promise.all([
+      api('/panel/api/balance'),
+      api('/panel/api/dashboard' + (forceDash ? '?refresh=1' : '')).catch(() => null),
+      api('/panel/api/overview').catch(() => null),
+    ]);
+    if (ov) lastOverview = ov;
+    const nm = {}; ((ov && ov.accounts) || []).forEach(a => { nm[a.uid] = (a.nickname && a.nickname !== a.uid) ? a.nickname : ''; });
+    return { savedAt: Date.now(), at: (dash && dash.cached_at) || new Date().toISOString(), cached: !!(dash && dash.cached), rows: (d && d.accounts) || [], dash: (dash && dash.accounts) || [], names: nm };
+  };
+  root.innerHTML = `
+    <div id="balStats" class="stats">
+      ${statCard('账号总可用余额', '—', '', '正在加载…', 'money')}
+      ${statCard('充值余额合计', '—', '', '', 'chart')}
+      ${statCard('赠送余额合计', '—', '', '', 'gift')}
+      ${statCard('本月费用合计', '—', '', '', 'bill')}
+      ${statCard('欠费合计', '—', '', '', 'alert')}
+      ${statCard('余额预警', '—', '', '', 'clock')}
+    </div>
+    <div class="box">
+      <header><h3>${S().money}账号余额</h3><span class="grow"></span>
+        <button class="btn sec sm" id="balReloadBtn" data-act="bal-reload" title="重新拉取余额与数据看板（跳过服务端缓存）">${S().refresh}刷新</button>
+        <button class="btn sm" data-act="bal-refresh" title="向后台上游刷新全部账号余额">${S().refresh}同步全部账号余额</button></header>
+      <div class="toolbar">
+        <div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
+        <span class="grow"></span>
+        <span class="hint" id="balMeta"></span>
+        <button class="btn ghost sm" data-act="bal-clear-filters">清空筛选</button>
+      </div>
+      <div id="balTable"><div class="empty"><span class="spin"></span><span>正在加载余额看板…</span></div></div>
+    </div>`;
+  root._balFilter = drawTable;
+  const el = root.querySelector('[data-bal-q]');
+  if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; drawTable(); });
+  const gen = (root._balGen = (root._balGen || 0) + 1);
+  const loadData = async (forceDash, userInitiated) => {
+    const btn = $('balReloadBtn');
+    const meta = $('balMeta');
+    if (userInitiated && btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>刷新中…'; }
+    if (userInitiated && meta) meta.textContent = '正在向上游拉取余额看板…';
+    try {
+      const entry = await fetchBal(forceDash);
+      if (currentView !== 'balance' || root._balGen !== gen) return;
+      __balData = entry;
+      balCacheSave(entry);
+      applyData(entry.rows, entry.dash, entry.names, { kind: entry.cached && !forceDash ? 'server-cached' : 'fresh', at: entry.at, savedAt: entry.savedAt });
+      if (userInitiated) toast('余额看板已刷新', 'ok');
+    } catch (e) {
+      if (currentView !== 'balance' || root._balGen !== gen) return;
+      if (userInitiated) { toast('刷新失败：' + (e.message || e), 'err'); if (meta) meta.textContent = ''; }
+      else if ($('balTable')) $('balTable').innerHTML = `<div class="notice warn">${S().alert}<div>加载余额看板失败：${esc(e.message || String(e))}</div></div>`;
+    } finally {
+      if (currentView === 'balance' && root._balGen === gen && btn) { btn.disabled = false; btn.innerHTML = S().refresh + '刷新'; }
+      root._balBusy = false;
+    }
+  };
+  root._balRefresh = async forceDash => {
+    if (root._balBusy) return;
+    root._balBusy = true;
+    await loadData(!!forceDash, true);
+  };
+  // 本地/内存缓存优先：秒开；没有缓存才等接口（页面骨架已先渲染）。
+  const mem = __balData || balCacheLoad();
+  if (mem && Array.isArray(mem.rows)) {
+    if (!__balData) __balData = mem;
+    applyData(mem.rows, mem.dash || [], mem.names || {}, { kind: 'local', savedAt: mem.savedAt });
+  } else {
+    root._balBusy = true;
+    await loadData(false, false);
   }
 }
 
@@ -2611,37 +2683,64 @@ async function viewInvite(root) {
     </div>`;
   const q = root.querySelector('[data-inv-q]');
   if (q) q.addEventListener('input', () => { st.q = q.value; st.page = 1; filterInviteTable(); });
-  // 已有内存数据：先渲染（无 loading 闪烁），再后台拉取服务端缓存（TTL 60s，基本瞬时）
-  if (__invRows.length) { renderInviteStats(); filterInviteTable(); }
+  // 本地/内存缓存优先：先渲染旧数据，避免等全账号聚合（曾 13 秒）；要更新点「刷新数据」。
+  if (!__invRows.length) invCacheLoad();
+  if (__invRows.length) { renderInviteStats(); filterInviteTable(); updateInviteMeta(); }
   else $('invTable').innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
-  await loadInviteOverview(st);
+  if (!__invRows.length) await loadInviteOverview(st);
 }
 
-let __invRows = [], __invSummary = {}, __invCachedAt = '';
+let __invRows = [], __invSummary = {}, __invCachedAt = '', __invSavedAt = 0, __invFromLocal = false;
+const INV_CACHE_KEY = 's2a_invite_cache_v1';
+function invCacheLoad() {
+  try {
+    const o = JSON.parse(localStorage.getItem(INV_CACHE_KEY) || 'null');
+    if (o && Array.isArray(o.accounts) && o.accounts.length) {
+      __invRows = o.accounts; __invSummary = o.summary || {}; __invCachedAt = o.cachedAt || '';
+      __invSavedAt = o.savedAt || 0; __invFromLocal = true;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+function invCacheSave() {
+  try {
+    if (!__invRows.length) return;
+    localStorage.setItem(INV_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), accounts: __invRows, summary: __invSummary, cachedAt: __invCachedAt }));
+  } catch (e) { /* 配额满/隐私模式忽略 */ }
+}
 // loadInviteOverview 拉全账号汇总；force=true 时带 ?refresh=1 让后端跳过缓存。
+// 返回 true=成功 false=失败（调用方决定 toast）。
 async function loadInviteOverview(st, force) {
   const box = $('invTable');
-  if (!box) return;
+  if (!box) return false;
   if (!__invRows.length) box.innerHTML = `<div class="empty"><span class="spin"></span><span>正在拉取邀请/签到数据…</span></div>`;
+  const meta = $('invMeta');
+  if (meta && force) meta.textContent = '正在刷新邀请/签到数据…';
   try {
     const d = await api('/panel/api/invite' + (force ? '?refresh=1' : ''));
     __invRows = d.accounts || [];
     __invSummary = d.summary || {};
     __invCachedAt = d.cached_at || '';
-    renderInviteStats();
-    filterInviteTable();
-    updateInviteMeta(d.cached);
+    __invFromLocal = false; __invSavedAt = Date.now();
+    invCacheSave();
+    if (currentView === 'invite') { renderInviteStats(); filterInviteTable(); updateInviteMeta(d.cached); }
+    return true;
   } catch (e) {
-    box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+    if (currentView === 'invite' && box) box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`;
+    return false;
   }
 }
 
-// updateInviteMeta 在工具栏 hint 显示「更新于 HH:mm · 缓存」。
+// updateInviteMeta 在工具栏 hint 显示「更新于 HH:mm · 缓存」/「本地缓存 · 保存于…」。
 function updateInviteMeta(cached) {
   const el = $('invMeta');
   if (!el) return;
-  const t = __invCachedAt ? fmtTime(__invCachedAt).slice(11) : '';
-  el.textContent = '签到领 Token · 邀请充值返 5% · 点击行查看详情' + (t ? ' · ' + (cached ? '缓存 ' : '更新于 ') + t : '');
+  const base = '签到领 Token · 邀请充值返 5% · 点击行查看详情';
+  let t = '';
+  if (__invFromLocal && __invSavedAt) t = ' · 本地缓存 · 保存于 ' + fmtTimeShort(new Date(__invSavedAt).toISOString());
+  else if (__invCachedAt) t = ' · ' + (cached ? '缓存 ' : '更新于 ') + fmtTime(__invCachedAt).slice(11);
+  el.textContent = base + t;
 }
 function renderInviteStats() {
   const s = __invSummary || {};
@@ -3335,7 +3434,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'batch-hide') { batchHide(); return; }
   if (act === 'ov-reload') { reloadCurrent(); return; }
   if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
-  if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }), true); } return; }
+  if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); const ok = await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }), true); if (ok) toast('邀请/签到数据已刷新', 'ok'); } return; }
   if (act === 'inv-batch') { await runInviteBatch(btn && btn.dataset.op); return; }
   if (act === 'inv-open') { openInviteDetail(uid); return; }
   if (act === 'inv-claim-one' || act === 'chk-claim-all') {
@@ -3441,12 +3540,18 @@ async function dispatchAct(act, btn, uid) {
     return;
   }
   if (act === 'bal-flow-reload') { await loadBalanceDetails(uid, 'balFlowBox', 20); return; }
-  if (act === 'bal-reload') { __balData = null; __balForce = true; reloadCurrent(); return; }
+  if (act === 'bal-reload') {
+    const vr = document.querySelector('#viewRoot');
+    if (vr && vr._balRefresh) { await vr._balRefresh(true); return; }
+    reloadCurrent(); return;
+  }
   if (act === 'bal-refresh') {
     const pv = await runBatchTask('/panel/api/balance', '{}', '刷新全部余额');
     if (!pv) return;
     toast('刷新完成：成功 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0), (pv.failed ? 'err' : 'ok'));
-    __balData = null; __balForce = true; reloadCurrent(); return;
+    const vr = document.querySelector('#viewRoot');
+    if (vr && vr._balRefresh) { await vr._balRefresh(false); return; }
+    reloadCurrent(); return;
   }
   if (act === 'bal-threshold') {
     const cur = btn.dataset.cur || '0';

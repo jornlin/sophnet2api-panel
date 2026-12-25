@@ -1988,6 +1988,11 @@ type inviteAllRow struct {
 // inviteCacheTTL 全局邀请/签到汇总缓存有效期。
 const inviteCacheTTL = 60 * time.Second
 
+// inviteAllConcurrency / dashboardConcurrency 全账号聚合并发上限（账户侧单次~0.2-0.5s；
+// 222 账号：并发 4 时 invite≈13s / dashboard≈26s，提到 16 后约 3~7s）。
+const inviteAllConcurrency = 16
+const dashboardConcurrency = 16
+
 // invitePoolSig 账号列表签名：账号增删/昵称变化时缓存失效。
 func (p *Panel) invitePoolSig() string {
 	var b strings.Builder
@@ -2022,8 +2027,8 @@ func (p *Panel) fetchInviteAll() map[string]any {
 	}
 	rows := make([]inviteAllRow, len(refs))
 	checkinOK := make([]bool, len(refs))
-	// 有限并发：同一账号的 invite 汇总与签到福利并行拉；账号之间最多 4 个并发。
-	sem := make(chan struct{}, 4)
+	// 有限并发：同一账号的 invite 汇总与签到福利并行拉；账号之间最多 inviteAllConcurrency 个并发。
+	sem := make(chan struct{}, inviteAllConcurrency)
 	var wg sync.WaitGroup
 	for i, ref := range refs {
 		i, ref := i, ref
@@ -2402,7 +2407,7 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 const billingCacheTTL = 5 * time.Minute
 
 // billingConcurrency 全账号账单聚合并发数（账户侧单次约 0.15s，222 账号约 4s）。
-const billingConcurrency = 8
+const billingConcurrency = 16
 
 // billingAll 全账号区间账单汇总：?begin=&end=（缺省上月同日~今天）。
 // 每个账号一条（cost/estimate/tokens/projects，不含日序列——列表页用不到，
@@ -2707,7 +2712,7 @@ func (p *Panel) fetchDashboard() map[string]any {
 		}
 	}
 	rows := make([]map[string]any, len(refs))
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, dashboardConcurrency)
 	var wg sync.WaitGroup
 	for i, rf := range refs {
 		i, rf := i, rf
@@ -2819,9 +2824,15 @@ func filterKeyed(list []usage.KeyedAgg, kw string) []usage.KeyedAgg {
 }
 
 func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
-	// 尽力刷新一次模型目录（10 分钟 TTL；失败不影响返回）。
+	// 目录刷新（10 分钟 TTL）：已有目录时改为后台异步刷新，立即返回当前目录——
+	// 避免 TTL 到期的那次访问被上游定价/能力/v1 models 等多个串行请求拖住（慢网可到数秒~30s）。
+	// 首次（目录还是静态兜底 1 条）才同步拉一次，保证首次打开就有完整目录。
 	if a := p.cfg.Pool.Peek(); a != nil {
-		_, _ = p.cfg.Upstream.RefreshModels(a, false)
+		if len(p.cfg.Upstream.Catalog()) <= 1 {
+			_, _ = p.cfg.Upstream.RefreshModels(a, false)
+		} else {
+			go func() { _, _ = p.cfg.Upstream.RefreshModels(a, false) }()
+		}
 	}
 	if p.cfg.Models != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"models": p.cfg.Models()})

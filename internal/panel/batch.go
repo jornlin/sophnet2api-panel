@@ -247,7 +247,8 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 		if p.cfg.Pool != nil {
 			_ = p.cfg.Pool.SaveBalances()
 		}
-		p.dashCache.invalidate()
+		// 注意：不要在这里失效 dashCache（billing_board 看板：本月/今日费用，与余额无关）；
+		// 失效会让余额页刷新后紧接着重拉 222 账号看板（旧并发 4 时 25 秒）。
 	})
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})

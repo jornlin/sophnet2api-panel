@@ -107,6 +107,11 @@ func (c *Client) RefreshModels(a *auth.Auth, force bool) ([]ModelInfo, error) {
 	if fresh && !force {
 		return c.Catalog(), nil
 	}
+	// 刷新单飞：已有刷新在跑时直接返回当前目录（可能稍旧），避免并发重复拉上游。
+	if !c.refreshMu.TryLock() {
+		return c.Catalog(), nil
+	}
+	defer c.refreshMu.Unlock()
 
 	var dir []ModelInfo
 	var err error
