@@ -647,6 +647,30 @@ async function loadView(v) {
 }
 
 /* ── 视图：概览 ───────────────────────────────────────── */
+/* 概览页余额预警：默认折叠成一行（账号多时上百条全铺开会挤掉整屏），展开后按可用余额升序
+   （欠费最前）列出，点账号名直达详情。折叠状态在本次会话内跨重渲染保留。 */
+let __ovBalAlertOpen = false;
+function overviewBalAlertHTML(alerts) {
+  if (!alerts.length) return '';
+  const rows = alerts.slice().sort((x, y) => {
+    const vx = usableBalance(x.balance), vy = usableBalance(y.balance);
+    return (vx == null ? -Infinity : vx) - (vy == null ? -Infinity : vy);
+  });
+  const neg = rows.filter(a => (usableBalance(a.balance) ?? 0) < 0).length;
+  const items = rows.map(a => {
+    const nm = (a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid;
+    const v = usableBalance(a.balance);
+    const thr = (+(a.balance && a.balance.balanceThreshold) || 0) > 0 ? +a.balance.balanceThreshold : DEFAULT_BAL_THRESHOLD;
+    return `<button type="button" class="bal-alert-item${v != null && v < 0 ? ' neg' : ''}" data-act="acc-open" data-uid="${esc(a.uid)}" title="查看账号详情"><b>${esc(nm)}</b><span class="mono">${v == null ? '—' : fmtMoney(v)}</span><span class="hint">/ 阈值 ${fmtMoney(thr)}</span></button>`;
+  }).join('');
+  return `<details class="bal-alert" id="ovBalAlert"${__ovBalAlertOpen ? ' open' : ''}>
+    <summary>${S().alert}<span>余额预警：<b>${alerts.length}</b> 个账号 API 可用余额低于阈值${neg ? `（其中欠费 ${neg} 个）` : ''}</span><span class="grow"></span><span class="bal-alert-caret"></span></summary>
+    <div class="bal-alert-body">
+      <div class="bal-alert-list">${items}</div>
+      <div class="bal-alert-foot"><span class="hint">点账号名可打开详情；其余处理到「余额看板」充值或调整阈值。</span><span class="grow"></span><button class="btn sec sm" data-go="balance">打开余额看板</button></div>
+    </div>
+  </details>`;
+}
 async function viewOverview(root) {
   const [d, usage, reqs] = await Promise.all([
     api('/panel/api/overview'),
@@ -681,7 +705,7 @@ async function viewOverview(root) {
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
     </div>
     ${ready === 0 && accs.length > 0 ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>当前没有账号绑定网关用 API Key，推理请求会返回 <code>503 no_api_key</code>。到「账号与Key」页点击某个账号，创建 Key 或粘贴已有的完整 Key（<code>scak-…</code>）。</div></div>` : ''}
-    ${alerts.length ? `<div class="notice warn" style="margin-bottom:16px">${S().alert}<div>余额预警：${alerts.map(a => `<b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b>（可用 ${fmtMoney(usableBalance(a.balance))} &lt; 阈值 ${fmtMoney(a.balance ? a.balance.balanceThreshold : 0)}）`).join('、')}。到「余额看板」充值或调整阈值。</div></div>` : ''}
+    ${overviewBalAlertHTML(alerts)}
     ${sch.balance_interval_sec ? `<div class="row" style="margin-bottom:14px;gap:14px;font-size:12px;color:var(--ink-3)"><span>${S().clock} 调度器：</span>余额每 ${Math.round(sch.balance_interval_sec / 60)} 分钟刷新（上次 ${esc(fmtTime(sch.last_balance_at))}，下次 ${esc(fmtTime(sch.balance_next))}）</div>` : ''}
     <div class="grid-2">
       <div class="box">
@@ -706,6 +730,8 @@ async function viewOverview(root) {
         <td><button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">详情</button></td>
       </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().user}<span>还没有账号，到「账号与Key」页添加</span></div>`}</div>
     </div>`;
+  const ovAlert = root.querySelector('#ovBalAlert');
+  if (ovAlert) ovAlert.addEventListener('toggle', () => { __ovBalAlertOpen = ovAlert.open; });
 }
 
 /* ── 视图：账号与 API Key（融合） ─────────────────────── */
