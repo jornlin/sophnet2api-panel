@@ -631,9 +631,10 @@ function switchView(v) {
 }
 async function loadView(v) {
   const root = $('viewRoot');
-  // 清掉上一视图挂在 root 上的重绘回调（_accFilter/_balFilter/_billDraw/_logDraw/_usgDraw/_reqRefresh）
+  // 清掉上一视图挂在 root 上的重绘回调（_accFilter/_balFilter/_billDraw/_logDraw/_usgDraw/_reqRefresh/_ovRedraw）
   // 防止切换后残留闭包被误调
   root._accFilter = root._balFilter = root._billDraw = root._logDraw = root._usgDraw = root._reqRefresh = null;
+  root._ovRedraw = root._ovFilter = root._ovState = null;
   const fn = VIEWS[v];
   if (!fn) return;
   try {
@@ -671,6 +672,40 @@ function overviewBalAlertHTML(alerts) {
     </div>
   </details>`;
 }
+/* ── 概览页账号状态表（分页/排序/筛选） ─────────────── */
+const OV_STATE_OPTS = [['all', '全部账号'], ['alert', '余额预警'], ['cooling', '冷却中'], ['disabled', '已禁用'], ['enabled', '可用中'], ['missing', '缺 Key']];
+function ovCols() {
+  return [
+    { key: 'account', label: '账号', sortable: true, sortVal: a => (a.nickname || '') + a.uid, render: a => {
+      const nm = a.nickname && a.nickname !== a.uid ? a.nickname : '';
+      return `<div class="acc-who"><b>${esc(nm || a.uid)}</b><div class="hint mono uid-line">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></div>`;
+    } },
+    { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => `<div class="kvstack"><div class="kv-row">${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>已绑定</span><span class="mono hint">${esc(a.api_key_hint || '')}</span>` : '<span class="tag bad"><span class="p"></span>未绑定</span>'}</div><div>${tokenTag(a)}</div></div>` },
+    { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `<div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div>` },
+    { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; }, render: a => balCell(a) },
+    { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
+    { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
+    { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
+    { key: 'ops', label: '', right: true, render: a => `<button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">详情</button>` },
+  ];
+}
+function ovFilter(list, st) {
+  const k = (st.q || '').trim().toLowerCase();
+  return list.filter(a => {
+    if (st.state === 'alert' && !a.balance_alert) return false;
+    if (st.state === 'cooling' && !a.cooling) return false;
+    if (st.state === 'disabled' && !a.disabled) return false;
+    if (st.state === 'enabled' && (a.disabled || a.cooling)) return false;
+    if (st.state === 'missing' && a.key_state === 'ready') return false;
+    if (k && ![a.uid, a.nickname, a.phone, a.api_key_hint].join(' ').toLowerCase().includes(k)) return false;
+    return true;
+  });
+}
+function ovAccTable(list, st, kw) {
+  if (!list.length) return `<div class="empty">${S().user}<span>还没有账号，到「账号与Key」页添加</span></div>`;
+  const rows = ovFilter(list, st);
+  return clientTable(rows, ovCols(), st, kw || '', { empty: '没有匹配的账号', rowClick: true, rowKey: 'uid', colgroup: true });
+}
 async function viewOverview(root) {
   const [d, usage, reqs] = await Promise.all([
     api('/panel/api/overview'),
@@ -694,6 +729,10 @@ async function viewOverview(root) {
   const chartPts = hours.map(p => ({ t: p.t.slice(11), v: p.requests || 0 }));
   const sch = d.scheduler || {};
   const alerts = accs.filter(a => a.balance_alert);
+  // 概览账号表的分页/排序/筛选状态（会话级保留，重进概览不丢）
+  const ovState = qs('overview', { page: 1, size: 10, sort: 'usage', dir: 'desc', q: '', state: 'all' });
+  const ovKw = (ovState.q || '').trim().toLowerCase();
+  ovState.list = accs;
 
   root.innerHTML = `
     <div class="stats">
@@ -718,20 +757,34 @@ async function viewOverview(root) {
       </div>
     </div>
     <div class="box">
-      <header><h3>${S().user}账号状态</h3><span class="grow"></span><button class="btn sec sm" data-go="accounts">管理账号</button></header>
-      <div class="tbl-wrap acc-tbl">${accs.length ? `<table><thead><tr><th>账号</th><th>Key / 会话</th><th>状态</th><th class="right">余额</th><th class="right">累计用量</th><th class="right">成功 / 失败</th><th class="right">最近成功</th><th>操作</th></tr></thead><tbody>${accs.map(a => `<tr>
-        <td><div class="acc-who"><b>${esc((a.nickname && a.nickname !== a.uid) ? a.nickname : a.uid)}</b><div class="hint mono">${esc(a.uid)}${a.phone ? ' · ' + esc(a.phone) : ''}</div></div></td>
-        <td><div class="kvstack"><div class="kv-row">${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>已绑定</span><span class="mono hint">${esc(a.api_key_hint || '')}</span>` : '<span class="tag bad"><span class="p"></span>未绑定</span>'}</div><div>${tokenTag(a)}</div></div></td>
-        <td><div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div></td>
-        <td class="right mono">${balCell(a)}</td>
-        <td class="right mono">${accUsageCell(a)}</td>
-        <td class="right mono">${accOkCell(a)}</td>
-        <td class="right mono">${accRecentCell(a)}</td>
-        <td><button class="btn sec sm" data-act="acc-open" data-uid="${esc(a.uid)}">详情</button></td>
-      </tr>`).join('')}</tbody></table>` : `<div class="empty">${S().user}<span>还没有账号，到「账号与Key」页添加</span></div>`}</div>
+      <header><h3>${S().user}账号状态</h3><span class="grow"></span>
+        <span class="hint" id="ovAccCount">共 ${ovState.list.length} 个</span>
+        <button class="btn sec sm" data-act="ov-reload">${S().refresh}刷新</button>
+        <button class="btn sec sm" data-go="accounts">管理账号</button></header>
+      <div class="toolbar">
+        <div class="search w-md">${S().search}<input type="text" data-ov-q placeholder="搜索 uid / 昵称 / 手机 / Key 尾号" value="${esc(ovState.q || '')}"></div>
+        ${sel('data-ov-state', OV_STATE_OPTS, ovState.state)}
+        <span class="grow"></span>
+        <span class="hint">点击行打开账号详情</span>
+      </div>
+      <div id="ovAccTable" class="acc-tbl">${ovAccTable(ovState.list, ovState, ovKw)}</div>
     </div>`;
   const ovAlert = root.querySelector('#ovBalAlert');
   if (ovAlert) ovAlert.addEventListener('toggle', () => { __ovBalAlertOpen = ovAlert.open; });
+  // 排序 / 翻页 / 改每页条数：只重绘账号表，不重拉整页数据
+  const redrawOvAcc = () => {
+    const host = root.querySelector('#ovAccTable'); if (!host) return;
+    const f = ovFilter(ovState.list, ovState);
+    host.innerHTML = ovAccTable(ovState.list, ovState, (ovState.q || '').trim().toLowerCase());
+    const c = root.querySelector('#ovAccCount');
+    if (c) c.textContent = f.length === ovState.list.length ? ('共 ' + f.length + ' 个') : ('' + f.length + ' / ' + ovState.list.length + ' 个');
+  };
+  // 概览页账号表用自己的分页状态（不与账号页共用），翻页/排序回调挂在 root 上
+  root._ovState = ovState;
+  root._ovRedraw = redrawOvAcc;   // 供 rerenderTable / setPagerSize 统一调用（排序/翻页/改每页条数）
+  // 阈值变化或首次渲染时同步计数（带上筛选后的数量）
+  const c0 = root.querySelector('#ovAccCount');
+  if (c0) { const f0 = ovFilter(ovState.list, ovState); c0.textContent = f0.length === ovState.list.length ? ('共 ' + f0.length + ' 个') : (f0.length + ' / ' + ovState.list.length + ' 个'); }
 }
 
 /* ── 视图：账号与 API Key（融合） ─────────────────────── */
@@ -3156,7 +3209,7 @@ function handleClick(e) {
   // 表格行点击（账号行）
   const row = e.target.closest('tr[data-trow]');
   if (row && !e.target.closest('button, a, input, select')) {
-    if (currentView === 'accounts') openAccount(row.dataset.trow);
+    if (currentView === 'accounts' || currentView === 'overview') openAccount(row.dataset.trow);
     else if (currentView === 'balance') openBalanceDetail(row.dataset.trow);
     else if (currentView === 'billing') openBillDetail(row.dataset.trow);
     else if (currentView === 'invite') openInviteDetail(row.dataset.trow);
@@ -3173,6 +3226,7 @@ function handleClick(e) {
 // 其余走 reloadCurrent()。各视图的交互动作统一走这里，避免漏视图。
 function rerenderTable() {
   const vr = document.querySelector('#viewRoot');
+  if (currentView === 'overview' && vr && vr._ovRedraw) { vr._ovRedraw(); return; }
   if (currentView === 'accounts' && vr && vr._accFilter) { vr._accFilter(); return; }
   if (currentView === 'balance' && vr && vr._balFilter) { vr._balFilter(); return; }
   if (currentView === 'billing' && vr && vr._billDraw) { vr._billDraw(); return; }
@@ -3193,6 +3247,7 @@ function setPagerSize(size) {
 
 async function dispatchAct(act, btn, uid) {
   if (act === 'batch-hide') { batchHide(); return; }
+  if (act === 'ov-reload') { reloadCurrent(); return; }
   if (act === 'selftest-run') { await runSelfTest(uid, btn); return; }
   if (act === 'inv-reload') { if (currentView === 'invite') { toast('正在刷新邀请/签到数据…', ''); await loadInviteOverview(qs('invite', { q: '', page: 1, size: 20, sort: 'token_balance', dir: 'desc' }), true); } return; }
   if (act === 'inv-batch') { await runInviteBatch(btn && btn.dataset.op); return; }
@@ -3332,6 +3387,10 @@ function debounce(key, fn, ms) {
 function handleInput(e) {
   const t = e.target;
   const v = currentView;
+  if (v === 'overview') {
+    if (t.matches('[data-ov-q]')) { const st = QS.overview; st.q = t.value; st.page = 1; debounce('ov-filter', () => { const r = document.querySelector('#viewRoot'); if (r && r._ovRedraw) r._ovRedraw(); }); return; }
+    return;
+  }
   if (v === 'accounts') {
     if (t.matches('[data-acc-q]')) { const st = QS.accounts; st.q = t.value; st.page = 1; debounce('acc-filter', () => { const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); }); return; }
     return;
@@ -3341,6 +3400,7 @@ function handleInput(e) {
 function handleChange(e) {
   const t = e.target;
   const v = currentView;
+  if (v === 'overview' && t.matches('[data-ov-state]')) { const st = QS.overview; st.state = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._ovRedraw) r._ovRedraw(); return; }
   if (t.matches('[data-tpsize]')) { setPagerSize(parseInt(t.value, 10) || 20); return; }
   if (t.matches('[data-tsize]')) { setPagerSize(parseInt(t.value, 10) || 20); return; }
   if (v === 'accounts' && t.matches('[data-acc-state]')) { const st = QS.accounts; st.state = t.value; st.page = 1; const r = document.querySelector('#viewRoot'); if (r && r._accFilter) r._accFilter(); return; }

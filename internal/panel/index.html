@@ -236,6 +236,39 @@ td.right, th.right { text-align: right; }
   #accTable col { width: auto !important; }
 }
 
+/* 概览页账号状态表（与账号页共用 acc-tbl 单元格组件，列更紧凑、可筛选分页） */
+#ovAccTable table { font-size: 12.5px; table-layout: fixed; width: 100%; }
+#ovAccTable th, #ovAccTable td { padding-left: 6px; padding-right: 6px; vertical-align: middle; }
+#ovAccTable td { padding-top: 9px; padding-bottom: 9px; }
+#ovAccTable th { font-size: 11px; white-space: nowrap; }
+#ovAccTable td.right, #ovAccTable th.right { white-space: nowrap; }
+#ovAccTable .c-account { width: 160px; }
+#ovAccTable .c-key { width: 180px; }
+#ovAccTable .c-status { width: 110px; }
+#ovAccTable .c-balance { width: 76px; }
+#ovAccTable .c-usage { width: 186px; }
+#ovAccTable .c-ok { width: 110px; }
+#ovAccTable .c-last { width: 70px; }
+#ovAccTable .c-ops { width: 76px; }
+#ovAccTable td.c-ops, #ovAccTable th.c-ops { text-align: right; }
+#ovAccTable .st-cell { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; }
+#ovAccTable .st-cell .subbadges { flex-basis: 100%; }
+#ovAccTable .kvstack { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 5px; }
+#ovAccTable .kv-row { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+#ovAccTable .kv-row .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1360px) {
+  #ovAccTable .c-account { width: 128px; }
+  #ovAccTable .c-key { width: 112px; }
+  #ovAccTable .kv-row .mono { display: none; }
+  #ovAccTable .c-usage { width: 150px; }
+  #ovAccTable .c-ops { width: 64px; }
+}
+@media (max-width: 1100px) {
+  #ovAccTable table { table-layout: auto; }
+  #ovAccTable th:not(.c-account), #ovAccTable td:not(.c-account) { white-space: nowrap; }
+  #ovAccTable col { width: auto !important; }
+}
+
 /* 账号池单元格组件（账号表与概览「账号状态」表共用） */
 .acc-tbl .acc-who { min-width: 0; line-height: 1.35; }
 .acc-tbl .acc-who b { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
