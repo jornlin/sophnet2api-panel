@@ -1,6 +1,7 @@
 package reqlog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -201,5 +202,38 @@ func TestArchivePruneHonorsSize(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "requests-2026-09-22.jsonl" {
 		t.Fatalf("remaining = %+v, want newest file only", entries)
+	}
+}
+
+// 倒序分块读取跨 64KB 块边界：单文件 >64KB，过滤后仍能拿到最新 limit 条且顺序正确。
+func TestArchiveTailReadAcrossChunks(t *testing.T) {
+	dir := t.TempDir()
+	r := New(Config{Enabled: true, Dir: dir, FileMaxBytes: 1 << 20, MaxBytes: 1 << 20, RetentionDays: 7})
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 500; i++ {
+		model := "odd"
+		if i%2 == 0 {
+			model = "even"
+		}
+		r.Record(Event{
+			Time:      base.Add(time.Duration(i) * time.Second),
+			RequestID: fmt.Sprintf("id-%03d", i),
+			Model:     model,
+			Status:    200, OK: true, Outcome: OutcomeSuccess,
+		})
+	}
+	r.Close()
+	rows, err := r.ReadArchive(10, Filter{Model: "even"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 10 {
+		t.Fatalf("len=%d", len(rows))
+	}
+	for i, e := range rows {
+		want := fmt.Sprintf("id-%03d", 498-i*2)
+		if e.RequestID != want {
+			t.Fatalf("rows[%d]=%s want %s", i, e.RequestID, want)
+		}
 	}
 }

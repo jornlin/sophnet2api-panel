@@ -2189,6 +2189,7 @@ async function viewRequests(root) {
 
 async function loadReqData(st) {
   if (!$('reqStats') || !$('reqTable')) return; // 视图已切走（延迟 debounce 触发）时丢弃
+  const metaEl = $('reqMeta'); if (metaEl) metaEl.textContent = '加载中…';
   const params = new URLSearchParams();
   params.set('limit', st.size); params.set('page', st.page); params.set('sort', st.sort); params.set('order', st.dir);
   ['q', 'account', 'model', 'outcome', 'retried', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });

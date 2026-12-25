@@ -8,6 +8,7 @@ package reqlog
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -587,70 +588,164 @@ func archiveReadKey(limit int, f Filter) string {
 		f.From.UnixNano(), f.To.UnixNano(), f.Raw)
 }
 
-// readSlow 实际扫归档：逐分片读文件 + 过滤 + 排序 + 取最近 limit 条（倒序）。
+// readSlow 实际扫归档：从最新分片/最新行倒着读，收满 limit 条匹配即停
+// （原实现会把 7 天 ~60MB / 8 万行 JSONL 全量 json.Unmarshal 一遍，单次 0.8~1.1s）。
+// 分片按 events 的日期命名（requests-YYYY-MM-DD[.N].jsonl），可按 from/to 日期剪枝。
 func (w *archiveWriter) readSlow(limit int, filter Filter) ([]Event, error) {
 	entries, err := os.ReadDir(w.cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
 	type fileItem struct {
-		path  string
-		mtime time.Time
+		path string
+		day  string
+		idx  int
 	}
 	files := make([]fileItem, 0, len(entries))
 	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "requests-") || !strings.HasSuffix(name, ".jsonl") {
+		if entry.IsDir() {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
+		day, idx, ok := parseArchiveName(entry.Name())
+		if !ok {
 			continue
 		}
-		files = append(files, fileItem{path: filepath.Join(w.cfg.Dir, name), mtime: info.ModTime()})
+		files = append(files, fileItem{path: filepath.Join(w.cfg.Dir, entry.Name()), day: day, idx: idx})
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mtime.Before(files[j].mtime) })
-	var out []Event
+	// 最新分片优先（日期降序，同日按轮转序号降序）。
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].day != files[j].day {
+			return files[i].day > files[j].day
+		}
+		return files[i].idx > files[j].idx
+	})
+	fromDay, toDay := "", ""
+	if !filter.From.IsZero() {
+		fromDay = filter.From.Format("2006-01-02")
+	}
+	if !filter.To.IsZero() {
+		toDay = filter.To.Format("2006-01-02")
+	}
+	out := make([]Event, 0, limit)
 	for _, file := range files {
-		rows, err := readFile(file.path, filter)
-		if err != nil {
+		if len(out) >= limit {
+			break
+		}
+		if toDay != "" && file.day > toDay {
+			continue
+		}
+		if fromDay != "" && file.day < fromDay {
+			break
+		}
+		if err := readFileTail(file.path, filter, limit-len(out), &out); err != nil {
 			// 单个分片读不了（被清理/权限/半截行）不该让整个「请求记录」页 500：
 			// 跳过它、把原因留在 stats.last_error 里，其余分片照读。
 			w.setErr(err)
 			log.Printf("[reqlog] 归档分片 %s 读取失败，跳过: %v", file.path, err)
 			continue
 		}
-		out = append(out, rows...)
 	}
-	// 按事件时间排序，而不是依赖文件 mtime 顺序：分片文件在同一毫秒内落盘时
-	// mtime 可能完全相同（粗粒度时间戳的文件系统），文件顺序随机 → 「最近 N 条」取错样本。
-	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	// 按事件时间倒序（同一毫秒稳定保持读入顺序＝新行在前）。
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
 	if len(out) > limit {
-		out = out[len(out)-limit:]
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
+		out = out[:limit]
 	}
 	return out, nil
 }
 
-func readFile(path string, filter Filter) ([]Event, error) {
+// parseArchiveName 解析归档分片文件名 requests-YYYY-MM-DD[.N].jsonl。
+func parseArchiveName(name string) (day string, idx int, ok bool) {
+	if !strings.HasPrefix(name, "requests-") || !strings.HasSuffix(name, ".jsonl") {
+		return "", 0, false
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(name, "requests-"), ".jsonl")
+	base, suffix, hasSuffix := strings.Cut(rest, ".")
+	if len(base) != 10 || base[4] != '-' || base[7] != '-' {
+		return "", 0, false
+	}
+	if _, err := time.Parse("2006-01-02", base); err != nil {
+		return "", 0, false
+	}
+	if hasSuffix {
+		n, err := strconv.Atoi(suffix)
+		if err != nil || n <= 0 {
+			return "", 0, false
+		}
+		idx = n
+	}
+	return base, idx, true
+}
+
+// readFileTail 从文件末尾倒着按块读，把匹配 filter 的事件按「新→旧」追加进 out，
+// 直到凑满 need 条或文件读完。倒读避免把整天的 10MB+ 分片全部解析。
+func readFileTail(path string, filter Filter, need int, out *[]Event) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	var out []Event
-	for scanner.Scan() {
-		var e Event
-		if json.Unmarshal(scanner.Bytes(), &e) != nil || !filter.match(e) {
-			continue
-		}
-		out = append(out, e)
+	info, err := f.Stat()
+	if err != nil {
+		return err
 	}
-	return out, scanner.Err()
+	size := info.Size()
+	if size == 0 || need <= 0 {
+		return nil
+	}
+	const chunk = 64 << 10
+	target := len(*out) + need
+	var carry []byte // 上一个（更晚的）块开头被截断的半行，拼到下一个更早的块末尾
+	pos := size
+	for pos > 0 && len(*out) < target {
+		n := int64(chunk)
+		if pos < n {
+			n = pos
+		}
+		pos -= n
+		buf := make([]byte, n)
+		if _, err := f.ReadAt(buf, pos); err != nil {
+			return err
+		}
+		data := buf
+		if len(carry) > 0 {
+			data = append(buf, carry...)
+		}
+		var rest []byte
+		if pos > 0 {
+			i := bytes.IndexByte(data, '\n')
+			if i < 0 {
+				carry = data // 整块还是同一行的一部分，继续往前读
+				continue
+			}
+			carry = append([]byte(nil), data[:i]...)
+			rest = data[i+1:]
+		} else {
+			carry = nil
+			rest = data
+		}
+		// 从块尾往前逐行解析（行内可能含不含换行符的最后一行）。
+		end := len(rest)
+		for end > 0 && len(*out) < target {
+			j := bytes.LastIndexByte(rest[:end], '\n')
+			var line []byte
+			if j < 0 {
+				line = rest[:end]
+				end = 0
+			} else {
+				line = rest[j+1 : end]
+				end = j
+			}
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 {
+				continue
+			}
+			var e Event
+			if json.Unmarshal(line, &e) == nil && filter.match(e) {
+				*out = append(*out, e)
+			}
+		}
+	}
+	return nil
 }
 
 // Match 报告一条事件是否命中筛选条件。归档读盘内部用 match；面板在「归档关闭、
