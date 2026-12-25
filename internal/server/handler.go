@@ -893,9 +893,9 @@ func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string, prefe
 	defer acquireMu.Unlock()
 	prior := h.cfg.Pool.HasAvailablePriorityFor(tried, realm, prefer)
 	if sessKey != "" && h.cfg.Session != nil {
-		// 余额保护：粘住的号已知余额 <=0 时不能照用（会必吃 402），走下面的解绑重选。
-		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) && h.cfg.Pool.AccountSelectable(uid) {
-			if h.cfg.Pool.AccountCanServe(uid, prefer) {
+		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) {
+			// 余额保护：粘住的号已知余额 <=0 时不能照用（会必吃 402）→ 落到下面的解绑重选。
+			if h.cfg.Pool.AccountSelectable(uid) && h.cfg.Pool.AccountCanServe(uid, prefer) {
 				if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
 					if realm == "" || a.Realm() == realm {
 						return a, h.cfg.Pool.PreferredModel(uid, prefer), true
@@ -904,7 +904,7 @@ func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string, prefe
 					h.cfg.Pool.Release(uid)
 				}
 			}
-			// 粘住的号不可用（冷却/禁用/在途满/地区不符/不支持该模型）或优先账号可用但粘的是普通号 → 解绑，重新分配。
+			// 粘住的号不可用（冷却/禁用/在途满/地区不符/不支持该模型/已知余额<=0）或优先账号可用但粘的是普通号 → 解绑，重新分配。
 			h.cfg.Session.Unbind(sessKey)
 		}
 	}
