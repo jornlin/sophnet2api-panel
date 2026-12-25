@@ -253,6 +253,9 @@ func (s *Scheduler) RunBalanceRefreshPaced(pace Pace) BalanceRun {
 		}(acct)
 	}
 	wg.Wait()
+	if s.cfg.Pool != nil {
+		_ = s.cfg.Pool.SaveBalances()
+	}
 	s.lastBalanceAt.Store(time.Now().UnixMilli())
 	s.balanceDone()
 	run.ElapsedMs = time.Since(start).Milliseconds()

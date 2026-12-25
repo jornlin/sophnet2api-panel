@@ -72,6 +72,16 @@ type entry struct {
 	lastErrorAt  time.Time
 }
 
+// 选号策略（pool.selection_strategy）。
+const (
+	// StrategyLRU 最久未使用（默认）：在途最少 → 最久未用 → 随机，均衡轮转。
+	StrategyLRU = "lru"
+	// StrategyBalanceHigh 余额最多优先：在途最少 → 已知可用余额最多 → 最久未用 → 随机。
+	StrategyBalanceHigh = "balance_high"
+	// StrategyBalanceLow 余额最少优先（清尾款）：在途最少 → 已知可用余额最少（>0）→ 最久未用 → 随机。
+	StrategyBalanceLow = "balance_low"
+)
+
 // Limits 池的运行期参数（面板热改，见 ApplyLimits）。
 type Limits struct {
 	MaxInFlight        int
@@ -83,6 +93,12 @@ type Limits struct {
 	PlanCooldown       time.Duration
 	SoftCooldown       time.Duration
 	SoftCooldownMax    time.Duration
+	// SelectionStrategy 选号策略：lru / balance_high / balance_low。
+	SelectionStrategy string
+	// SkipEmptyBalance 余额保护：跳过已知（且未过期）API 可用余额 <= 0 的账号。
+	SkipEmptyBalance bool
+	// BalanceTTL 余额快照有效期，超过视为未知（不参与保护与余额排序）。
+	BalanceTTL time.Duration
 }
 
 // DefaultLimits 未配置时的兜底。
@@ -97,6 +113,9 @@ func DefaultLimits() Limits {
 		PlanCooldown:       12 * time.Hour,
 		SoftCooldown:       60 * time.Second,
 		SoftCooldownMax:    2 * time.Hour,
+		SelectionStrategy:  StrategyLRU,
+		SkipEmptyBalance:   true,
+		BalanceTTL:         30 * time.Minute,
 	}
 }
 
@@ -132,6 +151,19 @@ type modelsFile struct {
 	} `json:"accounts"`
 }
 
+// balanceSnap 某账号最近一次余额快照（只存选号需要的 API 可用余额 + 时间）。
+type balanceSnap struct {
+	usable float64
+	at     time.Time
+}
+
+type balancesFile struct {
+	Accounts map[string]struct {
+		Usable float64   `json:"usable"`
+		At     time.Time `json:"at"`
+	} `json:"accounts"`
+}
+
 // Pool 账号/Key 池。
 type Pool struct {
 	mu      sync.RWMutex
@@ -144,17 +176,24 @@ type Pool struct {
 	modelCaps map[string]*modelCap
 	// modelsMu 串行化能力缓存的落盘。
 	modelsMu sync.Mutex
+	// balanceFp 余额快照文件（同目录 balances.json，选号策略用）；balances 受 p.mu 保护。
+	balanceFp string
+	balances  map[string]balanceSnap
+	// balSaveMu 串行化余额快照落盘。
+	balSaveMu sync.Mutex
 	// saveMu 串行化 save：并发请求同时改状态时，旧快照不能覆盖新快照（否则丢优先标记/禁用态）。
 	saveMu sync.Mutex
 }
 
 // New 构建池；stateFp 非空时加载旧状态。
 func New(stateFp string) *Pool {
-	p := &Pool{byUID: map[string]*entry{}, stateFp: stateFp, lim: DefaultLimits(), modelCaps: map[string]*modelCap{}}
+	p := &Pool{byUID: map[string]*entry{}, stateFp: stateFp, lim: DefaultLimits(), modelCaps: map[string]*modelCap{}, balances: map[string]balanceSnap{}}
 	if stateFp != "" {
 		p.modelsFp = siblingPath(stateFp, "account_models.json")
+		p.balanceFp = siblingPath(stateFp, "balances.json")
 		p.load()
 		p.loadModels()
+		p.loadBalances()
 	}
 	return p
 }
@@ -176,6 +215,15 @@ func (p *Pool) nonce(n int64) int64 {
 
 // ApplyLimits 热改池参数。
 func (p *Pool) ApplyLimits(l Limits) {
+	switch strings.ToLower(strings.TrimSpace(l.SelectionStrategy)) {
+	case StrategyBalanceHigh, StrategyBalanceLow:
+		l.SelectionStrategy = strings.ToLower(strings.TrimSpace(l.SelectionStrategy))
+	default:
+		l.SelectionStrategy = StrategyLRU
+	}
+	if l.BalanceTTL <= 0 {
+		l.BalanceTTL = 30 * time.Minute
+	}
 	p.mu.Lock()
 	p.lim = l
 	p.mu.Unlock()
@@ -217,6 +265,7 @@ func (p *Pool) SyncToDir(auths []*auth.Auth) {
 		if !keep[uid] {
 			delete(p.byUID, uid)
 			delete(p.modelCaps, uid)
+			delete(p.balances, uid)
 		}
 	}
 	p.mu.Unlock()
@@ -233,6 +282,7 @@ func (p *Pool) Remove(uid string) (*auth.Auth, bool) {
 	}
 	delete(p.byUID, uid)
 	delete(p.modelCaps, uid)
+	delete(p.balances, uid)
 	p.mu.Unlock()
 	p.save()
 	return e.a, true
@@ -313,6 +363,19 @@ func (p *Pool) pickLockedReadForModels(tried map[string]bool, realm string, pref
 	if len(cands) == 0 {
 		return nil, ""
 	}
+	// 余额保护：已知（且未过期）API 可用余额 <= 0 的账号不参与选号（避免必 402 + 12h 冷却）。
+	// 若过滤后一个候选都不剩（全部已知为空 / 快照都过期），回退不过滤，交给上游裁决。
+	if p.lim.SkipEmptyBalance {
+		kept := make([]pickCand, 0, len(cands))
+		for _, c := range cands {
+			if p.balanceAllowedLocked(c.uid, now) {
+				kept = append(kept, c)
+			}
+		}
+		if len(kept) > 0 {
+			cands = kept
+		}
+	}
 	chosenModel := ""
 	if len(prefer) > 0 {
 		matched := make([]pickCand, 0, len(cands))
@@ -365,13 +428,38 @@ func (p *Pool) pickLockedReadForModels(tried map[string]bool, realm string, pref
 	if withKey := filter(cands, hasKey); len(withKey) > 0 {
 		cands = withKey
 	}
-	// 最小权重 (in-flight, 最近使用) 优先，同权重随机。
+	// 策略排序：在途最少固定为第一键（保证并发均衡），第二键由 pool.selection_strategy 决定：
+	//   lru          → 最久未使用（原行为）
+	//   balance_high → 已知余额最多优先
+	//   balance_low  → 已知余额最少优先（清尾款）
+	// 余额未知/快照过期排在已知余额之后；同分比 lastUsed，再相同随机。
 	best := cands[0]
-	score := func(c pickCand) (int, int64) { return c.e.inFlight, c.e.lastUsed.UnixNano() }
+	st := p.lim.SelectionStrategy
+	better := func(a, b pickCand) bool {
+		if a.e.inFlight != b.e.inFlight {
+			return a.e.inFlight < b.e.inFlight
+		}
+		if st == StrategyBalanceHigh || st == StrategyBalanceLow {
+			ba, oka := p.balanceUsableLocked(a.uid, now)
+			bb, okb := p.balanceUsableLocked(b.uid, now)
+			if oka != okb {
+				return oka
+			}
+			if oka && okb && ba != bb {
+				if st == StrategyBalanceHigh {
+					return ba > bb
+				}
+				return ba < bb
+			}
+		}
+		ta, tb := a.e.lastUsed.UnixNano(), b.e.lastUsed.UnixNano()
+		if ta != tb {
+			return ta < tb
+		}
+		return p.nonce(2) == 0
+	}
 	for _, c := range cands[1:] {
-		bi, bt := score(best)
-		ci, ct := score(c)
-		if ci < bi || (ci == bi && (ct < bt || (ct == bt && p.nonce(2) == 0))) {
+		if better(c, best) {
 			best = c
 		}
 	}
@@ -680,6 +768,9 @@ func (p *Pool) HasAvailablePriorityFor(tried map[string]bool, realm string, pref
 		if e.a == nil || e.a.APIKeyValue() == "" {
 			continue
 		}
+		if !p.balanceAllowedLocked(uid, now) {
+			continue
+		}
 		if realm != "" && e.a.Realm() != realm {
 			continue
 		}
@@ -815,6 +906,112 @@ func (p *Pool) load() {
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
 		e.successTotal, e.failTotal, e.lastSuccess = sa.SuccessTotal, sa.FailTotal, sa.LastSuccess
 	}
+}
+
+// SetBalance 记录某账号最新 API 可用余额快照（内存）。批量刷新结束后调用 SaveBalances 落盘。
+func (p *Pool) SetBalance(uid string, usable float64) {
+	uid = strings.TrimSpace(uid)
+	if uid == "" {
+		return
+	}
+	p.mu.Lock()
+	p.balances[uid] = balanceSnap{usable: usable, at: time.Now()}
+	p.mu.Unlock()
+}
+
+// BalanceUsable 返回某账号已知且未过期的 API 可用余额（供面板/测试查询）。
+func (p *Pool) BalanceUsable(uid string) (float64, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.balanceUsableLocked(uid, time.Now())
+}
+
+// balanceUsableLocked 调用方持 p.mu：余额快照存在且未超过 BalanceTTL 才返回 ok。
+func (p *Pool) balanceUsableLocked(uid string, now time.Time) (float64, bool) {
+	snap, ok := p.balances[uid]
+	if !ok {
+		return 0, false
+	}
+	if ttl := p.lim.BalanceTTL; ttl > 0 && now.Sub(snap.at) > ttl {
+		return 0, false
+	}
+	return snap.usable, true
+}
+
+// balanceAllowedLocked 调用方持 p.mu：余额保护判定（未启用 / 余额未知 / 快照过期 → 放行；
+// 已知且 <=0 → 排除）。
+func (p *Pool) balanceAllowedLocked(uid string, now time.Time) bool {
+	if !p.lim.SkipEmptyBalance {
+		return true
+	}
+	v, ok := p.balanceUsableLocked(uid, now)
+	if !ok {
+		return true
+	}
+	return v > 0
+}
+
+// AccountSelectable 账号是否通过余额保护（供 handler 的会话粘性/等待空位判断）。
+func (p *Pool) AccountSelectable(uid string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.balanceAllowedLocked(uid, time.Now())
+}
+
+// loadBalances 读取余额快照（balances.json）；不存在/损坏则从空开始。
+func (p *Pool) loadBalances() {
+	if p.balanceFp == "" {
+		return
+	}
+	raw, err := safefile.Read(p.balanceFp, nil)
+	if err != nil {
+		return
+	}
+	var bf balancesFile
+	if err := json.Unmarshal(raw, &bf); err != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for uid, e := range bf.Accounts {
+		if uid = strings.TrimSpace(uid); uid != "" {
+			p.balances[uid] = balanceSnap{usable: e.Usable, at: e.At}
+		}
+	}
+}
+
+// SaveBalances 把余额快照写盘（balances.json，原子替换；失败仅记日志）。
+func (p *Pool) SaveBalances() error {
+	if p.balanceFp == "" {
+		return nil
+	}
+	p.balSaveMu.Lock()
+	defer p.balSaveMu.Unlock()
+	p.mu.RLock()
+	bf := balancesFile{Accounts: make(map[string]struct {
+		Usable float64   `json:"usable"`
+		At     time.Time `json:"at"`
+	}, len(p.balances))}
+	for uid, snap := range p.balances {
+		bf.Accounts[uid] = struct {
+			Usable float64   `json:"usable"`
+			At     time.Time `json:"at"`
+		}{Usable: snap.usable, At: snap.at}
+	}
+	p.mu.RUnlock()
+	data, err := json.MarshalIndent(bf, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p.balanceFp)
+	if dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o700)
+	}
+	if err := safefile.WriteKeep(p.balanceFp, data, 0o600); err != nil {
+		log.Printf("WARN: 保存余额快照失败 %s: %v", p.balanceFp, err)
+		return err
+	}
+	return nil
 }
 
 // loadModels 读取账号模型能力缓存（account_models.json）；不存在/损坏则从空开始。

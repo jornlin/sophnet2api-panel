@@ -42,6 +42,9 @@ func limitsOf(c *Config) pool.Limits {
 		PlanCooldown:       c.PlanCreditDur,
 		SoftCooldown:       c.SoftRateDur,
 		SoftCooldownMax:    c.SoftRateMaxDur,
+		SelectionStrategy:  c.Pool.SelectionStrategy,
+		SkipEmptyBalance:   c.Pool.SkipEmptyBalance,
+		BalanceTTL:         c.BalanceTTLDur,
 	}
 }
 

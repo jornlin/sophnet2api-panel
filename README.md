@@ -121,12 +121,13 @@ docker compose up -d --build
 |---|---|---|
 | `listen` | `127.0.0.1:7867` | 监听地址（容器内用 `:7867`） |
 | `api_key` | `""` | `/v1/*` 与面板密钥；空 = 不鉴权（仅本机） |
-| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态；用量台账固定在 `state_file` 同目录的 `usage.json`；账号模型能力缓存在同目录的 `account_models.json` |
+| `auth_dir` / `state_file` | `./accounts` / `./data/state.json` | 账号目录与池状态；用量台账固定在 `state_file` 同目录的 `usage.json`；账号模型能力缓存在同目录的 `account_models.json`；余额快照在同目录的 `balances.json` |
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
 | `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 额度不足硬冷却、限流软冷却基数与封顶 |
 | `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却 `10m`，上限 `2h`）/ `degrade_threshold=5`（冷却 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权 |
+| `pool.selection_strategy` / `skip_empty_balance` / `balance_ttl` | `lru` / `true` / `30m` | 选号策略：`lru` 最久未使用（均衡轮转，默认）/ `balance_high` 余额最多优先 / `balance_low` 余额最少优先（清尾款）；`skip_empty_balance` 余额保护：已知且未过期的 API 可用余额 ≤ 0 的账号不参与选号（全部为空时回退不过滤）；`balance_ttl` 余额快照有效期（超过视为未知，不参与保护与余额排序） |
 | `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
 | `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
 | `schedule.balance_refresh_enabled` / `balance_refresh_minutes` | `true` / `5` | 周期刷新组织余额 |
@@ -159,7 +160,7 @@ docker compose up -d --build
 - **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；全账号汇总带 5 分钟服务端缓存（切页秒开，标题旁显示缓存时间），右上「刷新」按钮跳过缓存强制重拉；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
 - **余额看板**：顶部 6 张全局汇总卡（总可用余额/充值/赠送/本月费用/欠费/预警）、账号余额表（排序/搜索/分页，点击行打开单账号详情弹窗：额度构成（API 可用余额/充值/赠送/信控额度·锁定·范围/信控剩余/欠费/保证金）、数据看板 KPI、阈值设置、余额流水）、一键刷新全部余额（并发 4，全池约 10 秒）。**口径**：API 可用余额 = 上游 `currentBalance`（= 充值 + 赠送 + 信控额度 − 欠费）**扣除不可用于 API 的信控额度**；只有 `creditLimitScope=ALL` 且未锁定的信控可用于普通 API Key，`SOPHTEAM` / `SOPHTEAM_CODE` 的信控（新用户额度）仅限 SophTeam Agent/Code，普通 Key 调用会返回 402，不计入 API 可用余额；API 可用余额 **低于** 阈值时触发预警（默认阈值 1）；带 60s 缓存（`?refresh=1` 强制刷新，余额刷新后失效）
-- **系统设置**：分组可视化表单（服务器/上游/池与熔断/冷却/换号重试/模型路由/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、列表字段、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
+- **系统设置**：分组可视化表单（服务器/上游/池与熔断（含选号策略、余额保护）/冷却/换号重试/模型路由/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、列表字段、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
 - **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
 ---
@@ -305,6 +306,7 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - 流内 `{"error":…}` 不算成功
 - **模型不支持**（`model X is not supported` / `MODEL_NOT_SUPPORT` / `no deployment node exists` / `10011 ENTITY_NOT_FOUND`）：模型级/账号授权问题，不罚号，按宽预算换号；同时记入该账号的模型能力负反馈（下次选号跳过）。开启 `model_routing.prefer_highspeed` 时，若 highspeed 变体连续两次 not supported 则回落基础模型
 - **按模型能力选号**：每账号的可用模型清单来自 `GET /v1/models`（API Key 鉴权，周期探测 + 面板「实测账号模型」），能力未知的账号排在已知支持之后、用基础模型兜底；已知不支持所请求模型的账号直接跳过（全部跳过则回退为不看模型，交给上游裁决）
+- **选号顺序（完整）**：会话粘性命中 → 候选过滤（未试过/healthy/在途未满/余额保护）→ 模型能力分层 → 优先消耗 → 有 API Key → **选号策略**（在途最少为第一键；`lru` 比最久未用、`balance_high` 比可用余额最多、`balance_low` 比可用余额最少（>0），余额未知排最后）→ 随机平局。余额快照来自周期/手动刷新余额（`balances.json` 持久化，TTL 内有效）。会话粘性仍优先于策略；粘住的账号余额已知 ≤0 时会解绑重选
 - 请求记录/运行日志里可看到尝试次数与逐次尝试轨迹（`attempts` / `trail`），并可按 `retried=yes|no` 筛选
 - 优先消耗：账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可用的未试账号就继续轮转，不受固定预算截断
 - **验活口径**（`POST /panel/api/accounts/{uid}/verify`、`verify-all`）：直连上游发最小 `chat/completions`，不经网关换号路径、不计入用量；401 / `APIKEY_DISABLED` / `APIKEY_ERROR` / `API Key 已被禁用` / `当前组织已被停用` / `授权信息不正确` / `status:20012` / `status:20014` 等 → 自动禁用并写 `验活失败：HTTP <code>：<原因>`；402 / 余额不足、429、5xx、模型不支持、网络错误 → 只报失败不禁用

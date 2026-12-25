@@ -33,7 +33,10 @@
     "breaker_cooldown": "10m",
     "breaker_cooldown_max": "2h",
     "degrade_threshold": 5,
-    "degrade_cooldown": "10m"
+    "degrade_cooldown": "10m",
+    "selection_strategy": "lru",
+    "skip_empty_balance": true,
+    "balance_ttl": "30m"
   },
   "retry": {
     "max_rotate": 3,
@@ -43,7 +46,9 @@
   },
   "model_routing": {
     "prefer_highspeed": true,
-    "highspeed_models": ["DeepSeek-V4.1-Flash-1214"],
+    "highspeed_models": [
+      "DeepSeek-V4.1-Flash-1214"
+    ],
     "account_models_ttl_minutes": 60
   },
   "session_sticky": {

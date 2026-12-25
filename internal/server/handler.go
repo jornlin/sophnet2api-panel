@@ -870,6 +870,9 @@ func hasUntriedHealthyFor(p *pool.Pool, tried map[string]bool, realm string, pre
 		if tried[st.UID] || st.Disabled || st.Cooling {
 			continue
 		}
+		if !p.AccountSelectable(st.UID) {
+			continue
+		}
 		if realm != "" {
 			if a := p.AuthByUID(st.UID); a == nil || a.Realm() != realm {
 				continue
@@ -890,7 +893,8 @@ func (h *Handler) tryAcquire(tried map[string]bool, sessKey, realm string, prefe
 	defer acquireMu.Unlock()
 	prior := h.cfg.Pool.HasAvailablePriorityFor(tried, realm, prefer)
 	if sessKey != "" && h.cfg.Session != nil {
-		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) {
+		// 余额保护：粘住的号已知余额 <=0 时不能照用（会必吃 402），走下面的解绑重选。
+		if uid, ok := h.cfg.Session.Resolve(sessKey); ok && !tried[uid] && !(prior && !h.cfg.Pool.IsPriority(uid)) && h.cfg.Pool.AccountSelectable(uid) {
 			if h.cfg.Pool.AccountCanServe(uid, prefer) {
 				if a, ok := h.cfg.Pool.AcquireIfHealthy(uid); ok {
 					if realm == "" || a.Realm() == realm {

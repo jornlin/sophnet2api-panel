@@ -244,6 +244,9 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 			}(a, st)
 		}
 		wg.Wait()
+		if p.cfg.Pool != nil {
+			_ = p.cfg.Pool.SaveBalances()
+		}
 		p.dashCache.invalidate()
 	})
 	if err != nil {

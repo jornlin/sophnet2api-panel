@@ -2841,6 +2841,9 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) NoteBalance(uid string, b *sophnet.Balance) {
 	p.noteBalance(uid, b)
 	p.dashCache.invalidate()
+	if p.cfg.Pool != nil {
+		_ = p.cfg.Pool.SaveBalances()
+	}
 }
 
 // NoteBalanceBulk 批量/定时刷新时写入余额快照：不逐条失效看板缓存，整轮结束由调用方调用 InvalidateDashCache。
@@ -2865,6 +2868,10 @@ func (p *Panel) noteBalance(uid string, b *sophnet.Balance) {
 	usable := b.APIUsableBalance()
 	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
 	p.balanceMu.Unlock()
+	// 同时写入池的余额快照，供选号策略（余额最多/最少）与余额保护使用。
+	if p.cfg.Pool != nil {
+		p.cfg.Pool.SetBalance(uid, usable)
+	}
 }
 
 // ---------------------------------------------------------------------------

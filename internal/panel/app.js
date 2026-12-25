@@ -2824,6 +2824,9 @@ const CFG_SCHEMA = [
     { path: 'pool.breaker_cooldown_max', label: '熔断冷却封顶', type: 'duration', desc: '连续熔断时冷却时长指数退避的上限。' },
     { path: 'pool.degrade_threshold', label: '降权阈值', type: 'number', unit: '次', min: 1, max: 100, desc: '连续限流/降权达到该次数后进入冷却。' },
     { path: 'pool.degrade_cooldown', label: '降权冷却', type: 'duration', desc: '连续降权达到阈值后的冷却时长。' },
+    { path: 'pool.selection_strategy', label: '选号策略', type: 'select', options: [['lru', '最久未使用（均衡轮转，默认）'], ['balance_high', '余额最多优先'], ['balance_low', '余额最少优先（清尾款）']], desc: '在「在途最少、模型支持、优先消耗、有 API Key」之后决定选哪个账号：lru 选最久没用的；balance_high 选已知可用余额最多的；balance_low 选已知可用余额最少（>0）的。余额快照未知/过期的账号排在最后。' },
+    { path: 'pool.skip_empty_balance', label: '跳过余额不足账号', type: 'switch', desc: '余额保护：已知且未过期的 API 可用余额 ≤ 0 的账号不参与选号（避免必吃 402 + 12 小时冷却）；全部账号都为空时回退不过滤。' },
+    { path: 'pool.balance_ttl', label: '余额快照有效期', type: 'duration', desc: '余额快照超过该时长视为未知（不参与保护与余额排序），建议大于余额刷新间隔。' },
   ] },
   { key: 'cooldown', title: '冷却策略', desc: '额度不足与软限流时的冷却时长。', icon: 'clock', fields: [
     { path: 'cooldown.plan_credit', label: '额度不足冷却', type: 'duration', desc: '上游返回 plan_credit（额度不足）后该账号冷却多久。' },
@@ -3019,6 +3022,7 @@ function resetGroupDefaults(grpKey) {
     'upstream.timeout_seconds': 120, 'upstream.header_timeout_seconds': 120, 'upstream.idle_timeout_seconds': 300,
     'pool.max_in_flight': 3, 'pool.breaker_threshold': 3, 'pool.breaker_cooldown': '10m', 'pool.breaker_cooldown_max': '2h',
     'pool.degrade_threshold': 5, 'pool.degrade_cooldown': '10m',
+    'pool.selection_strategy': 'lru', 'pool.skip_empty_balance': true, 'pool.balance_ttl': '30m',
     'cooldown.plan_credit': '12h', 'cooldown.soft_rate': '10s', 'cooldown.soft_rate_max': '60s',
     'retry.max_rotate': 3, 'retry.busy_rotate': 6, 'retry.delay_ms': 250, 'retry.max_delay_ms': 2000,
     'model_routing.prefer_highspeed': true, 'model_routing.highspeed_models': ['DeepSeek-V4.1-Flash-1214'], 'model_routing.account_models_ttl_minutes': 60,

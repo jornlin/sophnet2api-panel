@@ -62,6 +62,13 @@ type Config struct {
 		BreakerCooldownMax string `json:"breaker_cooldown_max"`
 		DegradeThreshold   int    `json:"degrade_threshold"`
 		DegradeCooldown    string `json:"degrade_cooldown"`
+		// SelectionStrategy 选号策略：lru（最久未使用，默认）/ balance_high（余额最多优先）/
+		// balance_low（余额最少优先，清尾款）。
+		SelectionStrategy string `json:"selection_strategy"`
+		// SkipEmptyBalance 余额保护：跳过已知（未过期）API 可用余额 <= 0 的账号。
+		SkipEmptyBalance bool `json:"skip_empty_balance"`
+		// BalanceTTL 余额快照有效期（超过视为未知，不参与保护与余额排序）。
+		BalanceTTL string `json:"balance_ttl"`
 	} `json:"pool"`
 
 	// Retry 上游失败后的本地换号重试策略：
@@ -116,6 +123,7 @@ type Config struct {
 	SessionTTL          time.Duration `json:"-"`
 	SessionGCInterval   time.Duration `json:"-"`
 	BalanceRefreshInt   time.Duration `json:"-"`
+	BalanceTTLDur       time.Duration `json:"-"`
 }
 
 // Default 返回默认配置。
@@ -142,6 +150,9 @@ func Default() *Config {
 	c.Pool.BreakerCooldownMax = "2h"
 	c.Pool.DegradeThreshold = 5
 	c.Pool.DegradeCooldown = "10m"
+	c.Pool.SelectionStrategy = "lru"
+	c.Pool.SkipEmptyBalance = true
+	c.Pool.BalanceTTL = "30m"
 	c.Retry.MaxRotate = 3
 	c.Retry.BusyRotate = 6
 	c.Retry.DelayMs = 250
@@ -285,6 +296,23 @@ func (c *Config) normalize() error {
 	}
 	if c.DegradeCooldownDur, err = time.ParseDuration(c.Pool.DegradeCooldown); err != nil {
 		return fmt.Errorf("pool.degrade_cooldown: %w", err)
+	}
+	switch st := strings.ToLower(strings.TrimSpace(c.Pool.SelectionStrategy)); st {
+	case "", "lru":
+		c.Pool.SelectionStrategy = "lru"
+	case "balance_high", "balance_low":
+		c.Pool.SelectionStrategy = st
+	default:
+		return fmt.Errorf("pool.selection_strategy: %q 不是合法值（lru / balance_high / balance_low）", c.Pool.SelectionStrategy)
+	}
+	if c.Pool.BalanceTTL == "" {
+		c.Pool.BalanceTTL = "30m"
+	}
+	if c.BalanceTTLDur, err = time.ParseDuration(c.Pool.BalanceTTL); err != nil {
+		return fmt.Errorf("pool.balance_ttl: %w", err)
+	}
+	if c.BalanceTTLDur < time.Minute || c.BalanceTTLDur > 24*time.Hour {
+		return fmt.Errorf("pool.balance_ttl: %s 超出范围（1m ~ 24h）", c.Pool.BalanceTTL)
 	}
 	if c.SessionTTL, err = time.ParseDuration(c.SessionSticky.TTL); err != nil {
 		return fmt.Errorf("session_sticky.ttl: %w", err)
