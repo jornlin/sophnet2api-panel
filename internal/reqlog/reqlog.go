@@ -280,6 +280,13 @@ type archiveWriter struct {
 	path string
 	day  string
 	size int64
+
+	// readCache 归档读取的短期缓存（key 见 archiveReadKey）：每次请求记录查询都要
+	// 扫描 7 天 ~60MB 的 JSONL，约 0.8~1.1s。缓存 3 秒，翻页/筛选/连续切页命中即毫秒级。
+	rcMu   sync.Mutex
+	rcData []Event
+	rcKey  string
+	rcAt   time.Time
 }
 
 func newArchiveWriter(cfg Config) *archiveWriter {
@@ -542,6 +549,10 @@ func (w *archiveWriter) prune() {
 	}
 }
 
+// archiveReadTTL 归档读取缓存有效期：短 TTL 保证新请求很快可见（当前写入中的分片
+// 是异步刷盘的，本身就有 1s 级延迟），同时把 0.8~1.1s 的全量扫描降为毫秒级。
+const archiveReadTTL = 3 * time.Second
+
 func (w *archiveWriter) read(limit int, filter Filter) ([]Event, error) {
 	if !w.enabled() {
 		return nil, nil
@@ -552,6 +563,32 @@ func (w *archiveWriter) read(limit int, filter Filter) ([]Event, error) {
 	if limit > defaultReadMax {
 		limit = defaultReadMax
 	}
+	key := archiveReadKey(limit, filter)
+	w.rcMu.Lock()
+	if w.rcKey == key && time.Since(w.rcAt) < archiveReadTTL {
+		out := w.rcData
+		w.rcMu.Unlock()
+		return append([]Event(nil), out...), nil
+	}
+	w.rcMu.Unlock()
+	out, err := w.readSlow(limit, filter)
+	if err == nil {
+		w.rcMu.Lock()
+		w.rcKey, w.rcData, w.rcAt = key, append([]Event(nil), out...), time.Now()
+		w.rcMu.Unlock()
+	}
+	return out, err
+}
+
+// archiveReadKey 从 limit + filter 生成缓存键（结构化，无碰撞歧义）。
+func archiveReadKey(limit int, f Filter) string {
+	return fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%d|%d|%s",
+		limit, f.Outcome, f.Account, f.Model, f.ClientIP, f.UserAgent, f.Retried,
+		f.From.UnixNano(), f.To.UnixNano(), f.Raw)
+}
+
+// readSlow 实际扫归档：逐分片读文件 + 过滤 + 排序 + 取最近 limit 条（倒序）。
+func (w *archiveWriter) readSlow(limit int, filter Filter) ([]Event, error) {
 	entries, err := os.ReadDir(w.cfg.Dir)
 	if err != nil {
 		return nil, err

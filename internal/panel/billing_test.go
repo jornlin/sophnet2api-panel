@@ -60,3 +60,37 @@ func TestBillingAllOmitsDailySeries(t *testing.T) {
 		t.Fatalf("summary = %v", out.Summary)
 	}
 }
+
+// 缓存过期（TTL 已过但 sig 未变）时返回旧数据并后台刷新（stale-while-revalidate），
+// 不让 TTL 到期那一下的请求阻塞在 200+ 账号的上游聚合上。
+func TestCacheStaleWhileRevalidate(t *testing.T) {
+	c := &panelResourceCache{}
+	calls := 0
+	fetch := func() map[string]any {
+		calls++
+		time.Sleep(10 * time.Millisecond)
+		return map[string]any{"n": calls}
+	}
+	d, _, cached := c.get("sig", false, time.Minute, fetch)
+	if cached || d["n"] != 1 {
+		t.Fatalf("first get: cached=%v d=%v", cached, d)
+	}
+	// 过期后：返回旧数据（n=1）不阻塞，后台再刷一次（n=2）
+	d, _, ok, watcher := c.getStale("sig", 0, fetch)
+	if !ok || d["n"] != 1 {
+		t.Fatalf("stale get: ok=%v d=%v", ok, d)
+	}
+	if watcher == nil {
+		t.Fatal("expected background refresh")
+	}
+	<-watcher
+	// 有效期内再取：命中新数据
+	d, _, ok, w2 := c.getStale("sig", time.Minute, fetch)
+	if !ok || d["n"] != 2 || w2 != nil || calls != 2 {
+		t.Fatalf("after refresh: ok=%v d=%v w=%v calls=%d", ok, d, w2, calls)
+	}
+	// sig 变化：不返回旧数据
+	if _, _, ok, _ := c.getStale("other-sig", time.Minute, fetch); ok {
+		t.Fatal("sig change must not return stale data")
+	}
+}

@@ -1986,7 +1986,7 @@ type inviteAllRow struct {
 }
 
 // inviteCacheTTL 全局邀请/签到汇总缓存有效期。
-const inviteCacheTTL = 60 * time.Second
+const inviteCacheTTL = 5 * time.Minute
 
 // inviteAllConcurrency / dashboardConcurrency 全账号聚合并发上限（账户侧单次~0.2-0.5s；
 // 222 账号：并发 4 时 invite≈13s / dashboard≈26s，提到 16 后约 3~7s）。
@@ -2141,12 +2141,48 @@ func (p *Panel) fetchInviteAll() map[string]any {
 
 // panelResourceCache 全账号聚合接口的通用内存缓存（TTL + single-flight）。
 // sig 变化（账号增删/昵称变化）或 force=true 时重新拉取；并发请求只拉一次。
+// stale-while-revalidate：数据已过期但 sig 未变时，先返回旧数据，同时后台刷新一次，
+// 避免 TTL 到期那一刻的请求被全账号聚合拖住几秒；force=true（前端「刷新」按钮）仍同步等待。
 type panelResourceCache struct {
-	mu   sync.Mutex
-	data map[string]any
-	at   time.Time
-	sig  string
-	wait chan struct{}
+	mu      sync.Mutex
+	data    map[string]any
+	at      time.Time
+	sig     string
+	wait    chan struct{}
+	refresh chan struct{} // 后台刷新中（防重入）
+}
+
+// getStale 取缓存；过期时若 sig 未变则返回旧数据并触发后台刷新（后台返回后 watcher 收到通知）。
+// watcher 非 nil 表示后台刷新进行中，调用方可等它结束再取一次最新数据（force 刷新用不到）。
+func (c *panelResourceCache) getStale(sig string, ttl time.Duration, fetch func() map[string]any) (d map[string]any, at time.Time, ok bool, watcher chan struct{}) {
+	c.mu.Lock()
+	if c.data == nil || c.sig != sig {
+		c.mu.Unlock()
+		return nil, time.Time{}, false, nil
+	}
+	d, at = c.data, c.at
+	if time.Since(at) < ttl {
+		c.mu.Unlock()
+		return d, at, true, nil
+	}
+	// 过期但同一账号集合：返回旧数据 + 后台刷新
+	var w chan struct{}
+	if c.refresh != nil {
+		w = c.refresh
+	} else {
+		w = make(chan struct{})
+		c.refresh = w
+		go func() {
+			result := fetch()
+			c.mu.Lock()
+			c.data, c.at = result, time.Now()
+			c.refresh = nil
+			c.mu.Unlock()
+			close(w)
+		}()
+	}
+	c.mu.Unlock()
+	return d, at, true, w
 }
 
 // get 返回缓存数据（命中缓存时 ok=true）。force 强制刷新；sig 是当前账号签名。
@@ -2204,6 +2240,13 @@ func writeCachedJSON(w http.ResponseWriter, data map[string]any, at time.Time, c
 func (p *Panel) inviteAll(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
 	sig := p.invitePoolSig()
+	if !force {
+		if d, at, ok, watcher := p.inviteCache.getStale(sig, inviteCacheTTL, p.fetchInviteAll); ok {
+			_ = watcher
+			writeCachedJSON(w, d, at, true)
+			return
+		}
+	}
 	data, at, cached := p.inviteCache.get(sig, force, inviteCacheTTL, p.fetchInviteAll)
 	writeCachedJSON(w, data, at, cached)
 }
@@ -2402,9 +2445,9 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// billingCacheTTL 全账号区间账单缓存有效期（账单变化慢，5 分钟足够）。
+// billingCacheTTL 全账号区间账单缓存有效期（账单按天变化，10 分钟足够；手动刷新随时可绕过）。
 // 命中即秒开；?refresh=1 强制刷新（前端「刷新」按钮）。
-const billingCacheTTL = 5 * time.Minute
+const billingCacheTTL = 10 * time.Minute
 
 // billingConcurrency 全账号账单聚合并发数（账户侧单次约 0.15s，222 账号约 4s）。
 const billingConcurrency = 16
@@ -2424,9 +2467,15 @@ func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 	}
 	force := r.URL.Query().Get("refresh") == "1"
 	sig := p.invitePoolSig() + "|" + begin + "|" + end
-	data, at, cached := p.billingCache.get(sig, force, billingCacheTTL, func() map[string]any {
-		return p.fetchBillingAll(begin, end)
-	})
+	fetch := func() map[string]any { return p.fetchBillingAll(begin, end) }
+	if !force {
+		if d, at, ok, watcher := p.billingCache.getStale(sig, billingCacheTTL, fetch); ok {
+			_ = watcher
+			writeCachedJSON(w, d, at, true)
+			return
+		}
+	}
+	data, at, cached := p.billingCache.get(sig, force, billingCacheTTL, fetch)
 	writeCachedJSON(w, data, at, cached)
 }
 
@@ -2697,7 +2746,7 @@ func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
 
 // dashboard 汇总各账号的资源看板（账户侧 billing_board）。
 // dashCacheTTL 各账号 billing_board 看板缓存有效期（与余额刷新节奏对齐，余额刷新后失效）。
-const dashCacheTTL = 60 * time.Second
+const dashCacheTTL = 5 * time.Minute
 
 // fetchDashboard 并发拉全账号资源看板（账户侧 billing_board）。
 func (p *Panel) fetchDashboard() map[string]any {
@@ -2743,7 +2792,15 @@ func (p *Panel) fetchDashboard() map[string]any {
 // 带内存缓存（TTL 60s）+ single-flight；?refresh=1 强制刷新；余额刷新后缓存失效。
 func (p *Panel) dashboard(w http.ResponseWriter, r *http.Request) {
 	force := r.URL.Query().Get("refresh") == "1"
-	data, at, cached := p.dashCache.get(p.invitePoolSig(), force, dashCacheTTL, p.fetchDashboard)
+	sig := p.invitePoolSig()
+	if !force {
+		if d, at, ok, watcher := p.dashCache.getStale(sig, dashCacheTTL, p.fetchDashboard); ok {
+			_ = watcher
+			writeCachedJSON(w, d, at, true)
+			return
+		}
+	}
+	data, at, cached := p.dashCache.get(sig, force, dashCacheTTL, p.fetchDashboard)
 	writeCachedJSON(w, data, at, cached)
 }
 

@@ -155,11 +155,11 @@ docker compose up -d --build
   - **资料**：账号密码（保存/查看/复制/清除/修改密码——调上游 `/api/sys/user/me/password` 并保存新密码）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）。目录来源 = 管理面定价目录 + 公开能力信息 + 推理域 `GET /v1/models` 补缺（新上线模型/变体如 `deepseek-v4.1-flash-1214-highspeed` 优先出现在 `/v1/models`，定价目录可能滞后）：缺失条目价格显示「未定价」、`variant_of` 标出基础模型并继承其上下文/模态/推理能力；「支持账号」列来自「实测账号模型」按钮逐账号探测 `GET /v1/models` 的能力矩阵（也可由系统设置里的周期探测刷新）
-- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；服务端 60s 缓存（`?refresh=1` 强制刷新）；前端进页面优先渲染浏览器本地缓存（localStorage）或内存数据，不自动拉取（全账号聚合 200+ 账号较慢），点「刷新数据」强制刷新全量；签到/领取/提现/兑换等操作后自动刷新；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
+- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；服务端 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）；前端进页面优先渲染浏览器本地缓存（localStorage）或内存数据，不自动拉取（全账号聚合 200+ 账号较慢），点「刷新数据」强制刷新全量；签到/领取/提现/兑换等操作后自动刷新；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
-- **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；全账号聚合较慢（200+ 账号 × 上游约 4s），所以**进页面立即渲染骨架并优先用浏览器本地缓存（localStorage，按日期区间保存，最多 8 个区间）秒开**，没有缓存才等待接口；要最新数据点右上「刷新」按钮（跳过服务端 5 分钟缓存强制重拉，按钮显示「刷新中…」不阻塞旧数据）；标题旁显示「本地缓存 · 保存于…」/「缓存 HH:mm」/「更新于 HH:mm」；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
-- **余额看板**：顶部 6 张全局汇总卡（总可用余额/充值/赠送/本月费用/欠费/预警）、账号余额表（排序/搜索/分页，点击行打开单账号详情弹窗：额度构成（API 可用余额/充值/赠送/信控额度·锁定·范围/信控剩余/欠费/保证金）、数据看板 KPI、阈值设置、余额流水）、一键刷新全部余额（并发 4，全池约 10 秒）。进页面立即渲染骨架并优先浏览器本地缓存（localStorage）秒开（不自动请求），点「刷新」才重新拉取余额+数据看板（按钮显示「刷新中…」，保留旧数据不阻塞）；「同步全部账号余额」后刷新余额表不会强制清掉数据看板缓存。**口径**：API 可用余额 = 上游 `currentBalance`（= 充值 + 赠送 + 信控额度 − 欠费）**扣除不可用于 API 的信控额度**；只有 `creditLimitScope=ALL` 且未锁定的信控可用于普通 API Key，`SOPHTEAM` / `SOPHTEAM_CODE` 的信控（新用户额度）仅限 SophTeam Agent/Code，普通 Key 调用会返回 402，不计入 API 可用余额；API 可用余额 **低于** 阈值时触发预警（默认阈值 1）；带 60s 缓存（`?refresh=1` 强制刷新，余额刷新后失效）
+- **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；全账号聚合较慢（200+ 账号 × 上游约 4s），所以**进页面立即渲染骨架并优先用浏览器本地缓存（localStorage，按日期区间保存，最多 8 个区间）秒开**，没有缓存才等待接口；要最新数据点右上「刷新」按钮（跳过服务端 10 分钟缓存强制重拉，按钮显示「刷新中…」不阻塞旧数据）；标题旁显示「本地缓存 · 保存于…」/「缓存 HH:mm」/「更新于 HH:mm」；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
+- **余额看板**：顶部 6 张全局汇总卡（总可用余额/充值/赠送/本月费用/欠费/预警）、账号余额表（排序/搜索/分页，点击行打开单账号详情弹窗：额度构成（API 可用余额/充值/赠送/信控额度·锁定·范围/信控剩余/欠费/保证金）、数据看板 KPI、阈值设置、余额流水）、一键刷新全部余额（并发 4，全池约 10 秒）。进页面立即渲染骨架并优先浏览器本地缓存（localStorage）秒开（不自动请求），点「刷新」才重新拉取余额+数据看板（按钮显示「刷新中…」，保留旧数据不阻塞）；「同步全部账号余额」后刷新余额表不会强制清掉数据看板缓存。**口径**：API 可用余额 = 上游 `currentBalance`（= 充值 + 赠送 + 信控额度 − 欠费）**扣除不可用于 API 的信控额度**；只有 `creditLimitScope=ALL` 且未锁定的信控可用于普通 API Key，`SOPHTEAM` / `SOPHTEAM_CODE` 的信控（新用户额度）仅限 SophTeam Agent/Code，普通 Key 调用会返回 402，不计入 API 可用余额；API 可用余额 **低于** 阈值时触发预警（默认阈值 1）；带 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）
 - **系统设置**：分组可视化表单（服务器/上游/池与熔断（含选号策略、余额保护）/冷却/换号重试/模型路由/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、列表字段、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
 - **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
@@ -191,7 +191,7 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/checkin/withdraw` | Token 提现到余额 |
 | GET | `/panel/api/accounts/{uid}/checkin/transactions?page=&size=` | Token 流水 |
 | POST | `/panel/api/accounts/{uid}/reward/exchange` | 奖励金兑换（`{amount, type:balance|prepaid-card}`） |
-| GET | `/panel/api/invite` | 全账号邀请 + 签到汇总（每账号行的邀请统计/签到状态/可提现 Token/可领取任务/可兑换奖励金 + 顶层合计）；带 60s 缓存，`?refresh=1` 强制刷新 |
+| GET | `/panel/api/invite` | 全账号邀请 + 签到汇总（每账号行的邀请统计/签到状态/可提现 Token/可领取任务/可兑换奖励金 + 顶层合计）；带 5 分钟缓存（过期先返回旧数据并后台刷新，`?refresh=1` 强制同步刷新） |
 | POST | `/panel/api/checkin/do-all` | 批量签到（已签到账号跳过；异步：返回 `{ok,task_id,total,kind}`） |
 | POST | `/panel/api/checkin/task/claim-all` | 批量领取可领取的每日任务奖励（异步：返回 `{ok,task_id,total,kind}`） |
 | POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（无可提现账号跳过；异步同上） |
@@ -200,7 +200,7 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/deactivate` | 注销账号（需 `{confirm:true}`） |
 | POST | `/panel/api/accounts/{uid}/restore` | 恢复已注销账号 |
 | GET | `/panel/api/accounts/{uid}/billing` | 月度账单（`?begin=&end=`；同时返回 `projects` 项目维度日序列） |
-| GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 顶层合计；不含日序列，日序列在单账号 `/accounts/{uid}/billing`；账号间并发 16、带 5 分钟内存缓存，`?refresh=1` 强制刷新；响应附带 `cached` / `cached_at`） |
+| GET | `/panel/api/billing` | 全账号区间账单汇总（`?begin=&end=`；每账号 cost/estimate/tokens/projects + 顶层合计；不含日序列，日序列在单账号 `/accounts/{uid}/billing`；账号间并发 16、带 10 分钟内存缓存（过期先返回旧数据并后台刷新），`?refresh=1` 强制同步刷新；响应附带 `cached` / `cached_at`） |
 | POST | `/panel/api/accounts/{uid}/refresh` | 续期（refreshToken） |
 | POST | `/panel/api/accounts/{uid}/disable` | 禁用账号（写原因「面板手动禁用」，网关不再调度） |
 | POST | `/panel/api/accounts/{uid}/enable` | 启用账号（清禁用/原因/冷却） |
@@ -222,12 +222,12 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/threshold` | 设置余额提醒阈值 |
 | POST | `/panel/api/balance` | 刷新全池余额（异步任务，返回 `{ok,task_id,total,kind}`；进度查 `/panel/api/batch/progress?id=`） |
 | GET | `/panel/api/balance` | 余额快照 |
-| GET | `/panel/api/dashboard` | 账户侧数据看板（各账号 `billing_board`，带 60s 缓存，`?refresh=1` 强制刷新） |
+| GET | `/panel/api/dashboard` | 账户侧数据看板（各账号 `billing_board`，带 5 分钟缓存：过期先返回旧数据并后台刷新，`?refresh=1` 强制同步刷新；全账号聚合并发 16） |
 | GET | `/panel/api/models` | 模型目录（自动刷新；带 `variant_of` / `price_known` / `account_support`） |
 | POST | `/panel/api/models/probe` | 逐账号探测可用模型（`GET /v1/models`，异步批量任务，进度查 `/panel/api/batch/progress`；更新能力矩阵并把并集并入目录） |
 | POST | `/panel/api/accounts/{uid}/models/refresh` | 单账号刷新可用模型能力缓存 |
 | GET | `/panel/api/usage` | 本地用量台账（显示 ≈费用） |
-| GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/user_agent/retried/from/to` 筛选，`sort/order/page/limit` 排序分页；`retried=yes|no` 按是否发生换号重试筛选） |
+| GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/user_agent/retried/from/to` 筛选，`sort/order/page/limit` 排序分页；`retried=yes|no` 按是否发生换号重试筛选；归档读取带 3 秒短期缓存，翻页/筛选/切回秒开） |
 | GET | `/panel/api/logs` | 运行日志 |
 | GET/POST | `/panel/api/config` | 配置读写（热生效） |
 
