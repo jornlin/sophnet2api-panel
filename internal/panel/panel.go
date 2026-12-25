@@ -2401,10 +2401,14 @@ func (p *Panel) accountBilling(w http.ResponseWriter, r *http.Request) {
 // 命中即秒开；?refresh=1 强制刷新（前端「刷新」按钮）。
 const billingCacheTTL = 5 * time.Minute
 
+// billingConcurrency 全账号账单聚合并发数（账户侧单次约 0.15s，222 账号约 4s）。
+const billingConcurrency = 8
+
 // billingAll 全账号区间账单汇总：?begin=&end=（缺省上月同日~今天）。
-// 每个账号一条（cost/tokens/projects/days 日序列），顶层合计给页面顶部汇总卡。
-// 带内存缓存（TTL 5 分钟，按 begin|end 分键替换）+ 账号并发（sem=4）；
-// ?refresh=1 强制刷新。首次未命中时全池账号并发拉取（约 1~2s）。
+// 每个账号一条（cost/estimate/tokens/projects，不含日序列——列表页用不到，
+// 日序列在单账号 /accounts/{uid}/billing 里按需拉），顶层合计给页面顶部汇总卡。
+// 带内存缓存（TTL 5 分钟，按 begin|end 分键替换）+ 账号并发（billingConcurrency）；
+// ?refresh=1 强制刷新。前端另有 localStorage 缓存优先渲染，本接口刷新时仍会等上游。
 func (p *Panel) billingAll(w http.ResponseWriter, r *http.Request) {
 	begin := r.URL.Query().Get("begin")
 	end := r.URL.Query().Get("end")
@@ -2439,7 +2443,7 @@ func (p *Panel) fetchBillingAll(begin, end string) map[string]any {
 		b   *sophnet.Billing
 	}
 	out := make([]res, len(refs))
-	sem := make(chan struct{}, 4)
+	sem := make(chan struct{}, billingConcurrency)
 	var wg sync.WaitGroup
 	for i, rf := range refs {
 		i, rf := i, rf
@@ -2465,22 +2469,11 @@ func (p *Panel) fetchBillingAll(begin, end string) map[string]any {
 				return
 			}
 			row["cost"], row["estimate"], row["projects"] = b.CurrentMonthFee, b.EstimateMonthFee, len(b.Projects)
-			days := make([]map[string]any, 0, len(b.Dates))
 			var tk int64
-			for j, dt := range b.Dates {
-				var c float64
-				if j < len(b.TotalCost) {
-					c = b.TotalCost[j]
-				}
-				var t int64
-				if j < len(b.TotalToken) {
-					t = b.TotalToken[j]
-				}
+			for _, t := range b.TotalToken {
 				tk += t
-				days = append(days, map[string]any{"date": dt, "cost": c, "tokens": t})
 			}
 			row["tokens"] = tk
-			row["days"] = days
 			out[i] = res{row: row, b: b}
 		}()
 	}

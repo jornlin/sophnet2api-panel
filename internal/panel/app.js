@@ -2237,46 +2237,99 @@ function showReqDetail(key) {
 }
 
 /* ── 视图：月度账单 ───────────────────────────────────── */
+/* 月度账单页：全账号账单聚合很慢（200+ 账号 × 上游 ~0.15s，服务端并发 8 也要约 4 秒）。
+   所以页面先立刻渲染骨架，优先用浏览器本地缓存（localStorage，按区间存）秒开；
+   只有没有缓存时才等待接口；要拿最新数据点「刷新」按钮（强制跳过服务端缓存）。 */
+const BILL_CACHE_KEY = 's2a_billing_cache_v1';
+function billCacheAll() {
+  try { const o = JSON.parse(localStorage.getItem(BILL_CACHE_KEY) || '{}'); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch (e) { return {}; }
+}
+function billCacheGet(begin, end) {
+  const c = billCacheAll()[begin + '|' + end];
+  return (c && Array.isArray(c.rows)) ? c : null;
+}
+function billCachePut(begin, end, entry) {
+  try {
+    const all = billCacheAll();
+    all[begin + '|' + end] = entry;
+    const keys = Object.keys(all).sort((a, b) => (all[a].savedAt || 0) - (all[b].savedAt || 0));
+    while (keys.length > 8) delete all[keys.shift()];   // 只保留最近 8 个区间
+    localStorage.setItem(BILL_CACHE_KEY, JSON.stringify(all));
+  } catch (e) { /* 隐私模式 / 配额满：忽略，内存仍可用 */ }
+}
+function billStatsHTML(s, begin, end) {
+  if (!s) return `
+    ${statCard('区间费用合计', '—', '', begin + ' ~ ' + end, 'money')}
+    ${statCard('预测月末合计', '—', '', '', 'chart')}
+    ${statCard('区间 Tokens 合计', '—', '', '', 'pulse')}
+    ${statCard('项目数合计', '—', '', '', 'layers')}`;
+  return `
+    ${statCard('区间费用合计', fmtMoney(s.cost || 0), 'accent', begin + ' ~ ' + end, 'money')}
+    ${statCard('预测月末合计', fmtMoney(s.estimate || 0), '', (s.accounts || 0) + ' 个账号', 'chart')}
+    ${statCard('区间 Tokens 合计', fmtNum(s.tokens || 0), '', '', 'pulse')}
+    ${statCard('项目数合计', s.projects || 0, '', '', 'layers')}`;
+}
 async function viewBilling(root) {
-  const st = qs('billing', { begin: '', end: '', q: '', page: 1, size: 20, sort: 'cost', dir: 'desc', force: false });
+  const st = qs('billing', { begin: '', end: '', q: '', page: 1, size: 20, sort: 'cost', dir: 'desc' });
   const now = new Date();
   const ymEnd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
   if (!st.begin) st.begin = ymEnd.slice(0, 8) + '01';
   if (!st.end) st.end = ymEnd;
-  const force = !!st.force; st.force = false;
-  const [d, ov] = await Promise.all([
-    api('/panel/api/billing?begin=' + encodeURIComponent(st.begin) + '&end=' + encodeURIComponent(st.end) + (force ? '&refresh=1' : '')),
-    api('/panel/api/overview').catch(() => null),
-  ]);
-  if (ov) lastOverview = ov;
-  const accInfo = {}; ((ov && ov.accounts) || []).forEach(a => { accInfo[a.uid] = a; });
-  const rows = (d.accounts || []).map(r => {
-    const o = accInfo[r.uid];
-    return Object.assign({}, r, { name: (o && o.nickname && o.nickname !== r.uid) ? o.nickname : (r.nickname && r.nickname !== r.uid ? r.nickname : '') });
-  });
-  const s = d.summary || {};
-  const kw = (st.q || '').trim().toLowerCase();
-  const list = rows.filter(r => !kw || [r.uid, r.name].join(' ').toLowerCase().includes(kw));
-  const cols = [
+
+  let rows = [];
+  const makeCols = kw => [
     { key: 'uid', label: '账号', sortable: true, sortVal: r => (r.name || '') + r.uid, render: r => `<div><b>${hl(r.name || r.uid, kw)}</b></div>${r.name ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}` },
-    { key: 'cost', label: '区间费用（¥）', sortable: true, right: true, mono: true, render: r => r.error ? `<span class="tag bad">失败</span>` : `<b>${fmtMoney(r.cost)}</b>` },
-    { key: 'estimate', label: '预测月末（¥）', sortable: true, right: true, mono: true, render: r => r.error ? '—' : fmtMoney(r.estimate) },
-    { key: 'tokens', label: 'Tokens', sortable: true, right: true, mono: true, render: r => r.error ? '—' : fmtNum(r.tokens) },
-    { key: 'projects', label: '项目数', sortable: true, right: true, mono: true, render: r => r.error ? '—' : (r.projects || 0) },
+    { key: 'cost', label: '区间费用（¥）', sortable: true, right: true, mono: true, sortVal: r => r.error ? -1 : (r.cost || 0), render: r => r.error ? `<span class="tag bad" title="${esc(r.error)}">失败</span>` : `<b>${fmtMoney(r.cost)}</b>` },
+    { key: 'estimate', label: '预测月末（¥）', sortable: true, right: true, mono: true, sortVal: r => r.error ? -1 : (r.estimate || 0), render: r => r.error ? '—' : fmtMoney(r.estimate) },
+    { key: 'tokens', label: 'Tokens', sortable: true, right: true, mono: true, sortVal: r => r.error ? -1 : (r.tokens || 0), render: r => r.error ? '—' : fmtNum(r.tokens) },
+    { key: 'projects', label: '项目数', sortable: true, right: true, mono: true, sortVal: r => r.error ? -1 : (r.projects || 0), render: r => r.error ? '—' : (r.projects || 0) },
     { key: 'ops', label: '', right: true, render: r => `<button class="btn sec sm" data-act="bill-open" data-uid="${esc(r.uid)}">详情</button>` },
   ];
-  const ymdLabel = st.begin.slice(0, 7) === st.end.slice(0, 7) ? st.begin.slice(0, 7) : st.begin.slice(0, 7) + ' ~ ' + st.end.slice(0, 7);
+  const drawTable = () => {
+    const tb = $('billTable'); if (!tb) return;
+    const kw = (st.q || '').trim().toLowerCase();
+    const list = rows.filter(r => !kw || [r.uid, r.name].join(' ').toLowerCase().includes(kw));
+    tb.innerHTML = clientTable(list, makeCols(kw), st, kw, { empty: rows.length ? '无匹配账号' : '该区间无账单数据', rowClick: true, rowKey: 'uid' });
+    root._billDraw = drawTable;
+  };
+  const applyEntry = (entry, source) => {
+    rows = entry.rows || [];
+    $('billStats').innerHTML = billStatsHTML(entry.summary || {}, entry.begin || st.begin, entry.end || st.end);
+    drawTable();
+    const meta = $('billMeta');
+    if (meta) {
+      if (source === 'local') {
+        meta.innerHTML = `<span title="浏览器本地缓存；点「刷新」重新拉取全部账号账单">本地缓存 · ${esc(fmtTimeShort(entry.savedAt ? new Date(entry.savedAt).toISOString() : entry.at))}</span>`;
+      } else if (source === 'server-cached') {
+        meta.textContent = '缓存 ' + fmtTime(entry.at).slice(11, 16);
+      } else {
+        meta.textContent = '更新于 ' + fmtTime(entry.at).slice(11, 16);
+      }
+    }
+  };
+  const fetchBilling = async force => {
+    const q = '?begin=' + encodeURIComponent(st.begin) + '&end=' + encodeURIComponent(st.end) + (force ? '&refresh=1' : '');
+    const [d, ov] = await Promise.all([
+      api('/panel/api/billing' + q),
+      api('/panel/api/overview').catch(() => null),
+    ]);
+    if (ov) lastOverview = ov;
+    const accInfo = {}; ((ov && ov.accounts) || []).forEach(a => { accInfo[a.uid] = a; });
+    const rs = (d.accounts || []).map(r => {
+      const o = accInfo[r.uid];
+      const rn = r.nickname || '';
+      const name = (o && o.nickname && o.nickname !== r.uid) ? o.nickname : (rn && rn !== r.uid ? rn : '');
+      return { uid: r.uid, name, cost: r.cost, estimate: r.estimate, tokens: r.tokens, projects: r.projects, error: r.error || '' };
+    });
+    return { begin: d.begin || st.begin, end: d.end || st.end, at: d.cached_at || new Date().toISOString(), cached: !!d.cached, summary: d.summary || {}, rows: rs, savedAt: Date.now() };
+  };
+
   root.innerHTML = `
-    <div class="stats">
-      ${statCard('区间费用合计', fmtMoney(s.cost || 0), 'accent', d.begin + ' ~ ' + d.end, 'money')}
-      ${statCard('预测月末合计', fmtMoney(s.estimate || 0), '', s.accounts + ' 个账号', 'chart')}
-      ${statCard('区间 Tokens 合计', fmtNum(s.tokens || 0), '', '', 'pulse')}
-      ${statCard('项目数合计', s.projects || 0, '', '', 'layers')}
-    </div>
+    <div id="billStats">${billStatsHTML(null, st.begin, st.end)}</div>
     <div class="box">
       <header><h3>${S().bill}账号账单</h3><span class="grow"></span>
-        <span class="hint" id="billMeta">${d.cached_at ? (d.cached ? '缓存 ' : '更新于 ') + esc(fmtTime(d.cached_at).slice(11, 16)) : ''}</span>
-        <button class="btn sec sm" data-act="bill-reload" title="强制刷新（跳过 5 分钟缓存，重新向上游拉取全部账号账单）">${S().refresh}刷新</button>
+        <span class="hint" id="billMeta"></span>
+        <button class="btn sec sm" id="billReloadBtn" data-act="bill-reload" title="重新向上游拉取全部账号账单（跳过服务端 5 分钟缓存）">${S().refresh}刷新</button>
       </header>
       <div class="toolbar">
         <div class="search w-lg">${S().search}<input type="text" data-bill-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
@@ -2284,17 +2337,50 @@ async function viewBilling(root) {
         <span class="grow"></span>
         <button class="btn ghost sm" data-act="bill-clear-filters">清空筛选</button>
       </div>
-      <div id="billTable">${clientTable(list, cols, st, kw, { empty: '该区间无账单数据', rowClick: true, rowKey: 'uid' })}</div>
+      <div id="billTable"><div class="empty"><span class="spin"></span><span>正在拉取全部账号账单…</span></div></div>
     </div>`;
-  root._billDraw = () => {
-    const k2 = (st.q || '').trim().toLowerCase();
-    $('billTable').innerHTML = clientTable(rows.filter(r => !k2 || [r.uid, r.name].join(' ').toLowerCase().includes(k2)), cols, st, k2, { empty: '无匹配账号', rowClick: true, rowKey: 'uid' });
-  };
+  root._billDraw = drawTable;
   const bq = root.querySelector('[data-bill-q]');
-  if (bq) bq.addEventListener('input', () => { st.q = bq.value; st.page = 1; root._billDraw(); });
+  if (bq) bq.addEventListener('input', () => { st.q = bq.value; st.page = 1; if (root._billDraw) root._billDraw(); });
   $('billBegin').addEventListener('change', () => { st.begin = $('billBegin').value; st.page = 1; reloadCurrent(); });
   $('billEnd').addEventListener('change', () => { st.end = $('billEnd').value; st.page = 1; reloadCurrent(); });
-  void ymdLabel;
+
+  const gen = (root._billGen = (root._billGen || 0) + 1);
+  const loadData = async force => {
+    const btn = $('billReloadBtn');
+    const meta = $('billMeta');
+    if (force && btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>刷新中…'; }
+    if (force && meta) meta.textContent = '正在向上游拉取全部账号账单…';
+    try {
+      const entry = await fetchBilling(force);
+      if (currentView !== 'billing' || root._billGen !== gen) return;
+      billCachePut(st.begin, st.end, entry);
+      applyEntry(entry, entry.cached && !force ? 'server-cached' : 'fresh');
+      if (force) toast('账单已刷新', 'ok');
+    } catch (e) {
+      if (currentView !== 'billing' || root._billGen !== gen) return;
+      if (force) {
+        toast('刷新失败：' + (e.message || e), 'err');
+        if (meta) meta.textContent = '';
+      } else if ($('billTable')) {
+        $('billTable').innerHTML = `<div class="notice warn">${S().alert}<div>加载账单失败：${esc(e.message || String(e))}</div></div>`;
+        if (meta) meta.textContent = '';
+      }
+    } finally {
+      if (currentView === 'billing' && root._billGen === gen && btn) { btn.disabled = false; btn.innerHTML = S().refresh + '刷新'; }
+      root._billBusy = false;
+    }
+  };
+  root._billRefresh = async () => {
+    if (root._billBusy) return;
+    root._billBusy = true;
+    await loadData(true);
+  };
+
+  // 本地缓存优先：秒开；没有缓存才等接口。刷新一律手动点「刷新」。
+  const cached = billCacheGet(st.begin, st.end);
+  if (cached) applyEntry(cached, 'local');
+  else { root._billBusy = true; await loadData(false); }
 }
 
 // 单账号账单详情弹窗（按日趋势 + 近 12 月趋势 + 按项目 + 按日明细）。
@@ -3339,7 +3425,11 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
-  if (act === 'bill-reload') { QS.billing.force = true; toast('正在刷新账单（跳过缓存）…', ''); reloadCurrent(); return; }
+  if (act === 'bill-reload') {
+    const vr = document.querySelector('#viewRoot');
+    if (vr && vr._billRefresh) { await vr._billRefresh(); return; }
+    reloadCurrent(); return;
+  }
   if (act === 'bal-open') { openBalanceDetail(uid); return; }
   if (act === 'bal-threshold-set') {
     const inp = $('balThrInput');
