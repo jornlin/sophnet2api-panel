@@ -5,8 +5,6 @@
   "state_file": "./data/state.json",
   "default_model": "DeepSeek-Flash",
   "cooldown": {
-    "plan_credit": "12h",
-    "soft_rate": "10s",
     "soft_rate_max": "60s"
   },
   "schedule": {
@@ -31,7 +29,6 @@
     "max_in_flight": 3,
     "breaker_threshold": 3,
     "breaker_cooldown": "10m",
-    "breaker_cooldown_max": "2h",
     "degrade_threshold": 5,
     "degrade_cooldown": "10m",
     "selection_strategy": "lru",

@@ -33,18 +33,15 @@ var appVersion = "dev"
 // limitsOf 把配置翻成池参数。
 func limitsOf(c *Config) pool.Limits {
 	return pool.Limits{
-		MaxInFlight:        c.Pool.MaxInFlight,
-		BreakerThreshold:   c.Pool.BreakerThreshold,
-		BreakerCooldown:    c.BreakerCooldownDur,
-		BreakerCooldownMax: c.BreakerCooldownMaxD,
-		DegradeThreshold:   c.Pool.DegradeThreshold,
-		DegradeCooldown:    c.DegradeCooldownDur,
-		PlanCooldown:       c.PlanCreditDur,
-		SoftCooldown:       c.SoftRateDur,
-		SoftCooldownMax:    c.SoftRateMaxDur,
-		SelectionStrategy:  c.Pool.SelectionStrategy,
-		SkipEmptyBalance:   c.Pool.SkipEmptyBalance,
-		BalanceTTL:         c.BalanceTTLDur,
+		MaxInFlight:       c.Pool.MaxInFlight,
+		BreakerThreshold:  c.Pool.BreakerThreshold,
+		BreakerCooldown:   c.BreakerCooldownDur,
+		DegradeThreshold:  c.Pool.DegradeThreshold,
+		DegradeCooldown:   c.DegradeCooldownDur,
+		SoftCooldownMax:   c.SoftRateMaxDur,
+		SelectionStrategy: c.Pool.SelectionStrategy,
+		SkipEmptyBalance:  c.Pool.SkipEmptyBalance,
+		BalanceTTL:        c.BalanceTTLDur,
 	}
 }
 

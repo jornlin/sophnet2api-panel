@@ -78,9 +78,6 @@ type entry struct {
 	cdKind  string
 	// cdStart 本次冷却开始时间（用于半开探测窗口判定）。
 	cdStart time.Time
-	// halfOpen 半开探测标记：冷却期间等到探测窗口后放开一次试探（选号优先挑它）。
-	// 试探成功 → NoteSuccess 清零恢复；失败 → 继续按阶梯递增冷却。
-	halfOpen bool
 }
 
 // 选号策略（pool.selection_strategy）。
@@ -95,15 +92,14 @@ const (
 
 // Limits 池的运行期参数（面板热改，见 ApplyLimits）。
 type Limits struct {
-	MaxInFlight        int
-	BreakerThreshold   int
-	BreakerCooldown    time.Duration
-	BreakerCooldownMax time.Duration
-	DegradeThreshold   int
-	DegradeCooldown    time.Duration
-	PlanCooldown       time.Duration
-	SoftCooldown       time.Duration
-	SoftCooldownMax    time.Duration
+	MaxInFlight      int
+	BreakerThreshold int
+	// BreakerCooldown 熔断的基数冷却（首次熔断至少冷却这么久，阶梯取更大者）。
+	BreakerCooldown  time.Duration
+	DegradeThreshold int
+	DegradeCooldown  time.Duration
+	// SoftCooldownMax 软冷却（429）单次封顶（阶梯按 15s→…→12h 递增，超过封顶按封顶算）。
+	SoftCooldownMax time.Duration
 	// SelectionStrategy 选号策略：lru / balance_high / balance_low。
 	SelectionStrategy string
 	// SkipEmptyBalance 余额保护：跳过已知（且未过期）API 可用余额 <= 0 的账号。
@@ -115,18 +111,15 @@ type Limits struct {
 // DefaultLimits 未配置时的兜底。
 func DefaultLimits() Limits {
 	return Limits{
-		MaxInFlight:        3,
-		BreakerThreshold:   3,
-		BreakerCooldown:    10 * time.Minute,
-		BreakerCooldownMax: 2 * time.Hour,
-		DegradeThreshold:   5,
-		DegradeCooldown:    10 * time.Minute,
-		PlanCooldown:       12 * time.Hour,
-		SoftCooldown:       60 * time.Second,
-		SoftCooldownMax:    2 * time.Hour,
-		SelectionStrategy:  StrategyLRU,
-		SkipEmptyBalance:   true,
-		BalanceTTL:         30 * time.Minute,
+		MaxInFlight:       3,
+		BreakerThreshold:  3,
+		BreakerCooldown:   10 * time.Minute,
+		DegradeThreshold:  5,
+		DegradeCooldown:   10 * time.Minute,
+		SoftCooldownMax:   2 * time.Hour,
+		SelectionStrategy: StrategyLRU,
+		SkipEmptyBalance:  true,
+		BalanceTTL:        30 * time.Minute,
 	}
 }
 
@@ -627,7 +620,7 @@ func (p *Pool) NoteSuccess(uid string) {
 		e.errCount, e.degradeCount, e.sessionDead = 0, 0, 0
 		// 成功请求 → 冷却阶梯清零（下次再失败从 15s 重新开始），冷却解除
 		e.cdLevel, e.cdKind = 0, ""
-		e.until, e.reason, e.halfOpen = time.Time{}, "", false
+		e.until, e.reason = time.Time{}, ""
 		e.lastError = ""
 		now := time.Now()
 		e.lastUsed = now
@@ -662,7 +655,6 @@ func (p *Pool) NoteError(uid string) {
 			e.cdLevel++
 			e.until = time.Now().Add(d)
 			e.cdStart = time.Now()
-			e.halfOpen = false
 			e.reason = "连续错误熔断"
 			e.errCount = 0
 		}
@@ -700,7 +692,6 @@ func (p *Pool) NoteDegrade(uid string) {
 			e.cdLevel++
 			e.until = time.Now().Add(d)
 			e.cdStart = time.Now()
-			e.halfOpen = false
 			e.reason = "连续失败降权"
 			e.degradeCount = 0
 		}
@@ -808,7 +799,6 @@ func (p *Pool) CooldownSoft(uid, reason string, retryAfter time.Duration) {
 			e.reason = reason
 		}
 		e.cdStart = time.Now()
-		e.halfOpen = false
 		e.lastErrorAt = time.Now()
 	}
 	p.mu.Unlock()
@@ -832,7 +822,6 @@ func (p *Pool) CooldownPlan(uid string) {
 			e.reason = "额度不足或服务不可用"
 		}
 		e.cdStart = time.Now()
-		e.halfOpen = false
 		e.lastErrorAt = time.Now()
 	}
 	p.mu.Unlock()
@@ -887,7 +876,7 @@ func (p *Pool) Enable(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.disabled, e.disabledWhy, e.until, e.reason = false, "", time.Time{}, ""
-		e.cdLevel, e.cdKind, e.halfOpen = 0, "", false
+		e.cdLevel, e.cdKind = 0, ""
 	}
 	p.mu.Unlock()
 	if ok {
@@ -962,7 +951,7 @@ func (p *Pool) ClearCooldown(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.until, e.reason = time.Time{}, ""
-		e.cdLevel, e.cdKind, e.halfOpen = 0, "", false
+		e.cdLevel, e.cdKind = 0, ""
 	}
 	p.mu.Unlock()
 	if ok {

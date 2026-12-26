@@ -25,10 +25,12 @@ type Config struct {
 	StateFile    string `json:"state_file"`    // "./data/state.json"
 	DefaultModel string `json:"default_model"` // 默认模型（目录里的实际模型名）
 
+	// Cooldown 冷却策略：额度不足（402）/ 软限流（429）按递增阶梯退避（见 pool.cooldownLadder），
+	// 这里只保留软冷却单次封顶；plan_credit / soft_rate 仅为兼容旧配置保留字段，不再参与计算。
 	Cooldown struct {
-		PlanCredit  string `json:"plan_credit"`   // 额度不足硬冷却
-		SoftRate    string `json:"soft_rate"`     // 软限流冷却基数
-		SoftRateMax string `json:"soft_rate_max"` // 软冷却封顶
+		PlanCredit  string `json:"plan_credit,omitempty"` // 兼容旧配置，已废弃（阶梯自动递增）
+		SoftRate    string `json:"soft_rate,omitempty"`   // 兼容旧配置，已废弃（阶梯自动递增）
+		SoftRateMax string `json:"soft_rate_max"`         // 软冷却单次封顶
 	} `json:"cooldown"`
 
 	Schedule struct {
@@ -56,10 +58,11 @@ type Config struct {
 	} `json:"upstream"`
 
 	Pool struct {
-		MaxInFlight        int    `json:"max_in_flight"`
-		BreakerThreshold   int    `json:"breaker_threshold"`
+		MaxInFlight      int `json:"max_in_flight"`
+		BreakerThreshold int `json:"breaker_threshold"`
+		// BreakerCooldownMax 兼容旧配置，已废弃（熔断按冷却阶梯递增，封顶 12h）。
+		BreakerCooldownMax string `json:"breaker_cooldown_max,omitempty"`
 		BreakerCooldown    string `json:"breaker_cooldown"`
-		BreakerCooldownMax string `json:"breaker_cooldown_max"`
 		DegradeThreshold   int    `json:"degrade_threshold"`
 		DegradeCooldown    string `json:"degrade_cooldown"`
 		// SelectionStrategy 选号策略：lru（最久未使用，默认）/ balance_high（余额最多优先）/
@@ -113,17 +116,14 @@ type Config struct {
 	} `json:"logging"`
 
 	// 解析后
-	PromptText          string        `json:"-"`
-	PlanCreditDur       time.Duration `json:"-"`
-	SoftRateDur         time.Duration `json:"-"`
-	SoftRateMaxDur      time.Duration `json:"-"`
-	BreakerCooldownDur  time.Duration `json:"-"`
-	BreakerCooldownMaxD time.Duration `json:"-"`
-	DegradeCooldownDur  time.Duration `json:"-"`
-	SessionTTL          time.Duration `json:"-"`
-	SessionGCInterval   time.Duration `json:"-"`
-	BalanceRefreshInt   time.Duration `json:"-"`
-	BalanceTTLDur       time.Duration `json:"-"`
+	PromptText         string        `json:"-"`
+	SoftRateMaxDur     time.Duration `json:"-"`
+	BreakerCooldownDur time.Duration `json:"-"`
+	DegradeCooldownDur time.Duration `json:"-"`
+	SessionTTL         time.Duration `json:"-"`
+	SessionGCInterval  time.Duration `json:"-"`
+	BalanceRefreshInt  time.Duration `json:"-"`
+	BalanceTTLDur      time.Duration `json:"-"`
 }
 
 // Default 返回默认配置。
@@ -134,8 +134,6 @@ func Default() *Config {
 		StateFile:    "./data/state.json",
 		DefaultModel: "DeepSeek-Flash",
 	}
-	c.Cooldown.PlanCredit = "12h"
-	c.Cooldown.SoftRate = "10s"
 	c.Cooldown.SoftRateMax = "60s"
 	c.Schedule.BalanceRefreshEnabled = true
 	c.Schedule.BalanceRefreshMinutes = 5
@@ -147,7 +145,6 @@ func Default() *Config {
 	c.Pool.MaxInFlight = 3
 	c.Pool.BreakerThreshold = 3
 	c.Pool.BreakerCooldown = "10m"
-	c.Pool.BreakerCooldownMax = "2h"
 	c.Pool.DegradeThreshold = 5
 	c.Pool.DegradeCooldown = "10m"
 	c.Pool.SelectionStrategy = "lru"
@@ -275,13 +272,7 @@ func envInt(name, v string, dst *int) {
 
 func (c *Config) normalize() error {
 	var err error
-	// 冷却
-	if c.PlanCreditDur, err = time.ParseDuration(c.Cooldown.PlanCredit); err != nil {
-		return fmt.Errorf("cooldown.plan_credit: %w", err)
-	}
-	if c.SoftRateDur, err = time.ParseDuration(c.Cooldown.SoftRate); err != nil {
-		return fmt.Errorf("cooldown.soft_rate: %w", err)
-	}
+	// 冷却阶梯由 pool 内置（15s→12h），这里只解析软冷却封顶与熔断/降权基数。
 	if c.Cooldown.SoftRateMax == "" {
 		c.Cooldown.SoftRateMax = "60s"
 	}
@@ -290,9 +281,6 @@ func (c *Config) normalize() error {
 	}
 	if c.BreakerCooldownDur, err = time.ParseDuration(c.Pool.BreakerCooldown); err != nil {
 		return fmt.Errorf("pool.breaker_cooldown: %w", err)
-	}
-	if c.BreakerCooldownMaxD, err = time.ParseDuration(c.Pool.BreakerCooldownMax); err != nil {
-		return fmt.Errorf("pool.breaker_cooldown_max: %w", err)
 	}
 	if c.DegradeCooldownDur, err = time.ParseDuration(c.Pool.DegradeCooldown); err != nil {
 		return fmt.Errorf("pool.degrade_cooldown: %w", err)

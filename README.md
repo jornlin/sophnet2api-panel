@@ -125,8 +125,8 @@ docker compose up -d --build
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
-| `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 冷却阶梯配置：连续冷却按递增阶梯退避（软冷却 15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h；额度不足 402 从 1m 起 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h），成功请求立即清零档位；`soft_rate_max` 仍限制软冷却单次上限。冷却中账号距冷却开始满「min(冷却/2, 2 分钟)」后会进入**半开探测**：无健康候选时放出来试一次，成功即恢复、失败继续阶梯递增。`plan_credit` 仅保留为兼容默认值 |
-| `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却 `10m`，上限 `2h`）/ `degrade_threshold=5`（冷却 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权 |
+| `cooldown.*` | `soft_rate_max=60s` | 冷却阶梯内置：连续冷却按递增阶梯退避（软冷却 15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h；额度不足 402 从 1m 起 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h），成功请求立即清零档位；`soft_rate_max` 限制软冷却单次上限。冷却中账号距冷却开始满「min(冷却/2, 2 分钟)」后会进入**半开探测**：无健康候选时放出来试一次，成功即恢复、失败继续阶梯递增 |
+| `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却基数 `10m`）/ `degrade_threshold=5`（冷却基数 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权（熔断/降权冷却同样按阶梯递增，封顶 12h；`breaker_cooldown`/`degrade_cooldown` 为基数下限） |
 | `pool.selection_strategy` / `skip_empty_balance` / `balance_ttl` | `lru` / `true` / `30m` | 选号策略：`lru` 最久未使用（均衡轮转，默认）/ `balance_high` 余额最多优先 / `balance_low` 余额最少优先（清尾款）；`skip_empty_balance` 余额保护：已知且未过期的 API 可用余额 ≤ 0 的账号不参与选号（全部为空时回退不过滤）；`balance_ttl` 余额快照有效期（超过视为未知，不参与保护与余额排序） |
 | `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
 | `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
