@@ -22,6 +22,7 @@ const (
 	ErrReasoningLoop                   // 思考链复读（模型侧问题）→ 中断且不罚号
 	ErrGateway                         // 502/504 网关超时 → 不罚号（基础预算换号）
 	ErrModelUnsupported                // 该账号不支持所请求的模型 → 换号/回落，不罚号
+	ErrAccountDead                     // 账号级失效（422 API Key已被禁用 / 当前组织已被停用 等）→ 立即禁用该账号 + 换号
 )
 
 // String 供日志与面板展示。
@@ -47,6 +48,8 @@ func (k ErrKind) String() string {
 		return "gateway"
 	case ErrModelUnsupported:
 		return "model_unsupported"
+	case ErrAccountDead:
+		return "account_dead"
 	default:
 		return "none"
 	}
@@ -174,6 +177,23 @@ func envelope403(raw string) bool {
 	return false
 }
 
+// accountDeadSignal 正文是否说明该账号/Key 已被上游停用（无法恢复）：
+// 422 {"error":{"code":"APIKEY_DISABLED","message":"API Key已被禁用"}}、
+// 422 「当前组织已被停用，请联系管理员」等。与 panel.verify 的判定口径一致。
+func accountDeadSignal(body string) bool {
+	lower := strings.ToLower(body)
+	if strings.Contains(lower, "apikey_disabled") || strings.Contains(lower, "apikey_error") ||
+		strings.Contains(lower, "api key已被禁用") || strings.Contains(lower, "api key 已被禁用") {
+		return true
+	}
+	for _, s := range []string{"当前组织已被停用", "组织已被停用", "组织已停用", "账号已被停用", "账号已停用"} {
+		if strings.Contains(lower, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // Classify 按 HTTP 状态与正文判定错误类别。
 func Classify(status int, body string) ErrKind {
 	lower := strings.ToLower(body)
@@ -186,6 +206,11 @@ func Classify(status int, body string) ErrKind {
 	}
 	if quotaSignal(lower) || status == 402 {
 		return ErrPlanLimit
+	}
+	// 账号级失效（422 API Key 被禁用 / 组织被停用）：必须先于通用 4xx 判，否则会被当 ErrClient
+	// 不罚号不禁用，死号会被反复选中（线上每天反复 422 消耗重试预算）。
+	if status == 422 && accountDeadSignal(body) {
+		return ErrAccountDead
 	}
 	if modelUnsupportedSignal(body) {
 		return ErrModelUnsupported
@@ -227,6 +252,9 @@ func classifyErrorText(raw string) ErrKind {
 	if quotaSignal(lower) {
 		return ErrPlanLimit
 	}
+	if accountDeadSignal(raw) {
+		return ErrAccountDead
+	}
 	if modelUnsupportedSignal(raw) {
 		return ErrModelUnsupported
 	}
@@ -262,6 +290,8 @@ func messageOf(kind ErrKind) string {
 		return "上游服务异常"
 	case ErrModelUnsupported:
 		return "当前账号不支持该模型"
+	case ErrAccountDead:
+		return "账号/API Key 已被上游停用"
 	}
 	return "上游拒绝了本次请求"
 }

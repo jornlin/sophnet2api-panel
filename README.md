@@ -301,7 +301,7 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
   上游繁忙类（429 / 5xx / 额度 / 凭证失效）用宽预算（`max_rotate + busy_rotate`，默认 3+6 次尝试）
 - 每次换号前做短退避：`retry.delay_ms`（默认 250ms）指数增长 + ±50% 随机抖动，封顶 `retry.max_delay_ms`（默认 2s）
 - 预算耗尽后把**最后一次上游错误**如实回给调用方（保留状态码与原文），不再一律伪装成 503
-- 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；402 / 额度不足 → 12h 计划冷却；
+- 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；**422 `API Key 已被禁用` / `当前组织已被停用` 等账号级失效 → 立即禁用该账号（原因「上游 422：API Key/组织已被停用」）并按宽预算换号**；402 / 额度不足 → 12h 计划冷却；
   429 → 软冷却退避；5xx / 网关超时 → 不罚号；其余 4xx / 业务错误 → 不罚号
 - 流内 `{"error":…}` 不算成功
 - **模型不支持**（`model X is not supported` / `MODEL_NOT_SUPPORT` / `no deployment node exists` / `10011 ENTITY_NOT_FOUND`）：模型级/账号授权问题，不罚号，按宽预算换号；同时记入该账号的模型能力负反馈（下次选号跳过）。开启 `model_routing.prefer_highspeed` 时，若 highspeed 变体连续两次 not supported 则回落基础模型

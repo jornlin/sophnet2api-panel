@@ -65,14 +65,16 @@ func (h *Handler) retryBudget(err error) int {
 // perAccountCatastrophic 错误是否属于「这个账号完了」：额度不足（会硬冷却）或凭证失效。
 // 账号一旦因这类错误冷却/禁用，本轮选号就不会再选它。
 func perAccountCatastrophic(err error) bool {
+	cat := func(k sophnet.ErrKind) bool {
+		return k == sophnet.ErrPlanLimit || k == sophnet.ErrSessionDead || k == sophnet.ErrAccountDead
+	}
 	var ue *sophnet.Error
 	if errors.As(err, &ue) {
-		return ue.Kind == sophnet.ErrPlanLimit || ue.Kind == sophnet.ErrSessionDead
+		return cat(ue.Kind)
 	}
 	var se *sophnet.StreamError
 	if errors.As(err, &se) {
-		k := se.Kind()
-		return k == sophnet.ErrPlanLimit || k == sophnet.ErrSessionDead
+		return cat(se.Kind())
 	}
 	return false
 }
@@ -82,7 +84,7 @@ func busyLike(err error) bool {
 	var ue *sophnet.Error
 	if errors.As(err, &ue) {
 		switch ue.Kind {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
 			return true
 		}
 		return false
@@ -90,7 +92,7 @@ func busyLike(err error) bool {
 	var se *sophnet.StreamError
 	if errors.As(err, &se) {
 		switch se.Kind() {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
 			return true
 		}
 	}

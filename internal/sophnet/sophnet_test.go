@@ -30,6 +30,9 @@ func TestClassify(t *testing.T) {
 		{"500", 500, `internal error`, ErrServer},
 		{"400", 400, `{"error":{"message":"bad param"}}`, ErrClient},
 		{"200", 200, `{}`, ErrNone},
+		{"422 apikey disabled", 422, `{"status":20014,"error":{"code":"APIKEY_DISABLED","message":"API Key已被禁用"}}`, ErrAccountDead},
+		{"422 org disabled", 422, `{"message":"当前组织已被停用，请联系管理员"}`, ErrAccountDead},
+		{"422 param", 422, `{"message":"参数不合法"}`, ErrClient},
 	}
 	for _, c := range cases {
 		if got := Classify(c.status, c.body); got != c.want {

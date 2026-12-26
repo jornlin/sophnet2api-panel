@@ -1084,6 +1084,11 @@ func (h *Handler) noteFailure(uid string, kind sophnet.ErrKind, retryAfterSecs i
 		h.cfg.Pool.CooldownSoft(uid, "429 rate limit", time.Duration(retryAfterSecs)*time.Second)
 	case sophnet.ErrSessionDead:
 		h.cfg.Pool.NoteSessionDead(uid)
+	case sophnet.ErrAccountDead:
+		// 账号级失效（422 API Key 已被禁用 / 当前组织已被停用）：该号已彻底不可用，
+		// 直接禁用并写明原因，避免之后每次请求还选中它（原行为当 ErrClient 不罚号，
+		// 死号被反复选中，每次吃 422 再消耗重试预算）。
+		h.cfg.Pool.Disable(uid, "上游 422：API Key/组织已被停用")
 	case sophnet.ErrServer:
 		// 上游 5xx 是服务端/模型侧故障（实测 503 毫秒级返回、同一账号随后照常成功），
 		// 与账号健康无关。罚号只会把整池推向熔断——上游抖一轮，面板所有号一起「冷却」，
