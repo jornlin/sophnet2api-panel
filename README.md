@@ -125,7 +125,7 @@ docker compose up -d --build
 | `default_model` | `DeepSeek-Flash` | 请求缺 model（或写 `auto`）时用 |
 | `upstream.llm_base` / `manage_base` / `account_base` | 内置常量 | 推理 / 管理面 / 账户侧基址 |
 | `upstream.timeout_seconds` / `header_timeout_seconds` / `idle_timeout_seconds` | `120/120/300` | 超时 |
-| `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 额度不足硬冷却、限流软冷却基数与封顶 |
+| `cooldown.*` | `plan_credit=12h` / `soft_rate=10s` / `soft_rate_max=60s` | 冷却阶梯配置：连续冷却按递增阶梯退避（软冷却 15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h；额度不足 402 从 1m 起 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h），成功请求立即清零档位；`soft_rate_max` 仍限制软冷却单次上限。冷却中账号距冷却开始满「min(冷却/2, 2 分钟)」后会进入**半开探测**：无健康候选时放出来试一次，成功即恢复、失败继续阶梯递增。`plan_credit` 仅保留为兼容默认值 |
 | `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却 `10m`，上限 `2h`）/ `degrade_threshold=5`（冷却 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权 |
 | `pool.selection_strategy` / `skip_empty_balance` / `balance_ttl` | `lru` / `true` / `30m` | 选号策略：`lru` 最久未使用（均衡轮转，默认）/ `balance_high` 余额最多优先 / `balance_low` 余额最少优先（清尾款）；`skip_empty_balance` 余额保护：已知且未过期的 API 可用余额 ≤ 0 的账号不参与选号（全部为空时回退不过滤）；`balance_ttl` 余额快照有效期（超过视为未知，不参与保护与余额排序） |
 | `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
@@ -301,8 +301,8 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
   上游繁忙类（429 / 5xx / 额度 / 凭证失效）用宽预算（`max_rotate + busy_rotate`，默认 3+6 次尝试）
 - 每次换号前做短退避：`retry.delay_ms`（默认 250ms）指数增长 + ±50% 随机抖动，封顶 `retry.max_delay_ms`（默认 2s）
 - 预算耗尽后把**最后一次上游错误**如实回给调用方（保留状态码与原文），不再一律伪装成 503
-- 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；**422 `API Key 已被禁用` / `当前组织已被停用` 等账号级失效 → 立即禁用该账号（原因「上游 422：API Key/组织已被停用」）并按宽预算换号**；402 / 额度不足 → 12h 计划冷却；
-  429 → 软冷却退避；5xx / 网关超时 → 不罚号；其余 4xx / 业务错误 → 不罚号
+- 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；**422 `API Key 已被禁用` / `当前组织已被停用` 等账号级失效 → 立即禁用该账号（原因「上游 422：API Key/组织已被停用」）并按宽预算换号**；402 / 额度不足 → 计划冷却（阶梯递增 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h，成功清零）；
+  429 → 软冷却（阶梯递增 15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h，成功清零）；5xx / 网关超时 → 不罚号；其余 4xx / 业务错误 → 不罚号；冷却中账号满探测窗口后无健康账号时自动**半开探测**（成功即恢复，失败继续退避）
 - 流内 `{"error":…}` 不算成功
 - **模型不支持**（`model X is not supported` / `MODEL_NOT_SUPPORT` / `no deployment node exists` / `10011 ENTITY_NOT_FOUND`）：模型级/账号授权问题，不罚号，按宽预算换号；同时记入该账号的模型能力负反馈（下次选号跳过）。开启 `model_routing.prefer_highspeed` 时，若 highspeed 变体连续两次 not supported 则回落基础模型
 - **按模型能力选号**：每账号的可用模型清单来自 `GET /v1/models`（API Key 鉴权，周期探测 + 面板「实测账号模型」），能力未知的账号排在已知支持之后、用基础模型兜底；已知不支持所请求模型的账号直接跳过（全部跳过则回退为不看模型，交给上游裁决）

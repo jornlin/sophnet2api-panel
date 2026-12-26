@@ -51,6 +51,8 @@ type Status struct {
 	// ModelsCount / ModelsAt：账号可用模型数（来自上游 /v1/models 能力探测）与探测时间。
 	ModelsCount int    `json:"models_count,omitempty"`
 	ModelsAt    string `json:"models_at,omitempty"`
+	// CooldownLevel 连续冷却阶梯档位（1 = 15s，逐级递增）；成功后清零。
+	CooldownLevel int `json:"cooldown_level,omitempty"`
 }
 
 type entry struct {
@@ -70,6 +72,15 @@ type entry struct {
 	lastUsed     time.Time
 	lastError    string
 	lastErrorAt  time.Time
+	// cdLevel 连续冷却阶梯档位（0 = 未处于冷却阶梯）；cdKind 冷却类型（plan/soft/breaker/degrade）；
+	// 同一类冷却连续触发时按阶梯逐级退避（15s→30s→1m→…→12h），成功请求后清零。
+	cdLevel int
+	cdKind  string
+	// cdStart 本次冷却开始时间（用于半开探测窗口判定）。
+	cdStart time.Time
+	// halfOpen 半开探测标记：冷却期间等到探测窗口后放开一次试探（选号优先挑它）。
+	// 试探成功 → NoteSuccess 清零恢复；失败 → 继续按阶梯递增冷却。
+	halfOpen bool
 }
 
 // 选号策略（pool.selection_strategy）。
@@ -127,6 +138,8 @@ type stateAccount struct {
 	Breaker      int       `json:"breaker_streak,omitempty"`
 	Degrade      int       `json:"degrade_count,omitempty"`
 	SessDead     int       `json:"session_dead_fails,omitempty"`
+	CDLevel      int       `json:"cd_level,omitempty"`
+	CDKind       string    `json:"cd_kind,omitempty"`
 	LastError    string    `json:"last_error,omitempty"`
 	LastErrorAt  time.Time `json:"last_error_at,omitempty"`
 	SuccessTotal int64     `json:"success_count,omitempty"`
@@ -309,6 +322,27 @@ func (e *entry) healthy(now time.Time) bool {
 	return true
 }
 
+// probeReady 冷却中账号是否已到半开探测窗口（未禁用、仍在冷却、距冷却开始已过半开判定窗口）。
+// 窗口 = min(本次冷却时长/2, 2 分钟)，最少 5 秒；用于「冷却太久其实已恢复」的主动摘除。
+func (e *entry) probeReady(now time.Time) bool {
+	if e.disabled || e.until.IsZero() || !now.Before(e.until) {
+		return false
+	}
+	start := e.cdStart
+	if start.IsZero() {
+		return false
+	}
+	full := e.until.Sub(start)
+	after := full / 2
+	if after > 2*time.Minute {
+		after = 2 * time.Minute
+	}
+	if after < 5*time.Second {
+		after = 5 * time.Second
+	}
+	return now.Sub(start) >= after
+}
+
 // pickLockedRealm 选池中可用凭证（调用方持写锁）：healthy → 未达在途上限 → 抽签。
 func (p *Pool) pickLockedRealm(tried map[string]bool, realm string) *entry {
 	e, _ := p.pickLockedRealmForModels(tried, realm, nil)
@@ -360,8 +394,27 @@ func (p *Pool) pickLockedReadForModels(tried map[string]bool, realm string, pref
 		}
 		cands = append(cands, pickCand{e: e, uid: uid})
 	}
+	// 半开探测：没有健康候选时，把「冷却中但已过探测窗口」的账号放出来试一次。
+	// 只挑一个（最近失败最久/档位最低优先），成功则 NoteSuccess 清零恢复，失败则阶梯继续递增。
 	if len(cands) == 0 {
-		return nil, ""
+		for uid, e := range p.byUID {
+			if tried != nil && tried[uid] {
+				continue
+			}
+			if realm != "" && e.a != nil && e.a.Realm() != realm {
+				continue
+			}
+			if !e.probeReady(now) {
+				continue
+			}
+			if p.lim.MaxInFlight > 0 && e.inFlight >= p.lim.MaxInFlight {
+				continue
+			}
+			cands = append(cands, pickCand{e: e, uid: uid})
+		}
+		if len(cands) == 0 {
+			return nil, ""
+		}
 	}
 	// 余额保护：已知（且未过期）API 可用余额 <= 0 的账号不参与选号（避免必 402 + 12h 冷却）。
 	// 若过滤后一个候选都不剩（全部已知为空 / 快照都过期），回退不过滤，交给上游裁决。
@@ -572,6 +625,9 @@ func (p *Pool) NoteSuccess(uid string) {
 	if e, ok := p.byUID[uid]; ok {
 		changed = e.errCount != 0 || e.degradeCount != 0 || e.sessionDead != 0
 		e.errCount, e.degradeCount, e.sessionDead = 0, 0, 0
+		// 成功请求 → 冷却阶梯清零（下次再失败从 15s 重新开始），冷却解除
+		e.cdLevel, e.cdKind = 0, ""
+		e.until, e.reason, e.halfOpen = time.Time{}, "", false
 		e.lastError = ""
 		now := time.Now()
 		e.lastUsed = now
@@ -595,8 +651,18 @@ func (p *Pool) NoteError(uid string) {
 		e.failTotal++
 		changed = true
 		if p.lim.BreakerThreshold > 0 && e.errCount >= p.lim.BreakerThreshold {
-			d := p.breakerCooldownLocked(e.errCount)
+			if e.cdKind != "breaker" {
+				e.cdKind, e.cdLevel = "breaker", 0
+			}
+			d := nextLadder(e.cdLevel)
+			// 保留旧的“连续熔断更久”语义：熔断自带基数（默认 10m），但不超过阶梯上限
+			if base := p.breakerBaseLocked(); d < base {
+				d = base
+			}
+			e.cdLevel++
 			e.until = time.Now().Add(d)
+			e.cdStart = time.Now()
+			e.halfOpen = false
 			e.reason = "连续错误熔断"
 			e.errCount = 0
 		}
@@ -607,22 +673,12 @@ func (p *Pool) NoteError(uid string) {
 	}
 }
 
-func (p *Pool) breakerCooldownLocked(streak int) time.Duration {
-	d := p.lim.BreakerCooldown
-	if d <= 0 {
-		d = 10 * time.Minute
+// breakerBaseLocked 熔断的基数冷却（配置 breaker_cooldown，默认 10m）。
+func (p *Pool) breakerBaseLocked() time.Duration {
+	if d := p.lim.BreakerCooldown; d > 0 {
+		return d
 	}
-	if streak > p.lim.BreakerThreshold {
-		steps := streak - p.lim.BreakerThreshold
-		if steps > 6 {
-			steps = 6
-		}
-		d <<= steps
-	}
-	if p.lim.BreakerCooldownMax > 0 && d > p.lim.BreakerCooldownMax {
-		d = p.lim.BreakerCooldownMax
-	}
-	return d
+	return 10 * time.Minute
 }
 
 // NoteDegrade 记一次不罚号错误（降权计数）。
@@ -634,7 +690,17 @@ func (p *Pool) NoteDegrade(uid string) {
 		e.lastErrorAt = time.Now()
 		changed = true
 		if p.lim.DegradeThreshold > 0 && e.degradeCount >= p.lim.DegradeThreshold {
-			e.until = time.Now().Add(p.lim.DegradeCooldown)
+			if e.cdKind != "degrade" {
+				e.cdKind, e.cdLevel = "degrade", 0
+			}
+			d := nextLadder(e.cdLevel)
+			if base := p.lim.DegradeCooldown; base > d {
+				d = base
+			}
+			e.cdLevel++
+			e.until = time.Now().Add(d)
+			e.cdStart = time.Now()
+			e.halfOpen = false
 			e.reason = "连续失败降权"
 			e.degradeCount = 0
 		}
@@ -678,28 +744,99 @@ const sessionDeadThreshold = 3
 // SessionDeadThreshold 返回失效阈值。
 func SessionDeadThreshold() int { return sessionDeadThreshold }
 
-// CooldownSoft 软冷却（429/限流）。
-func (p *Pool) CooldownSoft(uid, reason string, retryAfter time.Duration) {
-	d := p.lim.SoftCooldown
-	if d <= 0 {
-		d = 60 * time.Second
-	}
-	if retryAfter > d {
-		d = retryAfter
-	}
-	if p.lim.SoftCooldownMax > 0 && d > p.lim.SoftCooldownMax {
-		d = p.lim.SoftCooldownMax
-	}
-	p.setUntil(uid, d, reason)
+// cooldownLadder 连续冷却退避阶梯：15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h。
+// 同一账号同类冷却连续触发时逐级取下一档；成功请求（NoteSuccess）清零档位。
+// 超过阶梯长度后维持最后一档（12h）。
+var cooldownLadder = []time.Duration{
+	15 * time.Second, 30 * time.Second, time.Minute, 3 * time.Minute, 5 * time.Minute,
+	10 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 3 * time.Hour,
+	6 * time.Hour, 12 * time.Hour,
 }
 
-// CooldownPlan 额度不足冷却。
-func (p *Pool) CooldownPlan(uid string) {
-	d := p.lim.PlanCooldown
-	if d <= 0 {
-		d = 12 * time.Hour
+// CooldownLadder 返回连续冷却退避阶梯（面板展示/测试用）。
+func CooldownLadder() []time.Duration { return append([]time.Duration(nil), cooldownLadder...) }
+
+// nextLadder 取阶梯下一档（s=当前档位，0 表示首次冷却 → 返回 15s）。超出上限固定为最后一档。
+func nextLadder(s int) time.Duration {
+	if s < 0 {
+		s = 0
 	}
-	p.setUntil(uid, d, "额度不足或服务不可用")
+	if s >= len(cooldownLadder) {
+		s = len(cooldownLadder) - 1
+	}
+	return cooldownLadder[s]
+}
+
+// planLadder 计划额度（402）的阶梯：从 1m 起（额度不足不会 15 秒就好），上限 12h。
+var planLadder = []time.Duration{
+	time.Minute, 3 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute,
+	30 * time.Minute, time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour,
+}
+
+func nextPlanLadder(s int) time.Duration {
+	if s < 0 {
+		s = 0
+	}
+	if s >= len(planLadder) {
+		s = len(planLadder) - 1
+	}
+	return planLadder[s]
+}
+
+// CooldownSoft 软冷却（429/限流）：按阶梯递增（15s→30s→1m→…），尊重上游 Retry-After 下限，
+// 成功请求后由 NoteSuccess 清零档位。
+func (p *Pool) CooldownSoft(uid, reason string, retryAfter time.Duration) {
+	p.mu.Lock()
+	var d time.Duration
+	if e, ok := p.byUID[uid]; ok {
+		if e.cdKind != "soft" {
+			e.cdKind = "soft"
+			e.cdLevel = 0
+		}
+		d = nextLadder(e.cdLevel)
+		e.cdLevel++
+		// 上游明确给了更长的 Retry-After：至少尊重它
+		if retryAfter > d {
+			d = retryAfter
+		}
+		if p.lim.SoftCooldownMax > 0 && d > p.lim.SoftCooldownMax {
+			d = p.lim.SoftCooldownMax
+		}
+		until := time.Now().Add(d)
+		if e.until.Before(until) {
+			e.until = until
+			e.reason = reason
+		}
+		e.cdStart = time.Now()
+		e.halfOpen = false
+		e.lastErrorAt = time.Now()
+	}
+	p.mu.Unlock()
+	p.save()
+}
+
+// CooldownPlan 额度不足（402）冷却：按计划阶梯递增（1m→3m→…→12h），成功请求清零。
+func (p *Pool) CooldownPlan(uid string) {
+	p.mu.Lock()
+	var d time.Duration
+	if e, ok := p.byUID[uid]; ok {
+		if e.cdKind != "plan" {
+			e.cdKind = "plan"
+			e.cdLevel = 0
+		}
+		d = nextPlanLadder(e.cdLevel)
+		e.cdLevel++
+		until := time.Now().Add(d)
+		if e.until.Before(until) {
+			e.until = until
+			e.reason = "额度不足或服务不可用"
+		}
+		e.cdStart = time.Now()
+		e.halfOpen = false
+		e.lastErrorAt = time.Now()
+	}
+	p.mu.Unlock()
+	p.save()
 }
 
 func (p *Pool) setUntil(uid string, d time.Duration, reason string) {
@@ -714,6 +851,23 @@ func (p *Pool) setUntil(uid string, d time.Duration, reason string) {
 	}
 	p.mu.Unlock()
 	p.save()
+}
+
+// CooldownCandidates 返回当前处于冷却且已到期（until 已过 → 由选号自动回池）之外的
+// 「冷却中且到期时间较长/或到期待探测」的账号快照，供半开探测使用。
+// 这里只返回仍在冷却中的账号（disabled 的不算；它们要人工/验活处理）。
+func (p *Pool) CoolingList() []Status {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	now := time.Now()
+	out := make([]Status, 0)
+	for uid, e := range p.byUID {
+		if e.disabled || e.until.IsZero() || !now.Before(e.until) {
+			continue
+		}
+		out = append(out, p.statusOf(uid, e))
+	}
+	return out
 }
 
 // Disable 禁用账号。
@@ -733,6 +887,7 @@ func (p *Pool) Enable(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.disabled, e.disabledWhy, e.until, e.reason = false, "", time.Time{}, ""
+		e.cdLevel, e.cdKind, e.halfOpen = 0, "", false
 	}
 	p.mu.Unlock()
 	if ok {
@@ -807,6 +962,7 @@ func (p *Pool) ClearCooldown(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.until, e.reason = time.Time{}, ""
+		e.cdLevel, e.cdKind, e.halfOpen = 0, "", false
 	}
 	p.mu.Unlock()
 	if ok {
@@ -875,6 +1031,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 	if !e.lastErrorAt.IsZero() {
 		st.LastErrorAt = e.lastErrorAt.Format(time.RFC3339)
 	}
+	st.CooldownLevel = e.cdLevel
 	st.ModelsCount, st.ModelsAt = p.modelCapInfo(uid)
 	return st
 }
@@ -903,6 +1060,7 @@ func (p *Pool) load() {
 		e.disabled, e.disabledWhy, e.until, e.reason = sa.Disabled, sa.Reason, sa.Until, sa.Reason
 		e.priority = sa.Priority
 		e.errCount, e.degradeCount, e.sessionDead = sa.Breaker, sa.Degrade, sa.SessDead
+		e.cdLevel, e.cdKind = sa.CDLevel, sa.CDKind
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
 		e.successTotal, e.failTotal, e.lastSuccess = sa.SuccessTotal, sa.FailTotal, sa.LastSuccess
 	}
@@ -1217,6 +1375,7 @@ func (p *Pool) save() {
 			Disabled: e.disabled, Priority: e.priority, Reason: reasonOf(e), Until: e.until,
 			Breaker: e.errCount, Degrade: e.degradeCount, SessDead: e.sessionDead,
 			LastError: e.lastError, LastErrorAt: e.lastErrorAt,
+			CDLevel: e.cdLevel, CDKind: e.cdKind,
 			SuccessTotal: e.successTotal, FailTotal: e.failTotal, LastSuccess: e.lastSuccess,
 		}
 	}

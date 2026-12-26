@@ -812,8 +812,9 @@ function acctStatusTag(a) {
     return prio + `<span class="tag bad" title="${esc(why || '已禁用')}"><span class="p"></span>禁用${short ? ' · ' + esc(short) : ''}</span>`;
   }
   if (a.cooling) {
-    const tip = (a.reason || '冷却中') + (a.until ? ' · 至 ' + fmtTime(a.until) : '');
-    return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却</span>`;
+    const lv = a.cooldown_level ? `（第 ${a.cooldown_level} 档）` : '';
+    const tip = (a.reason || '冷却中') + lv + (a.until ? ' · 至 ' + fmtTime(a.until) : '');
+    return prio + `<span class="tag warn" title="${esc(tip)}"><span class="p"></span>冷却${a.cooldown_level ? ' ' + a.cooldown_level : ''}</span>`;
   }
   return prio + '<span class="tag ok"><span class="p"></span>可用</span>';
 }
@@ -968,7 +969,8 @@ function accBadges(a) {
   const out = [];
   if (a.cooling && a.until) {
     const left = fmtDur(a.until);
-    if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
+    const lv = a.cooldown_level ? ` · 第 ${a.cooldown_level} 档` : '';
+    if (left !== '已过期') out.push(`<span class="badge-mute" title="${esc(a.reason || '冷却中')}${lv} · 至 ${esc(fmtTime(a.until))}">冷却 ${esc(left)}</span>`);
   }
   if (a.err_count > 0) out.push(`<span class="badge-mute" title="连续错误计数，成功一次清零">连续错 ${a.err_count}</span>`);
   return out.length ? `<div class="subbadges">${out.join('')}</div>` : '';
