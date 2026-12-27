@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
@@ -37,6 +38,7 @@ func itoa(n int64) string {
 
 // 全账号汇总 + 批量签到/领取/提现/兑换。
 func TestInviteOverviewAndBatchOps(t *testing.T) {
+	var mu sync.Mutex
 	var doCalls []string
 	var claimKeys []string
 	var withdrawCalls []string
@@ -63,17 +65,24 @@ func TestInviteOverviewAndBatchOps(t *testing.T) {
 				w.Write([]byte(welfareFor("2", true, 0, taskDone)))
 			}
 		case "/api/sys/checkin/do":
+			mu.Lock()
 			doCalls = append(doCalls, uid)
+			mu.Unlock()
 			w.Write([]byte(`{"status":0,"result":{"totalReward":100000}}`))
 		case "/api/sys/checkin/task/claim":
+			mu.Lock()
 			claimKeys = append(claimKeys, uid+":"+r.URL.Query().Get("taskKey"))
+			mu.Unlock()
 			w.Write([]byte(`{"status":0,"result":{"ok":true}}`))
 		case "/api/sys/checkin/token/withdraw":
+			mu.Lock()
 			withdrawCalls = append(withdrawCalls, uid)
+			mu.Unlock()
 			w.Write([]byte(`{"status":0,"result":{"ok":true}}`))
 		case "/api/sys/user/exchange":
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
+			mu.Lock()
 			exchangeCalls++
 			if s, ok := in["exchangeType"].(string); ok {
 				exchangeTypes = append(exchangeTypes, s)
@@ -81,6 +90,7 @@ func TestInviteOverviewAndBatchOps(t *testing.T) {
 			if f, ok := in["exchangeAmount"].(float64); ok {
 				exchangeAmounts = append(exchangeAmounts, f)
 			}
+			mu.Unlock()
 			w.Write([]byte(`{"status":0,"result":{}}`))
 		case "/api/sys/user/invite/code":
 			w.Write([]byte(`{"status":0,"result":{"inviteCode":"CODE` + uid + `","inviteUrl":"https://www.sophnet.com?code=CODE` + uid + `"}}`))

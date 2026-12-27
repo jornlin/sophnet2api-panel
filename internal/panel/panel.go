@@ -36,6 +36,7 @@ type Config struct {
 	Upstream   *sophnet.Client
 	Scheduler  *scheduler.Scheduler
 	AuthDir    string
+	StateFile  string // 池状态文件路径（data/state.json）；签到状态存同目录 checkin_state.json
 	APIKey     string
 	Version    string
 	Logs       *Ring
@@ -77,6 +78,8 @@ type Panel struct {
 	billingCache panelResourceCache
 
 	batch *BatchManager
+	// checkin 当天签到/提现进度：批量签到、批量提现直接跳过已处理账号。
+	checkin *checkinDaily
 	// probeMu 串行化账号模型能力探测（手动批量 / 定时循环互斥）。
 	probeMu sync.Mutex
 }
@@ -93,6 +96,7 @@ func New(cfg Config) *Panel {
 		balanceAlert: map[string]bool{},
 		profileAt:    map[string]time.Time{},
 		batch:        newBatchManager(),
+		checkin:      newCheckinDaily(cfg.StateFile),
 	}
 	p.mux.HandleFunc("GET /panel/{$}", p.index)
 	p.mux.HandleFunc("GET /panel/app.js", p.appScript)
@@ -1851,6 +1855,7 @@ func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.observeCheckin(uid, d)
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -1882,6 +1887,9 @@ func (p *Panel) accountCheckinDo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	if p.checkin != nil {
+		p.checkin.MarkCheckedIn(a.UID)
+	}
 	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
@@ -1898,6 +1906,9 @@ func (p *Panel) accountCheckinClaim(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	if p.checkin != nil {
+		p.checkin.ClearWithdrawn(a.UID)
+	}
 	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
@@ -1912,6 +1923,9 @@ func (p *Panel) accountCheckinWithdraw(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
+	}
+	if p.checkin != nil {
+		p.checkin.MarkWithdrawn(a.UID)
 	}
 	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
@@ -2094,7 +2108,18 @@ func (p *Panel) fetchInviteAll() map[string]any {
 	var sumTotReward, sumCurReward float64
 	var sumToken, sumEarned, sumWithdrawn, sumClaimReward int64
 	var sumTotalInvite, sumMonthInvite, sumRecharge, sumClaimTasks, sumCheckinAcc, sumTodayChecked, sumCurRewardAcc, sumTokenAcc int
+	var obsChecked, obsTokPos, obsTokEmpty []string
 	for ri, row := range rows {
+		if checkinOK[ri] {
+			if row.TodayCheckedIn {
+				obsChecked = append(obsChecked, row.UID)
+			}
+			if row.TokenBalance > 0 {
+				obsTokPos = append(obsTokPos, row.UID)
+			} else {
+				obsTokEmpty = append(obsTokEmpty, row.UID)
+			}
+		}
 		sumTotalInvite += row.TotalInviteCount
 		sumMonthInvite += row.MonthInviteCount
 		sumRecharge += row.RechargeCount
@@ -2117,6 +2142,9 @@ func (p *Panel) fetchInviteAll() map[string]any {
 		sumWithdrawn += row.TotalWithdrawn
 		sumClaimTasks += row.ClaimableTasks
 		sumClaimReward += row.ClaimableReward
+	}
+	if p.checkin != nil {
+		p.checkin.Observe(obsChecked, obsTokPos, obsTokEmpty)
 	}
 	return map[string]any{
 		"accounts": rows,
@@ -2273,9 +2301,26 @@ type batchResult struct {
 	Reward   float64 `json:"reward,omitempty"`
 }
 
-// checkinDoAll 全部账号今日签到（已签到的跳过，不计失败）——异步 + 进度轮询。
+// observeCheckin 用一次 welfare 结果更新当天签到/提现进度（单账号接口用）：
+// 只做正向确认（已签到 / 有新 Token），不在单次查看时把账号标记为「已提现」。
+func (p *Panel) observeCheckin(uid string, d *sophnet.CheckinWelfare) {
+	if p.checkin == nil || d == nil || uid == "" {
+		return
+	}
+	if d.CheckIn.TodayCheckedIn {
+		p.checkin.MarkCheckedIn(uid)
+	}
+	if d.CheckIn.TokenBalance > 0 {
+		p.checkin.ClearWithdrawn(uid)
+	}
+}
+
+// checkinDoAll 全部账号今日签到（今日已签到的直接跳过，不打上游）——异步 + 进度轮询。
 func (p *Panel) checkinDoAll(w http.ResponseWriter, r *http.Request) {
 	p.runBatchAsync(w, "checkin-do", "全部账号今日签到", func(a *auth.Auth, st pool.Status) batchResult {
+		if p.checkin != nil && p.checkin.IsCheckedIn(st.UID) {
+			return batchResult{OK: true, Skipped: true, Message: "今日已签到，跳过"}
+		}
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2284,11 +2329,17 @@ func (p *Panel) checkinDoAll(w http.ResponseWriter, r *http.Request) {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
 		if w0.CheckIn.TodayCheckedIn {
-			return batchResult{OK: true, Message: "今日已签到，跳过"}
+			if p.checkin != nil {
+				p.checkin.MarkCheckedIn(st.UID)
+			}
+			return batchResult{OK: true, Skipped: true, Message: "今日已签到，跳过"}
 		}
 		res, err := p.cfg.Upstream.CheckinDo(a.TokenValue())
 		if err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if p.checkin != nil {
+			p.checkin.MarkCheckedIn(st.UID) // 同时清除「已提现」标记（签到带来新 Token）
 		}
 		r := batchResult{OK: true, Message: "签到成功", Amount: pickReward(res, w0.CheckIn.TodayPotentialReward.TotalReward)}
 		return r
@@ -2357,13 +2408,19 @@ func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
 		if claimed == 0 {
 			return batchResult{OK: true, Message: "暂无可领取任务", Count: 0}
 		}
+		if p.checkin != nil {
+			p.checkin.ClearWithdrawn(st.UID) // 任务奖励带来新 Token
+		}
 		return batchResult{OK: true, Message: "已领取 " + strconv.Itoa(claimed) + " 个任务", Count: claimed, Amount: amount}
 	})
 }
 
-// checkinWithdrawAll 全部账号 Token 提现到余额（无可提现的跳过）——异步 + 进度轮询。
+// checkinWithdrawAll 全部账号 Token 提现到余额（已提现 / 无可提现的直接跳过，不打上游）——异步 + 进度轮询。
 func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
 	p.runBatchAsync(w, "checkin-withdraw", "全部账号 Token 提现", func(a *auth.Auth, st pool.Status) batchResult {
+		if p.checkin != nil && p.checkin.IsWithdrawn(st.UID) {
+			return batchResult{OK: true, Skipped: true, Message: "已提现或无新 Token，跳过"}
+		}
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2372,11 +2429,17 @@ func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
 		if w0.CheckIn.TokenBalance <= 0 {
-			return batchResult{OK: true, Message: "无可提现 Token，跳过"}
+			if p.checkin != nil {
+				p.checkin.MarkWithdrawn(st.UID)
+			}
+			return batchResult{OK: true, Skipped: true, Message: "无可提现 Token，跳过"}
 		}
 		bal := w0.CheckIn.TokenBalance
 		if _, err := p.cfg.Upstream.CheckinWithdraw(a.TokenValue()); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if p.checkin != nil {
+			p.checkin.MarkWithdrawn(st.UID)
 		}
 		return batchResult{OK: true, Message: "已提现", Amount: bal}
 	})

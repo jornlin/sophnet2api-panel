@@ -191,6 +191,7 @@ func main() {
 		Upstream:   up,
 		Scheduler:  sch,
 		AuthDir:    cfg.AuthDir,
+		StateFile:  cfg.StateFile,
 		APIKey:     cfg.APIKey,
 		Version:    appVersion,
 		Logs:       logs,

@@ -181,21 +181,40 @@ func (p *Panel) startBatch(kind, label string, total int, run func(t *batchTask)
 // batchFn 单账号批量函数签名。
 type batchFn func(a *auth.Auth, st pool.Status) batchResult
 
-// runBatchAsync 通用批量执行器：对池中所有账号执行 fn，逐账号更新进度。
+// batchConcurrency 签到/提现/领取/兑换等批量操作的账号级并发上限
+// （账户侧单次 ~0.2-0.5s；全账号串行需要数分钟，并发 8 可压到十几秒）。
+const batchConcurrency = 8
+
+// runBatchAsync 通用批量执行器：对池中所有账号并发执行 fn，逐账号更新进度。
 func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batchFn) {
 	uidList := p.cfg.Pool.List()
 	id, err := p.startBatch(kind, label, len(uidList), func(t *batchTask) {
+		sem := make(chan struct{}, batchConcurrency)
+		var wg sync.WaitGroup
 		for _, st := range uidList {
 			a := p.cfg.Pool.AuthByUID(st.UID)
 			if a == nil {
 				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
 				continue
 			}
-			r := fn(a, st)
-			r.UID = st.UID
-			r.Nickname = st.Nickname
-			t.Inc(r)
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(a *auth.Auth, st pool.Status) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				var r batchResult
+				defer func() {
+					if rec := recover(); rec != nil {
+						r = batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: fmt.Sprintf("内部错误: %v", rec)}
+					}
+					t.Inc(r)
+				}()
+				r = fn(a, st)
+				r.UID = st.UID
+				r.Nickname = st.Nickname
+			}(a, st)
 		}
+		wg.Wait()
 		p.invalidateInviteCache()
 	})
 	if err != nil {
