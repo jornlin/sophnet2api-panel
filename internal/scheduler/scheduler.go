@@ -305,13 +305,9 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 	}
 	// 预警：API 可用余额（上游 currentBalance 扣除不可用于 API 的信控额度）低于阈值。
 	// 上游 currentBalance = 充值 + 赠送 + 信控额度 − 欠费；但只有 creditLimitScope=ALL
-	// 且未锁定的信控才能用于普通 API Key，SOPHTEAM/SOPHTEAM_CODE 仅限 SophTeam（会 402）。
-	thresh := b.BalanceThreshold
-	if thresh <= 0 {
-		thresh = 0
-	}
-	usable := b.APIUsableBalance()
-	return true, usable < thresh
+	// 且未锁定的信控才能用于普通 API Key，SOPHTEAM/SOPHTEAM_CODE 仅限 SophTeam（会 402）；
+	// 阈值未设置（<=0）时按默认阈值 1 元。
+	return true, b.BalanceAlert()
 }
 
 // SetOnBalance 设置余额刷新回调（面板在构建后注入，用于把余额写入概览/余额视图）。

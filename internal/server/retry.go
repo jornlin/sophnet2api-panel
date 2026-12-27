@@ -37,6 +37,9 @@ func (h *Handler) retryPolicy() (maxRotate, busyRotate int, delay, maxDelay time
 	if maxRotate <= 0 {
 		maxRotate = defaultMaxRotate
 	}
+	if maxRotate > 20 {
+		maxRotate = 20
+	}
 	if busyRotate < 0 {
 		busyRotate = 0
 	}

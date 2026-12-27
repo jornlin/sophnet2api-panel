@@ -20,7 +20,7 @@ import (
 // Config 顶层配置。
 type Config struct {
 	Listen       string `json:"listen"`        // "127.0.0.1:7867"
-	APIKey       string `json:"api_key"`       // 空 = 不鉴权（仅本机用）
+	APIKey       string `json:"api_key"`       // 空 = 不鉴权（面板仅允许回环；/v1 请勿在非回环地址下留空）
 	AuthDir      string `json:"auth_dir"`      // "./accounts"
 	StateFile    string `json:"state_file"`    // "./data/state.json"
 	DefaultModel string `json:"default_model"` // 默认模型（目录里的实际模型名）

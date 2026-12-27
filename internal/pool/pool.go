@@ -133,6 +133,7 @@ type stateAccount struct {
 	SessDead     int       `json:"session_dead_fails,omitempty"`
 	CDLevel      int       `json:"cd_level,omitempty"`
 	CDKind       string    `json:"cd_kind,omitempty"`
+	CDStart      time.Time `json:"cd_start,omitempty"`
 	LastError    string    `json:"last_error,omitempty"`
 	LastErrorAt  time.Time `json:"last_error_at,omitempty"`
 	SuccessTotal int64     `json:"success_count,omitempty"`
@@ -621,7 +622,8 @@ func (p *Pool) NoteSuccess(uid string) {
 		// 成功请求 → 冷却阶梯清零（下次再失败从 15s 重新开始），冷却解除
 		e.cdLevel, e.cdKind = 0, ""
 		e.until, e.reason = time.Time{}, ""
-		e.lastError = ""
+		e.cdStart = time.Time{}
+		e.lastError, e.lastErrorAt = "", time.Time{}
 		now := time.Now()
 		e.lastUsed = now
 		e.successTotal++
@@ -876,7 +878,8 @@ func (p *Pool) Enable(uid string) bool {
 	e, ok := p.byUID[uid]
 	if ok {
 		e.disabled, e.disabledWhy, e.until, e.reason = false, "", time.Time{}, ""
-		e.cdLevel, e.cdKind = 0, ""
+		e.cdLevel, e.cdKind, e.cdStart = 0, "", time.Time{}
+		e.lastError, e.lastErrorAt = "", time.Time{}
 	}
 	p.mu.Unlock()
 	if ok {
@@ -1063,6 +1066,7 @@ func (p *Pool) load() {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := time.Now()
 	for uid, sa := range sf.Accounts {
 		e, ok := p.byUID[uid]
 		if !ok {
@@ -1072,7 +1076,12 @@ func (p *Pool) load() {
 		e.disabled, e.disabledWhy, e.until, e.reason = sa.Disabled, sa.Reason, sa.Until, sa.Reason
 		e.priority = sa.Priority
 		e.errCount, e.degradeCount, e.sessionDead = sa.Breaker, sa.Degrade, sa.SessDead
-		e.cdLevel, e.cdKind = sa.CDLevel, sa.CDKind
+		e.cdLevel, e.cdKind, e.cdStart = sa.CDLevel, sa.CDKind, sa.CDStart
+		// 旧状态文件没有 cd_start：仍在冷却中的账号从加载时刻起算半开探测窗口，
+		// 避免重启后 probeReady 永远为 false（半开探测失效）。
+		if e.cdStart.IsZero() && e.until.After(now) {
+			e.cdStart = now
+		}
 		e.lastError, e.lastErrorAt = sa.LastError, sa.LastErrorAt
 		e.successTotal, e.failTotal, e.lastSuccess = sa.SuccessTotal, sa.FailTotal, sa.LastSuccess
 	}
@@ -1387,7 +1396,7 @@ func (p *Pool) save() {
 			Disabled: e.disabled, Priority: e.priority, Reason: reasonOf(e), Until: e.until,
 			Breaker: e.errCount, Degrade: e.degradeCount, SessDead: e.sessionDead,
 			LastError: e.lastError, LastErrorAt: e.lastErrorAt,
-			CDLevel: e.cdLevel, CDKind: e.cdKind,
+			CDLevel: e.cdLevel, CDKind: e.cdKind, CDStart: e.cdStart,
 			SuccessTotal: e.successTotal, FailTotal: e.failTotal, LastSuccess: e.lastSuccess,
 		}
 	}

@@ -276,7 +276,7 @@ td.right, th.right { text-align: right; }
 .acc-tbl .subbadges { display: flex; flex-wrap: wrap; gap: 3px; }
 .acc-tbl .badge-mute { display: inline-flex; align-items: center; font-size: 10.5px; line-height: 1.5; color: var(--ink-3); background: var(--surface-2); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
 .acc-tbl .st-reason { display: block; width: 100%; font-size: 10.5px; line-height: 1.45; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 余额单元格：主数字按等级着色 + 下方小行灰字标注信控规则（含信控 / 信控仅某渠道可用） */
+/* 余额单元格：主数字按等级着色 + 下方小行灰字标注不可用信控的可用范围（仅 SophTeam Agent/Code 可用 / 已锁定） */
 .bal-cell { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.35; min-width: 0; max-width: 100%; }
 .bal-num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .bal-num.bal-bad { color: var(--bad); }

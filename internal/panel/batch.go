@@ -218,8 +218,8 @@ func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, uids []
 
 // balanceAllAsync 批量刷新余额（进度版）：并发刷新各账号余额并逐条 Inc，整批结束后统一失效看板缓存。
 //
-// 并发（而非旧版的串行 + 账号间 1~2s 停顿）：单账号余额接口实测约 0.15s，99 个账号在
-// 并发 4 下十来秒即可完成；串行等待（98×1~2s≈2~3 分钟）才是「刷新全部余额」慢的根因。
+// 并发（而非旧版的串行 + 账号间 1~2s 停顿）：单账号余额接口实测约 0.15s，200+ 账号在
+// 并发 8 下几秒即可完成；串行等待（≈200×1~2s≈3~7 分钟）才是「刷新全部余额」慢的根因。
 // 与验活/模型探测同一并发量级，账户侧 GET 请求压力与上游风控无本质区别。
 func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 	uidList := p.cfg.Pool.List()
@@ -243,13 +243,10 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				usable := b.APIUsableBalance()
-				alert := b != nil && b.BalanceThreshold > 0 && usable < b.BalanceThreshold
-				msg := "已刷新"
-				if alert {
-					msg = "已刷新（余额低于阈值）"
-				}
-				if b != nil {
-					msg = fmt.Sprintf("API 可用 ¥%.2f（阈值 ¥%.2f）", usable, b.BalanceThreshold)
+				thresh := b.AlertThreshold()
+				msg := fmt.Sprintf("API 可用 ¥%.2f（阈值 ¥%.2f）", usable, thresh)
+				if b.BalanceAlert() {
+					msg += "，低于阈值"
 				}
 				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: msg})
 			}(a, st)
@@ -259,7 +256,7 @@ func (p *Panel) balanceAllAsync(w http.ResponseWriter, r *http.Request) {
 			_ = p.cfg.Pool.SaveBalances()
 		}
 		// 注意：不要在这里失效 dashCache（billing_board 看板：本月/今日费用，与余额无关）；
-		// 失效会让余额页刷新后紧接着重拉 222 账号看板（旧并发 4 时 25 秒）。
+		// 失效会让余额页刷新后紧接着重拉 222 账号看板（旧并发 4 时约 25 秒；并发 8 后约 12 秒）。
 	})
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})

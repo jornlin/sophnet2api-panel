@@ -1065,7 +1065,7 @@ func (h *Handler) attempt(ctx context.Context, w http.ResponseWriter, acct *auth
 }
 
 // noteFailure 按错误类型记账（HTTP 级与流内错误共用这一张表）：
-//   - 额度不足 → 计划硬冷却（plan_credit）；
+//   - 额度不足 → 计划硬冷却（阶梯递增，1m 起）；
 //   - 429 限流 → 软冷却；
 //   - 401 session 失效 → 连续达阈值才禁用；
 //   - 5xx / 网关超时 / 排队 / 模型/参数问题 → 不罚号（换号重试由主循环负责）；

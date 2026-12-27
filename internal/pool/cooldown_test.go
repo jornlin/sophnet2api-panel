@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -126,5 +127,58 @@ func TestHalfOpenProbeWindow(t *testing.T) {
 	p.mu.Unlock()
 	if _, ok := p.PickAcquireExcluding(nil); !ok {
 		t.Fatal("account past probe window should be selectable")
+	}
+}
+
+// 冷却开始时间 cdStart 落盘：重启后仍在冷却的账号保留半开探测窗口起点；
+// 旧状态文件没有 cd_start 时从加载时刻起算，避免重启后永远无法半开探测。
+func TestCooldownStartPersistsAndLegacyFallback(t *testing.T) {
+	dir := t.TempDir()
+	fp := dir + "/state.json"
+	p := New(fp)
+	p.Add(mk("a"))
+	p.CooldownPlan("a")
+	before := time.Now()
+	p2 := New(fp)
+	p2.mu.RLock()
+	e := p2.byUID["a"]
+	start := e.cdStart
+	p2.mu.RUnlock()
+	if e == nil || start.Before(before.Add(-2*time.Second)) || start.After(time.Now().Add(2*time.Second)) {
+		t.Fatalf("cdStart should persist across reload, got %v", start)
+	}
+
+	// 旧状态文件（无 cd_start）：until 仍在未来 → 加载时补 cdStart ≈ now。
+	legacy := `{"accounts":{"b":{"until":"` + time.Now().Add(time.Hour).Format(time.RFC3339Nano) + `","cd_level":1,"cd_kind":"plan"}}}`
+	if err := os.WriteFile(fp, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p3 := New(fp)
+	p3.mu.RLock()
+	eb := p3.byUID["b"]
+	now := time.Now()
+	p3.mu.RUnlock()
+	if eb == nil || eb.cdStart.IsZero() || now.Sub(eb.cdStart) > 5*time.Second {
+		t.Fatalf("legacy state should backfill cdStart, got %v", eb)
+	}
+}
+
+// 启用账号清空禁用原因、冷却与最近错误；成功请求清空 lastErrorAt。
+func TestEnableAndSuccessClearLastError(t *testing.T) {
+	p := New("")
+	p.Add(mk("a"))
+	p.SetLastError("a", "该账号没有可用组织")
+	p.Disable("a", "面板手动禁用")
+	if st, _ := p.Status("a"); st.LastError == "" {
+		t.Fatal("lastError should be recorded")
+	}
+	p.Enable("a")
+	if st, _ := p.Status("a"); st.Disabled || st.LastError != "" || st.LastErrorAt != "" {
+		t.Fatalf("Enable should clear disabled/lastError: %+v", st)
+	}
+	p.SetLastError("a", "err")
+	p.NoteSuccess("a")
+	if st, _ := p.Status("a"); st.LastError != "" || st.LastErrorAt != "" {
+		t.Fatalf("NoteSuccess should clear lastError/lastErrorAt: %+v", st)
 	}
 }

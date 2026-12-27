@@ -3017,9 +3017,10 @@ func (p *Panel) noteBalance(uid string, b *sophnet.Balance) {
 	p.lastBalance[uid] = b
 	p.balanceAt[uid] = time.Now()
 	// 预警口径与 scheduler 一致：API 可用余额 = 上游 currentBalance − 不可用于 API 的信控额度
-	// （creditLimitScope 非 ALL 或已锁定的信控仅限 SophTeam，普通 API Key 调用会 402）。
+	// （creditLimitScope 非 ALL 或已锁定的信控仅限 SophTeam，普通 API Key 调用会 402）；
+	// 阈值未设置（<=0）时按默认阈值 1 元（与前端着色口径一致）。
 	usable := b.APIUsableBalance()
-	p.balanceAlert[uid] = b.BalanceThreshold > 0 && usable < b.BalanceThreshold
+	p.balanceAlert[uid] = b.BalanceAlert()
 	p.balanceMu.Unlock()
 	// 同时写入池的余额快照，供选号策略（余额最多/最少）与余额保护使用。
 	if p.cfg.Pool != nil {

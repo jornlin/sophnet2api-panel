@@ -187,3 +187,28 @@ func TestAPIUsableBalance(t *testing.T) {
 		t.Errorf("nil Balance should be 0/false")
 	}
 }
+
+// 余额预警阈值：上游未设置（<=0）时默认 1 元，与前端着色口径一致。
+func TestBalanceAlertDefaultThreshold(t *testing.T) {
+	b := &Balance{CurrentBalance: 0.5}
+	if b.AlertThreshold() != 1 || !b.BalanceAlert() {
+		t.Errorf("default threshold: got %.2f alert=%v", b.AlertThreshold(), b.BalanceAlert())
+	}
+	b2 := &Balance{CurrentBalance: 1}
+	if b2.BalanceAlert() {
+		t.Error("balance == threshold should not alert")
+	}
+	b3 := &Balance{CurrentBalance: 5, BalanceThreshold: 10}
+	if b3.AlertThreshold() != 10 || !b3.BalanceAlert() {
+		t.Error("explicit threshold should apply")
+	}
+	// SOPHTEAM 信控不计入：currentBalance 99.97 - credit 100 = -0.03 < 默认 1 → 预警
+	b4 := &Balance{CurrentBalance: 99.97, CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 0.03}
+	if !b4.BalanceAlert() {
+		t.Error("SOPHTEAM-only credit should alert with default threshold")
+	}
+	var nilB *Balance
+	if nilB.AlertThreshold() != 1 || nilB.BalanceAlert() {
+		t.Error("nil balance should use default threshold and not alert")
+	}
+}

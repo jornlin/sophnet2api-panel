@@ -91,7 +91,7 @@ func (p *Panel) modelsProbe(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if a.APIKeyValue() == "" {
-				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: "该账号没有 API Key"})
+				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Skipped: true, Message: "无 API Key，跳过"})
 				continue
 			}
 			wg.Add(1)

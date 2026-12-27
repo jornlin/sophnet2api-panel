@@ -313,8 +313,12 @@ function balanceCompositionHTML(b) {
   parts.push(`欠费 ${fmtMoney(b.currentDebt)}`);
   return parts.join(' · ');
 }
-// 余额预警：API 可用余额低于阈值。
-function isBalanceAlert(b) { return !!(b && b.balanceThreshold > 0 && usableBalance(b) < +b.balanceThreshold); }
+// 余额预警：API 可用余额低于生效阈值（未设置阈值 <=0 时按默认 1 元，与后端一致）。
+function balanceThresholdOf(b) {
+  const t = b ? (+b.balanceThreshold || 0) : 0;
+  return t > 0 ? t : 1;
+}
+function isBalanceAlert(b) { return !!(b && usableBalance(b) < balanceThresholdOf(b)); }
 function fmtTime(s) {
   if (!s) return '—';
   const d = new Date(s);
@@ -898,15 +902,15 @@ const DEFAULT_BAL_THRESHOLD = 1;
 function balanceTier(b) {
   const v = usableBalance(b);
   if (v == null) return null;
-  const thr = (+b.balanceThreshold || 0) > 0 ? +b.balanceThreshold : DEFAULT_BAL_THRESHOLD;
+  const thr = balanceThresholdOf(b);
   if (v < 0) return { cls: 'bal-bad', txt: fmtMoney(v), v };
   if (v < thr) return { cls: 'bal-warn', txt: fmtMoney(v), v };
   return { cls: 'bal-ok', txt: fmtMoney(v), v };
 }
 
 /* 余额单元格：数字按等级着色（红=欠费/负值、黄=低于预警阈值、正常色），
-   低于阈值即黄色（预警状态也在 title 里注明）；下方小行灰字标注信控规则
-   （含信控 / 信控仅某渠道可用 / 已锁定）；悬停给完整构成。无余额数据返回 —。 */
+   低于阈值即黄色（预警状态也在 title 里注明）；下方小行灰字标注不可用信控的可用范围
+   （仅 SophTeam Agent/Code 可用 / 已锁定）；悬停给完整构成。无余额数据返回 —。 */
 function balCellHTML(b, alert) {
   const t = balanceTier(b);
   if (!t) return '<span class="dim">—</span>';
@@ -3067,7 +3071,7 @@ const DUR_PRESETS = [
 const CFG_SCHEMA = [
   { key: 'server', title: '服务器与访问', desc: '监听地址、网关密钥和文件路径。部分字段修改后需重启生效。', icon: 'cloud', fields: [
     { path: 'listen', label: '监听地址', type: 'text', env: 'Q2A_LISTEN', desc: '形如 127.0.0.1:7867（仅本机）或 :7867（所有网卡）。', restart: true, placeholder: '127.0.0.1:7867' },
-    { path: 'api_key', label: '网关 / 面板密钥', type: 'secret', env: 'Q2A_API_KEY', desc: '客户端调用 /v1/* 与登录面板都用这把 Key。留空 = 不鉴权（仅限本机）。' },
+    { path: 'api_key', label: '网关 / 面板密钥', type: 'secret', env: 'Q2A_API_KEY', desc: '客户端调用 /v1/* 与登录面板都用这把 Key。留空 = 不鉴权（面板仅允许回环访问，监听非回环地址时必须设置）。' },
     { path: 'default_model', label: '默认模型', type: 'text', env: 'Q2A_DEFAULT_MODEL', desc: '请求缺 model 或写 auto 时使用。', placeholder: 'DeepSeek-Flash' },
     { path: 'auth_dir', label: '账号目录', type: 'text', env: 'Q2A_AUTH_DIR', desc: 'accounts/<uid>.json 所在目录。', restart: true },
     { path: 'state_file', label: '状态文件', type: 'text', env: 'Q2A_STATE_FILE', desc: '账号池状态、用量台账、请求归档的落盘基准路径。', restart: true },
@@ -3108,7 +3112,7 @@ const CFG_SCHEMA = [
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
     { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
-    { path: 'schedule.balance_refresh.concurrency', label: '刷新并发数', type: 'number', unit: '个', min: 1, max: 8, desc: '周期刷新余额时同时刷新多少个账号（上限 8）；面板手动「刷新全部余额」固定并发 4。' },
+    { path: 'schedule.balance_refresh.concurrency', label: '刷新并发数', type: 'number', unit: '个', min: 1, max: 8, desc: '周期刷新余额时同时刷新多少个账号（上限 8）；面板手动「刷新全部余额」固定并发 8。' },
     { path: 'schedule.balance_refresh.gap_min_seconds', label: '账号间最小间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '周期刷新时每个 worker 两次请求之间的最短停顿。' },
     { path: 'schedule.balance_refresh.gap_max_seconds', label: '账号间最大间隔', type: 'float', unit: '秒', min: 0, max: 300, step: 0.1, desc: '周期刷新时随机停顿上限，不能小于最小间隔。' },
   ] },

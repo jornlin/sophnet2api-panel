@@ -2,6 +2,8 @@ package panel
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log"
 	"path/filepath"
 	"sync"
@@ -55,11 +57,21 @@ func (c *checkinDaily) load() {
 		return
 	}
 	raw, err := safefile.Read(c.fp, nil)
-	if err != nil || len(raw) == 0 {
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("WARN: 读取签到状态失败 %s: %v", c.fp, err)
+		}
+		return
+	}
+	if len(raw) == 0 {
 		return
 	}
 	var f checkinDailyFile
-	if json.Unmarshal(raw, &f) != nil || f.Day != todayKey() {
+	if err := json.Unmarshal(raw, &f); err != nil {
+		log.Printf("WARN: 解析签到状态失败 %s: %v", c.fp, err)
+		return
+	}
+	if f.Day != todayKey() {
 		return
 	}
 	for _, uid := range f.CheckedIn {

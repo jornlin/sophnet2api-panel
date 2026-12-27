@@ -63,6 +63,25 @@ func (b *Balance) APIUsableBalance() float64 {
 	return b.CurrentBalance - b.CreditLimit
 }
 
+// DefaultBalanceThreshold 上游未设置余额预警阈值（<=0）时使用的默认阈值（元）。
+const DefaultBalanceThreshold = 1
+
+// AlertThreshold 返回生效的余额预警阈值：上游设置了正数阈值则用上游值，否则用默认值 1。
+func (b *Balance) AlertThreshold() float64 {
+	if b != nil && b.BalanceThreshold > 0 {
+		return b.BalanceThreshold
+	}
+	return DefaultBalanceThreshold
+}
+
+// BalanceAlert 报告 API 可用余额是否低于生效的预警阈值（严格小于）。
+func (b *Balance) BalanceAlert() bool {
+	if b == nil {
+		return false
+	}
+	return b.APIUsableBalance() < b.AlertThreshold()
+}
+
 // APIKey 项目下的 API Key 条目。
 // 注意：上游列表里的 apikey 是打码串（如 scak****zRfA），拿不到完整明文。
 type APIKey struct {

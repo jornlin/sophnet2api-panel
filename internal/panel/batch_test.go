@@ -10,7 +10,7 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
 )
 
-// 余额批量刷新必须并发：4 个账号各 200ms，串行 ≥800ms，并发 4 应远小于 600ms。
+// 余额批量刷新必须并发：4 个账号各 200ms，串行 ≥800ms，并发 8 应远小于 600ms。
 func TestBalanceRefreshConcurrent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(200 * time.Millisecond)
