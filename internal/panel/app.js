@@ -971,6 +971,10 @@ function accBadges(a) {
     const why = (a.reason || '').trim();
     if (why) out.push(`<span class="st-reason" title="${esc(why)}">${esc(why)}</span>`);
   }
+  const le = (a.last_error || '').trim();
+  if (le && !(a.disabled && le === (a.reason || '').trim())) {
+    out.push(`<span class="st-reason" title="最近错误：${esc(le)}">${esc(le)}</span>`);
+  }
   if (a.cooling && a.until) {
     const left = fmtDur(a.until);
     const lv = a.cooldown_level ? ` · 第 ${a.cooldown_level} 档` : '';
@@ -1256,6 +1260,7 @@ function accountDrawerHTML(a) {
           <div class="k">余额构成</div><div class="v mono">${bal ? balanceCompositionHTML(bal) : '—'}</div>
           <div class="k">最近使用</div><div class="v mono">${a.last_used_at ? esc(fmtTime(a.last_used_at)) : '—'}</div>
           <div class="k">最近成功</div><div class="v mono">${accLastOk(a) ? esc(fmtTime(accLastOk(a))) + ' <span class="hint">（' + esc(fmtAgo(accLastOk(a))) + '）</span>' : '—'}</div>
+          ${a.last_error ? `<div class="k">最近错误</div><div class="v"><span class="hint">${esc(a.last_error)}</span>${a.last_error_at ? ' <span class="hint">（' + esc(fmtAgo(a.last_error_at)) + '）</span>' : ''}</div>` : ''}
           <div class="k">成功 / 失败</div><div class="v mono">${accOkCell(a)}${a.in_flight ? ' <span class="tag cyan">在途 ' + a.in_flight + '</span>' : ''}</div>
           <div class="k">支持模型</div><div class="v mono">${a.models_count ? esc(a.models_count) + ' 个' + (a.models_at ? ' <span class="hint">（' + esc(fmtAgo(a.models_at)) + '更新）</span>' : '') : '<span class="hint">未探测</span>'}</div>
         </div>

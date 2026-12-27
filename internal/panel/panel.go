@@ -2040,6 +2040,7 @@ func (p *Panel) fetchInviteAll() map[string]any {
 			row := inviteAllRow{UID: ref.uid, Nickname: ref.nickname}
 			if err := p.cfg.Upstream.EnsureSession(ref.a); err != nil {
 				row.Error = publicErr(err)
+				p.noteAccountErr(ref.uid, err)
 				rows[i] = row
 				return
 			}
@@ -2509,6 +2510,7 @@ func (p *Panel) fetchBillingAll(begin, end string) map[string]any {
 			row := map[string]any{"uid": rf.uid, "nickname": rf.nickname, "cost": 0.0, "estimate": 0.0, "tokens": 0, "projects": 0}
 			if err := p.cfg.Upstream.EnsureContext(rf.a); err != nil {
 				row["error"] = publicErr(err)
+				p.noteAccountErr(rf.uid, err)
 				out[i] = res{row: row}
 				return
 			}
@@ -2725,18 +2727,28 @@ func (p *Panel) refreshBalanceBulk(a *auth.Auth) (*sophnet.Balance, error) {
 
 func (p *Panel) refreshBalanceWith(a *auth.Auth, invalidate bool) (*sophnet.Balance, error) {
 	if err := p.cfg.Upstream.EnsureContext(a); err != nil {
+		p.noteAccountErr(a.UID, err)
 		return nil, err
 	}
 	b, err := p.cfg.Upstream.BalanceOf(a.TokenValue(), a.OrgID)
 	if err != nil {
+		p.noteAccountErr(a.UID, err)
 		return nil, err
 	}
+	p.cfg.Pool.SetLastError(a.UID, "")
 	if invalidate {
 		p.NoteBalance(a.UID, b)
 	} else {
 		p.NoteBalanceBulk(a.UID, b)
 	}
 	return b, nil
+}
+
+// noteAccountErr 把账户侧调用失败原因记到池账号（页面状态列展示「最近错误」）。
+func (p *Panel) noteAccountErr(uid string, err error) {
+	if p.cfg.Pool != nil && err != nil {
+		p.cfg.Pool.SetLastError(uid, publicErr(err))
+	}
 }
 
 // balanceAll 批量刷新余额：异步任务 + 进度轮询（POST 立即返回 task_id，前端轮询 /panel/api/batch/progress）。
@@ -2772,6 +2784,7 @@ func (p *Panel) fetchDashboard() map[string]any {
 			defer func() { <-sem }()
 			if err := p.cfg.Upstream.EnsureContext(rf.a); err != nil {
 				rows[i] = map[string]any{"uid": rf.uid, "error": publicErr(err)}
+				p.noteAccountErr(rf.uid, err)
 				return
 			}
 			d, err := p.cfg.Upstream.DashBoardOf(rf.a.TokenValue(), rf.a.OrgID)

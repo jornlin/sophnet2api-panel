@@ -277,6 +277,9 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 		return false, false
 	}
 	if err := s.cfg.Upstream.EnsureContext(a); err != nil {
+		if s.cfg.Pool != nil {
+			s.cfg.Pool.SetLastError(a.UID, err.Error())
+		}
 		return false, false
 	}
 	tok := a.TokenValue()
@@ -285,7 +288,17 @@ func (s *Scheduler) refreshBalanceOne(a *auth.Auth) (ok bool, alert bool) {
 	}
 	b, err := s.cfg.Upstream.BalanceOf(tok, a.OrgID)
 	if err != nil || b == nil {
+		if s.cfg.Pool != nil {
+			if err != nil {
+				s.cfg.Pool.SetLastError(a.UID, err.Error())
+			} else {
+				s.cfg.Pool.SetLastError(a.UID, "拉取余额失败")
+			}
+		}
 		return false, false
+	}
+	if s.cfg.Pool != nil {
+		s.cfg.Pool.SetLastError(a.UID, "")
 	}
 	if s.cfg.OnBalance != nil {
 		s.cfg.OnBalance(a.UID, b)

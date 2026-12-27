@@ -945,6 +945,29 @@ func (p *Pool) SetPriority(uid string, on bool) bool {
 	return ok
 }
 
+// SetLastError 记录账号最近一次账户侧错误信息（例如「该账号没有可用组织」），
+// 供页面状态列展示；空串表示清除。只记录，不改变健康/禁用状态。
+func (p *Pool) SetLastError(uid, msg string) {
+	msg = strings.TrimSpace(msg)
+	if uid == "" {
+		return
+	}
+	p.mu.Lock()
+	e, ok := p.byUID[uid]
+	changed := false
+	if ok && e.lastError != msg {
+		e.lastError = msg
+		if msg != "" {
+			e.lastErrorAt = time.Now()
+		}
+		changed = true
+	}
+	p.mu.Unlock()
+	if changed {
+		p.save()
+	}
+}
+
 // ClearCooldown 清冷却。
 func (p *Pool) ClearCooldown(uid string) bool {
 	p.mu.Lock()
