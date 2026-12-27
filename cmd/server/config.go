@@ -75,7 +75,7 @@ type Config struct {
 	} `json:"pool"`
 
 	// Retry 上游失败后的本地换号重试策略：
-	//   - MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次）；
+	//   - MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次，默认 8）；
 	//   - BusyRotate 上游繁忙/限流/5xx/额度/凭证失效时额外允许的换号次数；
 	//   - DelayMs 换号前退避基数（毫秒，指数增长 + ±50% 抖动），MaxDelayMs 单次上限。
 	Retry struct {
@@ -150,7 +150,7 @@ func Default() *Config {
 	c.Pool.SelectionStrategy = "lru"
 	c.Pool.SkipEmptyBalance = true
 	c.Pool.BalanceTTL = "30m"
-	c.Retry.MaxRotate = 3
+	c.Retry.MaxRotate = 8
 	c.Retry.BusyRotate = 6
 	c.Retry.DelayMs = 250
 	c.Retry.MaxDelayMs = 2000
@@ -319,7 +319,7 @@ func (c *Config) normalize() error {
 		c.Pool.MaxInFlight = 3
 	}
 	if c.Retry.MaxRotate <= 0 {
-		c.Retry.MaxRotate = 3
+		c.Retry.MaxRotate = 8
 	}
 	if c.Retry.MaxRotate > 20 {
 		c.Retry.MaxRotate = 20

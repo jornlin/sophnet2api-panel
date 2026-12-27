@@ -36,7 +36,7 @@
     "balance_ttl": "30m"
   },
   "retry": {
-    "max_rotate": 3,
+    "max_rotate": 8,
     "busy_rotate": 6,
     "delay_ms": 250,
     "max_delay_ms": 2000

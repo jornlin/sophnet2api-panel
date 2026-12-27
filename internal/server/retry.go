@@ -2,8 +2,8 @@
 //
 // 口径：
 //   - 除「客户端主动断开/取消」外，所有上游错误都换号重试，不再遇到错误立即抛出；
-//   - 上游繁忙/限流/5xx/额度/凭证失效用宽预算（MaxRotate + BusyRotate，默认 3+6）；
-//   - 其余（400/422/业务错误）用基础预算（MaxRotate，默认 3），仍会换号；
+//   - 上游繁忙/限流/5xx/网关超时/额度/凭证失效用宽预算（MaxRotate + BusyRotate，默认 8+6）；
+//   - 其余（400/422/业务错误）用基础预算（MaxRotate，默认 8），仍会换号；
 //   - 账号级灾难（额度不足 → 硬冷却 / 凭证失效）后，只要池里还有可等的未试账号就继续轮转，
 //     不受固定预算截断（优先消耗账号要逐个耗到冷却为止）；
 //   - 每次换号前做短退避（指数增长 + ±50% 抖动），避免并发请求同步撞上游；
@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	defaultMaxRotate   = 3
+	defaultMaxRotate   = 8
 	defaultBusyRotate  = 6
 	defaultRetryDelay  = 250 * time.Millisecond
 	defaultRetryMaxGap = 2 * time.Second
@@ -84,7 +84,7 @@ func busyLike(err error) bool {
 	var ue *sophnet.Error
 	if errors.As(err, &ue) {
 		switch ue.Kind {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrGateway, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
 			return true
 		}
 		return false
@@ -92,7 +92,7 @@ func busyLike(err error) bool {
 	var se *sophnet.StreamError
 	if errors.As(err, &se) {
 		switch se.Kind() {
-		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
+		case sophnet.ErrSoftRate, sophnet.ErrPlanLimit, sophnet.ErrServer, sophnet.ErrGateway, sophnet.ErrSessionDead, sophnet.ErrModelUnsupported, sophnet.ErrAccountDead:
 			return true
 		}
 	}

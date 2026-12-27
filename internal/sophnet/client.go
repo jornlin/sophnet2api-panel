@@ -210,6 +210,7 @@ func (c *Client) ChatStreamCtx(ctx context.Context, acct *auth.Auth, body []byte
 	}
 	// 首字节（响应头）超时：header 时长内没拿到响应头就取消；拿到后停表、不再取消。
 	// ctx 的生命周期绑定返回的流：Close 时 cancel（调用方在流消费完毕/出错时 Close）。
+	parentCtx := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(c.headerTimeout(), cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -222,7 +223,6 @@ func (c *Client) ChatStreamCtx(ctx context.Context, acct *auth.Auth, body []byte
 	if tok := bearerFor(acct); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	parentCtx := ctx
 	resp, err := c.streamClient().Do(req)
 	stopped := timer.Stop()
 	if err != nil {

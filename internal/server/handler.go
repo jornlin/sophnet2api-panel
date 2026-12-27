@@ -28,7 +28,7 @@ type Config struct {
 	Pool     *pool.Pool
 	Upstream *sophnet.Client
 	APIKey   string // 空 = 不鉴权
-	// MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次），默认 3。
+	// MaxRotate 普通错误（400/422/业务错误）最多尝试账号次数（含首次），默认 8。
 	MaxRotate int
 	// BusyRotate 上游繁忙/限流/5xx/额度/凭证失效时额外允许的换号次数，默认 6。
 	BusyRotate int

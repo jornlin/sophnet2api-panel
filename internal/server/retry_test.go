@@ -148,6 +148,33 @@ func TestRetry429UsesBusyBudget(t *testing.T) {
 	}
 }
 
+// 504 网关超时同样走宽预算（MaxRotate=1 + BusyRotate=2 时最多试 3 个号）。
+func TestRetry504UsesBusyBudget(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n <= 2 {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"message":"gateway timeout"}`))
+			return
+		}
+		okChatJSON(w)
+	}))
+	defer srv.Close()
+	h := retryTestHandler(t, srv.URL, 3, 1, 2, nil)
+	resp := post(t, h, "/v1/chat/completions", `{"model":"DeepSeek-Flash","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", resp.Code, resp.Body.String())
+	}
+	if calls != 3 {
+		t.Errorf("upstream calls = %d, want 3", calls)
+	}
+}
+
 // 请求记录按是否发生过换号重试筛选，Attempts 参与 Raw 关键词与排序。
 func TestRetryFilterAndTrailSearch(t *testing.T) {
 	rec := reqlog.New(reqlog.Config{})

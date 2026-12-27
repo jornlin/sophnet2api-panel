@@ -128,7 +128,7 @@ docker compose up -d --build
 | `cooldown.*` | `soft_rate_max=60s` | 冷却阶梯内置：连续冷却按递增阶梯退避（软冷却 15s→30s→1m→3m→5m→10m→15m→30m→1h→3h→6h→12h；额度不足 402 从 1m 起 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h），成功请求立即清零档位；`soft_rate_max` 限制软冷却单次上限。冷却中账号距冷却开始满「min(冷却/2, 2 分钟)」后会进入**半开探测**：无健康候选时放出来试一次，成功即恢复、失败继续阶梯递增 |
 | `pool.*` | `max_in_flight=3` / `breaker_threshold=3`（冷却基数 `10m`）/ `degrade_threshold=5`（冷却基数 `10m`） | 单账号在途上限、连续错误熔断、连续失败降权（熔断/降权冷却同样按阶梯递增，封顶 12h；`breaker_cooldown`/`degrade_cooldown` 为基数下限） |
 | `pool.selection_strategy` / `skip_empty_balance` / `balance_ttl` | `lru` / `true` / `30m` | 选号策略：`lru` 最久未使用（均衡轮转，默认）/ `balance_high` 余额最多优先 / `balance_low` 余额最少优先（清尾款）；`skip_empty_balance` 余额保护：已知且未过期的 API 可用余额 ≤ 0 的账号不参与选号（全部为空时回退不过滤）；`balance_ttl` 余额快照有效期（超过视为未知，不参与保护与余额排序） |
-| `retry.max_rotate` / `busy_rotate` | `3` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数；上游繁忙/限流/5xx/额度/凭证失效额外换号次数 |
+| `retry.max_rotate` / `busy_rotate` | `8` / `6` | 换号重试预算：普通错误（400/422/业务）最多尝试账号数（含首次）；上游繁忙/限流/5xx/网关超时/额度/凭证失效额外换号次数 |
 | `retry.delay_ms` / `max_delay_ms` | `250` / `2000` | 换号前短退避基数与单次上限（指数增长 + ±50% 抖动） |
 | `schedule.balance_refresh_enabled` / `balance_refresh_minutes` | `true` / `5` | 周期刷新组织余额 |
 | `schedule.balance_refresh.*` | `concurrency=1`, `gap 1~2s` | 周期刷新余额节奏（后台定时任务）：`concurrency` 个并发、每 worker 每次请求前停顿 `gap` 随机秒，全局间隔≈gap/concurrency；面板「刷新全部余额」为并发 4 快速刷新，不受该节奏限制 |
@@ -297,8 +297,8 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 本地换号重试（`retry` 配置段，面板「系统设置 → 换号重试」可热改）：
 
 - 除客户端主动取消/断开（499/canceled）外，**所有上游错误都换号重试**，不再遇到错误立即原样返回：
-  `400 / 422 / 404 / 408 / 业务错误` 用基础预算（`retry.max_rotate`，默认 3 次尝试），
-  上游繁忙类（429 / 5xx / 额度 / 凭证失效）用宽预算（`max_rotate + busy_rotate`，默认 3+6 次尝试）
+  `400 / 422 / 404 / 408 / 业务错误` 用基础预算（`retry.max_rotate`，默认 8 次尝试），
+  上游繁忙类（429 / 5xx / 网关超时 / 额度 / 凭证失效）用宽预算（`max_rotate + busy_rotate`，默认 8+6 次尝试）
 - 每次换号前做短退避：`retry.delay_ms`（默认 250ms）指数增长 + ±50% 随机抖动，封顶 `retry.max_delay_ms`（默认 2s）
 - 预算耗尽后把**最后一次上游错误**如实回给调用方（保留状态码与原文），不再一律伪装成 503
 - 账号处置：401 / 管理面 `20012` → 凭证失效隔离（连续达阈值禁用）；**422 `API Key 已被禁用` / `当前组织已被停用` 等账号级失效 → 立即禁用该账号（原因「上游 422：API Key/组织已被停用」）并按宽预算换号**；402 / 额度不足 → 计划冷却（阶梯递增 1m→3m→5m→10m→15m→30m→1h→3h→6h→12h，成功清零）；
