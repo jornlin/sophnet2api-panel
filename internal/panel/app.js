@@ -808,8 +808,7 @@ function acctStatusTag(a) {
   const prio = a.priority ? '<span class="tag accent" title="优先消耗额度：新请求优先打到这些账号">优先</span> ' : '';
   if (a.disabled) {
     const why = (a.reason || '').trim();
-    const short = why ? (why.length > 24 ? why.slice(0, 24) + '…' : why) : '';
-    return prio + `<span class="tag bad" title="${esc(why || '已禁用')}"><span class="p"></span>禁用${short ? ' · ' + esc(short) : ''}</span>`;
+    return prio + `<span class="tag bad" title="${esc(why || '已禁用')}"><span class="p"></span>禁用</span>`;
   }
   if (a.cooling) {
     const lv = a.cooldown_level ? `（第 ${a.cooldown_level} 档）` : '';
@@ -963,10 +962,15 @@ function accRecentCell(a) {
   const title = fmtTimeSec(t);
   return `<span class="mono hint ago" title="${esc(title)}">${esc(fmtAgo(t))}</span>`;
 }
-/* 状态列副徽章（主行状态标签放不下的补充信息）：冷却倒计时 / 连续错误。
-   主行只放 优先/可用/冷却/禁用 标签，保证「优先 冷却」等并排一行不换行。 */
+/* 状态列副徽章（主行状态标签放不下的补充信息）：禁用原因 / 冷却倒计时 / 连续错误。
+   主行只放 优先/可用/冷却/禁用 标签，保证「优先 冷却」等并排一行不换行；
+   错误/原因类信息放在下方一行小号灰字展示。 */
 function accBadges(a) {
   const out = [];
+  if (a.disabled) {
+    const why = (a.reason || '').trim();
+    if (why) out.push(`<span class="st-reason" title="${esc(why)}">${esc(why)}</span>`);
+  }
   if (a.cooling && a.until) {
     const left = fmtDur(a.until);
     const lv = a.cooldown_level ? ` · 第 ${a.cooldown_level} 档` : '';
