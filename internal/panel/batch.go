@@ -10,8 +10,9 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 )
 
-// balanceBulkConcurrency 面板「刷新全部余额」并发数（与验活/模型探测同量级）。
-const balanceBulkConcurrency = 4
+// balanceBulkConcurrency 面板「刷新全部余额」并发数（账户侧余额 GET 约 0.15s，
+// 并发 4→8 后 200+ 账号从十几秒压到几秒；与批量操作/邀请汇总同量级）。
+const balanceBulkConcurrency = 8
 
 // 批量任务进度：后台执行、前端轮询。所有批量操作共用同一套进度结构。
 //
@@ -103,32 +104,21 @@ func (t *batchTask) Snapshot() BatchProgress {
 	return p
 }
 
-// Inc 累加一条结果（done+1；ok/failed/skipped 按结果统计）。
+// Inc 累加一条结果（done+1；skipped 单独计，不计入 ok/failed）。
 func (t *batchTask) Inc(r batchResult) {
 	t.mu.Lock()
 	t.progress.Done++
-	if r.OK {
+	if r.Skipped {
+		t.progress.Skipped++
+	} else if r.OK {
 		t.progress.OK++
 	} else {
 		t.progress.Failed++
-	}
-	if r.Skipped {
-		t.progress.Skipped++
 	}
 	t.progress.Current = r.UID
 	if r.UID != "" || r.Message != "" {
 		t.progress.Results = append(t.progress.Results, r)
 	}
-	t.mu.Unlock()
-}
-
-// IncSkipped 记一条跳过（不计失败）。
-func (t *batchTask) IncSkipped(uid, msg string) {
-	t.mu.Lock()
-	t.progress.Done++
-	t.progress.Skipped++
-	t.progress.Current = uid
-	t.progress.Results = append(t.progress.Results, batchResult{UID: uid, OK: true, Skipped: true, Message: msg})
 	t.mu.Unlock()
 }
 
@@ -185,13 +175,13 @@ type batchFn func(a *auth.Auth, st pool.Status) batchResult
 // （账户侧单次 ~0.2-0.5s；全账号串行需要数分钟，并发 8 可压到十几秒）。
 const batchConcurrency = 8
 
-// runBatchAsync 通用批量执行器：对池中所有账号并发执行 fn，逐账号更新进度。
-func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batchFn) {
-	uidList := p.cfg.Pool.List()
-	id, err := p.startBatch(kind, label, len(uidList), func(t *batchTask) {
+// runBatchAsync 通用批量执行器：对 uids 中的账号并发执行 fn，逐账号更新进度。
+// invalidate 为 true 时任务结束后失效邀请/签到汇总缓存（签到/提现/兑换类）；与邀请无关的批量操作传 false。
+func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, uids []pool.Status, invalidate bool, fn batchFn) {
+	id, err := p.startBatch(kind, label, len(uids), func(t *batchTask) {
 		sem := make(chan struct{}, batchConcurrency)
 		var wg sync.WaitGroup
-		for _, st := range uidList {
+		for _, st := range uids {
 			a := p.cfg.Pool.AuthByUID(st.UID)
 			if a == nil {
 				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
@@ -215,13 +205,15 @@ func (p *Panel) runBatchAsync(w http.ResponseWriter, kind, label string, fn batc
 			}(a, st)
 		}
 		wg.Wait()
-		p.invalidateInviteCache()
+		if invalidate {
+			p.invalidateInviteCache()
+		}
 	})
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uidList), "kind": kind})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(uids), "kind": kind})
 }
 
 // balanceAllAsync 批量刷新余额（进度版）：并发刷新各账号余额并逐条 Inc，整批结束后统一失效看板缓存。

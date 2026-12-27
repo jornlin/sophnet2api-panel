@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"os"
@@ -95,6 +96,7 @@ func TestAccountPasswordChangeWrongOld(t *testing.T) {
 
 // 批量首次设置：无密码账户被设置随机密码并落盘；已有密码 / 上游已有密码的跳过。
 func TestPasswordFirstSetAll(t *testing.T) {
+	var mu sync.Mutex
 	var setCalls []string
 	seenMe := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,11 +105,15 @@ func TestPasswordFirstSetAll(t *testing.T) {
 		case "/api/sys/user/me":
 			// 两个测试账号 token 完全相同（uid 在 JSON 字段里），无法按 token 区分；
 			// 改为按 token 相同判定：第一次遇到返回 hasPassword=false，之后同一 token 视为已有密码。
-			if seenMe {
-				w.Write([]byte(`{"status":0,"result":{"name":"n","phoneNumber":"13800000002","hasPassword":true}}`))
-			} else {
-				seenMe = true
+			// 并发下首个到达 /me 的账号会被设置；测试只断言「恰好一个账号被设置」。
+			mu.Lock()
+			first := !seenMe
+			seenMe = true
+			mu.Unlock()
+			if first {
 				w.Write([]byte(`{"status":0,"result":{"name":"n","phoneNumber":"13800000001","hasPassword":false}}`))
+			} else {
+				w.Write([]byte(`{"status":0,"result":{"name":"n","phoneNumber":"13800000002","hasPassword":true}}`))
 			}
 		case "/api/sys/user/me/password":
 			var m map[string]any
@@ -115,7 +121,9 @@ func TestPasswordFirstSetAll(t *testing.T) {
 			if _, hasOld := m["oldPassword"]; hasOld {
 				t.Errorf("first-set call should not carry oldPassword: %v", m)
 			}
+			mu.Lock()
 			setCalls = append(setCalls, tokOf(r))
+			mu.Unlock()
 			w.Write([]byte(`{"status":0,"message":"请求成功","result":true}`))
 		default:
 			w.WriteHeader(404)
@@ -145,10 +153,20 @@ func TestPasswordFirstSetAll(t *testing.T) {
 	if len(setCalls) != 1 {
 		t.Fatalf("setCalls = %v", setCalls)
 	}
-	a := accts.AuthByUID("100001")
-	pw := a.PasswordValue()
-	if !ValidPassword(pw) || a.Snapshot().PasswordSetAt == "" {
-		t.Fatalf("generated password invalid: %q setAt=%q", pw, a.Snapshot().PasswordSetAt)
+	// 并发下首个调用 /me 的账号会被设置：恰好一个账号带「设置时间」即为批量设置成功
+	//（100003 预先设的密码没有 PasswordSetAt，不计入）。
+	set := 0
+	var pw, setAt string
+	for _, u := range []string{"100001", "100002", "100003"} {
+		v := accts.AuthByUID(u).PasswordValue()
+		at := accts.AuthByUID(u).Snapshot().PasswordSetAt
+		if v != "" && at != "" {
+			set++
+			pw, setAt = v, at
+		}
+	}
+	if set != 1 || !ValidPassword(pw) || setAt == "" {
+		t.Fatalf("generated password invalid: set=%d pw=%q setAt=%q", set, pw, setAt)
 	}
 }
 

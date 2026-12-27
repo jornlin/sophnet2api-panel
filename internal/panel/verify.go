@@ -187,6 +187,10 @@ func (p *Panel) accountsVerifyAll(w http.ResponseWriter, r *http.Request) {
 			go func(a *auth.Auth, st pool.Status) {
 				defer wg.Done()
 				defer func() { <-sem }()
+				if a.APIKeyValue() == "" {
+					t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Skipped: true, Message: "无 API Key，跳过"})
+					return
+				}
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				okV, msg, dead := p.verifyAccount(ctx, a, model)

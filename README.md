@@ -155,7 +155,7 @@ docker compose up -d --build
   - **资料**：账号密码（保存/查看/复制/清除/修改密码——调上游 `/api/sys/user/me/password` 并保存新密码）、用户中心资料与导出账号 JSON
   - 添加账号（弹窗 Tab，默认「设备授权」）：设备授权 / 账号 JSON 导入
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）。目录来源 = 管理面定价目录 + 公开能力信息 + 推理域 `GET /v1/models` 补缺（新上线模型/变体如 `deepseek-v4.1-flash-1214-highspeed` 优先出现在 `/v1/models`，定价目录可能滞后）：缺失条目价格显示「未定价」、`variant_of` 标出基础模型并继承其上下文/模态/推理能力；「支持账号」列来自「实测账号模型」按钮逐账号探测 `GET /v1/models` 的能力矩阵（也可由系统设置里的周期探测刷新）
-- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；批量操作并发 8 执行；当天签到/提现进度记录在 `checkin_state.json`（`state_file` 同目录，跨天清空）：批量签到跳过今日已签到账号、批量提现跳过今日已提现/无新 Token 账号（直接跳过不打上游 welfare），有新 Token 入账（签到成功/领取任务/welfare 查到 Token>0）时自动解除提现跳过；服务端 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）；前端进页面优先渲染浏览器本地缓存（localStorage）或内存数据，不自动拉取（全账号聚合 200+ 账号较慢），点「刷新数据」强制刷新全量；签到/领取/提现/兑换等操作后自动刷新；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
+- **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；批量操作并发 8 执行；当天签到/提现/兑换进度记录在 `checkin_state.json`（`state_file` 同目录，跨天清空）：批量签到跳过今日已签到账号、批量提现跳过今日已提现/无新 Token 账号、批量兑换跳过今日已兑换/无新奖励金账号（均直接跳过不打上游），有新 Token 入账（签到成功/领取任务/welfare 查到 Token>0）时自动解除提现跳过、有新奖励金（邀请汇总 currentReward>0）时自动解除兑换跳过；批量操作并发 8 执行；服务端 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）；前端进页面优先渲染浏览器本地缓存（localStorage）或内存数据，不自动拉取（全账号聚合 200+ 账号较慢），点「刷新数据」强制刷新全量；签到/领取/提现/兑换等操作后自动刷新；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
 - **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；全账号聚合较慢（200+ 账号 × 上游约 4s），所以**进页面立即渲染骨架并优先用浏览器本地缓存（localStorage，按日期区间保存，最多 8 个区间）秒开**，没有缓存才等待接口；要最新数据点右上「刷新」按钮（跳过服务端 10 分钟缓存强制重拉，按钮显示「刷新中…」不阻塞旧数据）；标题旁显示「本地缓存 · 保存于…」/「缓存 HH:mm」/「更新于 HH:mm」；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
@@ -182,7 +182,7 @@ docker compose up -d --build
 | POST | `/panel/api/accounts/{uid}/key/test?hint=` | 测指定/在用 API Key 连通性 |
 | POST | `/panel/api/accounts/{uid}/selftest` | 账号自检（`{kind:text|vision|reasoning|image, model, prompt?}`，直打上游验证） |
 | POST | `/panel/api/accounts/{uid}/verify` | 单账号验活（最小推理请求）：账号级失效自动禁用并写原因；`?disable=0` 关闭自动禁用 |
-| POST | `/panel/api/accounts/verify-all` | 批量账号验活（异步任务，`kind=verify`，进度查 `/panel/api/batch/progress`）；沿用同一判定口径 |
+| POST | `/panel/api/accounts/verify-all` | 批量账号验活（异步任务，`kind=verify`，并发 4，进度查 `/panel/api/batch/progress`）；无 API Key 的账号直接跳过；沿用同一判定口径 |
 | POST | `/panel/api/accounts/{uid}/key/with-reauth` | 二次验证 + 重建 Key 一步完成（验证后同样先删除旧 Key 再创建，`{method, channel, code, password}`） |
 | GET | `/panel/api/accounts/{uid}/invite` | 邀请与奖励（邀请码/统计/记录/充值卡） |
 | GET | `/panel/api/accounts/{uid}/checkin` | 签到福利（签到状态/日历/任务/Token 汇总） |
@@ -195,7 +195,7 @@ docker compose up -d --build
 | POST | `/panel/api/checkin/do-all` | 批量签到（今日已签到账号直接跳过不打上游；异步：返回 `{ok,task_id,total,kind}`） |
 | POST | `/panel/api/checkin/task/claim-all` | 批量领取可领取的每日任务奖励（异步：返回 `{ok,task_id,total,kind}`） |
 | POST | `/panel/api/checkin/withdraw-all` | 批量 Token 提现到余额（今日已提现/无新 Token 账号直接跳过不打上游；异步同上） |
-| POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；无可兑换账号跳过；异步同上） |
+| POST | `/panel/api/reward/exchange-all` | 批量奖励金兑换（`{type:balance|prepaid-card}`；今日已兑换/无新奖励金账号直接跳过不打上游；异步同上） |
 | GET | `/panel/api/batch/progress?id=` | 批量任务进度（`done/total/ok/failed/skipped/elapsed_ms/finished/results`）；同 kind 并发返回 `{busy:true}` |
 | POST | `/panel/api/accounts/{uid}/deactivate` | 注销账号（需 `{confirm:true}`） |
 | POST | `/panel/api/accounts/{uid}/restore` | 恢复已注销账号 |

@@ -14,8 +14,8 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/pool"
 )
 
-// modelsProbeConcurrency 全账号探测并发数（单次 /v1/models 约 0.15s，94 账号约 3s）。
-const modelsProbeConcurrency = 4
+// modelsProbeConcurrency 全账号探测并发数（单次 /v1/models 约 0.15s，并发 4→8 后 200+ 账号约 5s）。
+const modelsProbeConcurrency = 8
 
 // probeAccountModels 探测单个账号的可用模型并写入缓存。
 func (p *Panel) probeAccountModels(a *auth.Auth) ([]string, error) {

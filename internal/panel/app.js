@@ -3512,7 +3512,7 @@ async function dispatchAct(act, btn, uid) {
       const pv = await runBatchTask('/panel/api/accounts/verify-all', '{}', '批量账号验活');
       if (!pv) return;
       const auto = (pv.results || []).filter(x => (x.message || '').includes('已自动禁用')).length;
-      toast('验活完成：存活 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0) + (auto ? '（自动禁用 ' + auto + ' 个）' : ''), (pv.failed ? 'warn' : 'ok'));
+      toast('验活完成：存活 ' + (pv.ok ?? 0) + ' / 失败 ' + (pv.failed ?? 0) + (pv.skipped ? ' / 跳过 ' + pv.skipped : '') + (auto ? '（自动禁用 ' + auto + ' 个）' : ''), (pv.failed ? 'warn' : 'ok'));
       reloadCurrent(); return;
     }
     if (act === 'acc-verify') {

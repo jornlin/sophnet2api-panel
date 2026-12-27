@@ -1424,7 +1424,7 @@ func passwordErrText(err error) string {
 // 对每个账号调 POST /api/sys/user/me/password（不带 oldPassword，新密码随机生成），
 // 成功后写入 accounts/<uid>.json 的 password + password_set_at。
 // body 可选：{uids:[...]} 限定账号；缺省 = 全部「本地无 password 且上游 hasPassword=false」的账号。
-// 返回逐账号结果 {uid, ok, password?, error?}。
+// 返回逐账号结果 {uid, ok, password?, error?}。并发执行（本地已有密码 / 上游已有密码的直接跳过）。
 func (p *Panel) passwordFirstSetAll(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		UIDs []string `json:"uids"`
@@ -1440,44 +1440,27 @@ func (p *Panel) passwordFirstSetAll(w http.ResponseWriter, r *http.Request) {
 			toRun = append(toRun, st)
 		}
 	}
-	id, err := p.startBatch("pwd-first-set", "批量首次设置密码", len(toRun), func(t *batchTask) {
-		for _, st := range toRun {
-			a := p.cfg.Pool.AuthByUID(st.UID)
-			if a == nil {
-				t.Inc(batchResult{UID: st.UID, OK: false, Message: "账号不存在"})
-				continue
-			}
-			if strings.TrimSpace(a.PasswordValue()) != "" {
-				t.IncSkipped(st.UID, "本地已有密码")
-				continue
-			}
-			if err := p.cfg.Upstream.EnsureSession(a); err != nil {
-				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: "续期失败: " + publicErr(err)})
-				continue
-			}
-			if me, err := p.cfg.Upstream.UserMeOf(a.TokenValue()); err == nil && me != nil && me.HasPassword {
-				t.IncSkipped(st.UID, "上游账号已有密码，未覆盖")
-				continue
-			}
-			pw := GeneratePassword()
-			if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), "", pw); err != nil {
-				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: passwordErrText(err)})
-				continue
-			}
-			a.SetPassword(pw)
-			a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
-			if err := a.SaveAtomic(); err != nil {
-				t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: false, Message: "上游已设置但本地保存失败: " + err.Error()})
-				continue
-			}
-			t.Inc(batchResult{UID: st.UID, Nickname: st.Nickname, OK: true, Message: "已设置随机密码：" + pw})
+	p.runBatchAsync(w, "pwd-first-set", "批量首次设置密码", toRun, false, func(a *auth.Auth, st pool.Status) batchResult {
+		if strings.TrimSpace(a.PasswordValue()) != "" {
+			return batchResult{OK: true, Skipped: true, Message: "本地已有密码"}
 		}
+		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
+			return batchResult{OK: false, Message: "续期失败: " + publicErr(err)}
+		}
+		if me, err := p.cfg.Upstream.UserMeOf(a.TokenValue()); err == nil && me != nil && me.HasPassword {
+			return batchResult{OK: true, Skipped: true, Message: "上游账号已有密码，未覆盖"}
+		}
+		pw := GeneratePassword()
+		if err := p.cfg.Upstream.ChangePassword(a.TokenValue(), "", pw); err != nil {
+			return batchResult{OK: false, Message: passwordErrText(err)}
+		}
+		a.SetPassword(pw)
+		a.SetPasswordSetAt(time.Now().Format(time.RFC3339))
+		if err := a.SaveAtomic(); err != nil {
+			return batchResult{OK: false, Message: "上游已设置但本地保存失败: " + err.Error()}
+		}
+		return batchResult{OK: true, Message: "已设置随机密码：" + pw}
 	})
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"busy": true, "message": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "task_id": id, "total": len(toRun), "kind": "pwd-first-set"})
 }
 
 // accountKeyGet 按需返回本地保存的完整 API Key（面板已鉴权），供「查看 / 复制」。
@@ -1832,6 +1815,7 @@ func (p *Panel) accountInvite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	p.observeReward(uid, info)
 	writeJSON(w, http.StatusOK, info)
 }
 
@@ -1974,6 +1958,9 @@ func (p *Panel) accountRewardExchange(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, publicErr(err))
 		return
 	}
+	if p.checkin != nil {
+		p.checkin.MarkExchanged(a.UID)
+	}
 	p.invalidateInviteCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
@@ -2041,6 +2028,7 @@ func (p *Panel) fetchInviteAll() map[string]any {
 	}
 	rows := make([]inviteAllRow, len(refs))
 	checkinOK := make([]bool, len(refs))
+	invOK := make([]bool, len(refs))
 	// 有限并发：同一账号的 invite 汇总与签到福利并行拉；账号之间最多 inviteAllConcurrency 个并发。
 	sem := make(chan struct{}, inviteAllConcurrency)
 	var wg sync.WaitGroup
@@ -2074,6 +2062,7 @@ func (p *Panel) fetchInviteAll() map[string]any {
 				return
 			}
 			if invErr == nil && inv != nil {
+				invOK[i] = true
 				row.InviteCode = inv.InviteCode
 				row.TotalInviteCount = inv.TotalInviteCount
 				row.MonthInviteCount = inv.MonthInviteCount
@@ -2108,7 +2097,7 @@ func (p *Panel) fetchInviteAll() map[string]any {
 	var sumTotReward, sumCurReward float64
 	var sumToken, sumEarned, sumWithdrawn, sumClaimReward int64
 	var sumTotalInvite, sumMonthInvite, sumRecharge, sumClaimTasks, sumCheckinAcc, sumTodayChecked, sumCurRewardAcc, sumTokenAcc int
-	var obsChecked, obsTokPos, obsTokEmpty []string
+	var obsChecked, obsTokPos, obsTokEmpty, obsRewPos, obsRewEmpty []string
 	for ri, row := range rows {
 		if checkinOK[ri] {
 			if row.TodayCheckedIn {
@@ -2119,6 +2108,11 @@ func (p *Panel) fetchInviteAll() map[string]any {
 			} else {
 				obsTokEmpty = append(obsTokEmpty, row.UID)
 			}
+		}
+		if invOK[ri] && row.CurrentReward > 0 {
+			obsRewPos = append(obsRewPos, row.UID)
+		} else if invOK[ri] {
+			obsRewEmpty = append(obsRewEmpty, row.UID)
 		}
 		sumTotalInvite += row.TotalInviteCount
 		sumMonthInvite += row.MonthInviteCount
@@ -2144,7 +2138,7 @@ func (p *Panel) fetchInviteAll() map[string]any {
 		sumClaimReward += row.ClaimableReward
 	}
 	if p.checkin != nil {
-		p.checkin.Observe(obsChecked, obsTokPos, obsTokEmpty)
+		p.checkin.Observe(obsChecked, obsTokPos, obsTokEmpty, obsRewPos, obsRewEmpty)
 	}
 	return map[string]any{
 		"accounts": rows,
@@ -2317,7 +2311,7 @@ func (p *Panel) observeCheckin(uid string, d *sophnet.CheckinWelfare) {
 
 // checkinDoAll 全部账号今日签到（今日已签到的直接跳过，不打上游）——异步 + 进度轮询。
 func (p *Panel) checkinDoAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatchAsync(w, "checkin-do", "全部账号今日签到", func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-do", "全部账号今日签到", p.cfg.Pool.List(), true, func(a *auth.Auth, st pool.Status) batchResult {
 		if p.checkin != nil && p.checkin.IsCheckedIn(st.UID) {
 			return batchResult{OK: true, Skipped: true, Message: "今日已签到，跳过"}
 		}
@@ -2386,7 +2380,7 @@ func asFloatAny(v any) (float64, bool) {
 
 // checkinClaimAll 全部账号领取可领取的每日任务奖励——异步 + 进度轮询。
 func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatchAsync(w, "checkin-claim", "全部账号领取可领任务", func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-claim", "全部账号领取可领任务", p.cfg.Pool.List(), true, func(a *auth.Auth, st pool.Status) batchResult {
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2417,7 +2411,7 @@ func (p *Panel) checkinClaimAll(w http.ResponseWriter, r *http.Request) {
 
 // checkinWithdrawAll 全部账号 Token 提现到余额（已提现 / 无可提现的直接跳过，不打上游）——异步 + 进度轮询。
 func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
-	p.runBatchAsync(w, "checkin-withdraw", "全部账号 Token 提现", func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "checkin-withdraw", "全部账号 Token 提现", p.cfg.Pool.List(), true, func(a *auth.Auth, st pool.Status) batchResult {
 		if p.checkin != nil && p.checkin.IsWithdrawn(st.UID) {
 			return batchResult{OK: true, Skipped: true, Message: "已提现或无新 Token，跳过"}
 		}
@@ -2445,7 +2439,20 @@ func (p *Panel) checkinWithdrawAll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// rewardExchangeAll 全部账号把可兑换奖励金兑换到余额或充值卡（body: {type}；无可兑换的跳过）。
+// observeReward 用一次邀请汇总结果更新当天奖励金兑换进度：
+// 有可兑换奖励金则清除「已兑换」标记；无可兑换则标记（避免批量兑换重复打上游）。
+func (p *Panel) observeReward(uid string, inv *sophnet.InviteInfo) {
+	if p.checkin == nil || inv == nil || uid == "" {
+		return
+	}
+	if inv.CurrentRewardAmt > 0 {
+		p.checkin.ClearExchanged(uid)
+	} else {
+		p.checkin.MarkExchanged(uid)
+	}
+}
+
+// rewardExchangeAll 全部账号把可兑换奖励金兑换到余额或充值卡（body: {type}；今日已兑换/无可兑换的直接跳过）。
 func (p *Panel) rewardExchangeAll(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Type string `json:"type"`
@@ -2455,7 +2462,10 @@ func (p *Panel) rewardExchangeAll(w http.ResponseWriter, r *http.Request) {
 	if in.Type == "prepaid-card" {
 		typ = "exchange-to-prepaid-card"
 	}
-	p.runBatchAsync(w, "reward-exchange", "全部账号奖励金兑换", func(a *auth.Auth, st pool.Status) batchResult {
+	p.runBatchAsync(w, "reward-exchange", "全部账号奖励金兑换", p.cfg.Pool.List(), true, func(a *auth.Auth, st pool.Status) batchResult {
+		if p.checkin != nil && p.checkin.IsExchanged(st.UID) {
+			return batchResult{OK: true, Skipped: true, Message: "已兑换或无可兑换奖励金，跳过"}
+		}
 		if err := p.cfg.Upstream.EnsureSession(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
@@ -2464,13 +2474,19 @@ func (p *Panel) rewardExchangeAll(w http.ResponseWriter, r *http.Request) {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
 		if inv.CurrentRewardAmt <= 0 {
-			return batchResult{OK: true, Message: "无可兑换奖励金，跳过"}
+			if p.checkin != nil {
+				p.checkin.MarkExchanged(st.UID)
+			}
+			return batchResult{OK: true, Skipped: true, Message: "无可兑换奖励金，跳过"}
 		}
 		if err := p.cfg.Upstream.EnsureContext(a); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
 		}
 		if _, err := p.cfg.Upstream.RewardExchange(a.TokenValue(), a.OrgID, inv.CurrentRewardAmt, typ); err != nil {
 			return batchResult{OK: false, Message: publicErr(err)}
+		}
+		if p.checkin != nil {
+			p.checkin.MarkExchanged(st.UID)
 		}
 		return batchResult{OK: true, Message: "已兑换 ¥" + strconv.FormatFloat(inv.CurrentRewardAmt, 'f', 2, 64), Reward: inv.CurrentRewardAmt}
 	})
