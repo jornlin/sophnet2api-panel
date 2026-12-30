@@ -308,10 +308,9 @@ function teamQuotaBreakdown(b) {
 // API 不可用的信控标注实际可用范围（仅 SophTeam Agent/Code 可用）或已锁定；
 // sophteamOnlyBalance（2026-12-29 上游新增）不计入 currentBalance，仅 SophTeam 渠道可用。
 function creditNoteText(b) {
+  // 仅提示信控范围相关；「另有 SophTeam 专用 ¥X」等重复信息由 Team 额度列/详情展示，不再堆叠。
   if (!b) return '';
   const notes = [];
-  const st = +b.sophteamOnlyBalance || 0;
-  if (st > 0) notes.push(`另有 SophTeam 专用 ${fmtMoney(st)} 不计入`);
   const c = +b.creditLimit || 0;
   if (c > 0) {
     if (b.creditLimitLocked) notes.push('信控已锁定');
