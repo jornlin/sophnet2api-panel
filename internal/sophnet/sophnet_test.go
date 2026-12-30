@@ -158,6 +158,60 @@ func TestBalanceOfCreditLocked(t *testing.T) {
 	}
 }
 
+// BalanceOf 应解析 sophteamOnlyBalance（上游 2026-12-29 新增，字符串形式）；
+// 它是 SophTeam 专用、上游 currentBalance 已不含它，不参与 APIUsableBalance 扣减。
+func TestBalanceOfSophteamOnlyBalance(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":0,"result":{"currentBalance":395.07,"sophteamOnlyBalance":"460.00000000","currentBalanceWithoutGift":0,"currentGiftBalance":395.07,"creditLimitScope":"ALL","creditLimitLocked":false}}`))
+	}))
+	defer srv.Close()
+	c := New()
+	c.SetHosts("", "", srv.URL)
+	b, err := c.BalanceOf("tok", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(b.SophteamOnlyBalance-460) > 1e-9 {
+		t.Errorf("SophteamOnlyBalance = %v, want 460", b.SophteamOnlyBalance)
+	}
+	// currentBalance 不含 SophTeam 专用，API 可用余额就是 currentBalance，不能再扣 460
+	if math.Abs(b.APIUsableBalance()-395.07) > 1e-9 {
+		t.Errorf("APIUsableBalance = %v, want 395.07", b.APIUsableBalance())
+	}
+	// 数字形式也要能解析
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":0,"result":{"currentBalance":1,"sophteamOnlyBalance":70}}`))
+	}))
+	defer srv2.Close()
+	c2 := New()
+	c2.SetHosts("", "", srv2.URL)
+	b2, err := c2.BalanceOf("tok", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(b2.SophteamOnlyBalance-70) > 1e-9 {
+		t.Errorf("numeric SophteamOnlyBalance = %v, want 70", b2.SophteamOnlyBalance)
+	}
+}
+
+// BalanceDetailsOf 应解析流水的 sophteamOnlyBalance（重分类行）。
+func TestBalanceDetailsSophteamOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":0,"result":{"pageNum":1,"pageSize":20,"size":1,"pages":1,"total":1,"list":[{"changeType":"system-adjust","changeAmount":0,"sophteamOnlyChange":0,"sophteamOnlyBalance":460.0,"currentBalance":401.4314,"currentBalanceWithoutGift":0,"transNo":"ST-RECLASS2-250130","des":"邀请赠金转为 SophTeam 专用（第二批）","createdAt":"2026-12-29T22:39:18.780+00:00"}]}}`))
+	}))
+	defer srv.Close()
+	c := New()
+	c.SetHosts("", "", srv.URL)
+	d, err := c.BalanceDetailsOf("tok", "1", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.List) != 1 || math.Abs(d.List[0].SophteamOnlyBalance-460) > 1e-9 {
+		t.Errorf("details: %+v", d.List)
+	}
+}
+
 // APIUsableBalance：仅 scope=ALL 且未锁定的信控计入 API 可用余额；
 // SOPHTEAM / SOPHTEAM_CODE 信控（新用户额度）与已锁定信控要扣除。
 func TestAPIUsableBalance(t *testing.T) {
@@ -173,6 +227,7 @@ func TestAPIUsableBalance(t *testing.T) {
 		{"credit SOPHTEAM_CODE restricted", Balance{CurrentBalance: 462.17, CreditLimit: 100, CreditLimitScope: "SOPHTEAM_CODE", CurrentGiftBalance: 362.17}, 362.17, false},
 		{"credit locked", Balance{CurrentBalance: 50, CreditLimit: 100, CreditLimitScope: "ALL", CreditLimitLocked: true}, -50, false},
 		{"empty scope conservative", Balance{CurrentBalance: 20, CreditLimit: 100}, -80, false},
+		{"sophteamOnly excluded from currentBalance", Balance{CurrentBalance: 395.07, SophteamOnlyBalance: 460, CreditLimitScope: "ALL"}, 395.07, false},
 	}
 	for _, c := range cases {
 		if got := c.b.APIUsableBalance(); math.Abs(got-c.want) > 1e-9 {

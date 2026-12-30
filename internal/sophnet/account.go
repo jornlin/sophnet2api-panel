@@ -36,6 +36,10 @@ type Balance struct {
 	CreditLimitLocked         bool    `json:"creditLimitLocked,omitempty"`
 	CurrentDebt               float64 `json:"currentDebt"`
 	SecurityDeposit           float64 `json:"securityDeposit"`
+	// SophteamOnlyBalance SophTeam 专用余额（¥）。上游 2026-12-29 新增，字符串形式（如
+	// "460.00000000"）：邀请赠金重分类等只进不出公共池的部分，仅 SophTeam 渠道可用，
+	// 不计入 currentBalance，普通 API Key 不可用。
+	SophteamOnlyBalance float64 `json:"sophteamOnlyBalance,omitempty"`
 }
 
 // CreditUsableForAPI 信控额度是否可用于普通 API Key 调用。
@@ -53,6 +57,9 @@ func (b *Balance) CreditUsableForAPI() bool {
 // APIUsableBalance 返回普通 API Key 实际可用的余额（元）：
 //   - 信控可用于 API（scope=ALL 且未锁定）：currentBalance（= 充值 + 赠送 + 信控 − 欠费）；
 //   - 否则：currentBalance − creditLimit（= 充值 + 赠送 − 欠费），不含仅限 SophTeam 的信控/新用户额度。
+//
+// 注意：上游 currentBalance 本身就不含 SophteamOnlyBalance（2026-12-29 起邀请赠金重分类
+// 转入该字段，仅 SophTeam 渠道可用），所以这里不需要再扣减它。
 func (b *Balance) APIUsableBalance() float64 {
 	if b == nil {
 		return 0
@@ -167,6 +174,7 @@ func (c *Client) BalanceOf(token, orgID string) (*Balance, error) {
 		CreditLimitLocked:         boolOf(obj, "creditLimitLocked"),
 		CurrentDebt:               ftext(obj, "currentDebt"),
 		SecurityDeposit:           ftext(obj, "securityDeposit"),
+		SophteamOnlyBalance:       ftext(obj, "sophteamOnlyBalance"),
 	}, nil
 }
 
@@ -748,6 +756,8 @@ type BalanceChange struct {
 	PaymentMethod  string  `json:"paymentMethod,omitempty"`
 	Des            string  `json:"des,omitempty"`
 	CreatedAt      string  `json:"createdAt,omitempty"`
+	// SophteamOnlyBalance 该笔流水后的 SophTeam 专用余额（上游 2026-12-29 新增，重分类等行才有值）。
+	SophteamOnlyBalance float64 `json:"sophteamOnlyBalance,omitempty"`
 }
 
 // BalanceDetailsPage 余额流水分页结果。
@@ -788,14 +798,15 @@ func (c *Client) BalanceDetailsOf(token, orgID string, pageNum, pageSize int) (*
 	}
 	for _, m := range listOf(obj) {
 		out.List = append(out.List, BalanceChange{
-			TransNo:        text(m, "transNo"),
-			ChangeType:     text(m, "changeType"),
-			ChangeAmount:   ftext(m, "changeAmount"),
-			CurrentBalance: ftext(m, "currentBalance"),
-			CurrentWithout: ftext(m, "currentBalanceWithoutGift"),
-			PaymentMethod:  text(m, "paymentMethod"),
-			Des:            text(m, "des"),
-			CreatedAt:      text(m, "createdAt"),
+			TransNo:             text(m, "transNo"),
+			ChangeType:          text(m, "changeType"),
+			ChangeAmount:        ftext(m, "changeAmount"),
+			CurrentBalance:      ftext(m, "currentBalance"),
+			CurrentWithout:      ftext(m, "currentBalanceWithoutGift"),
+			PaymentMethod:       text(m, "paymentMethod"),
+			Des:                 text(m, "des"),
+			CreatedAt:           text(m, "createdAt"),
+			SophteamOnlyBalance: ftext(m, "sophteamOnlyBalance"),
 		})
 	}
 	if out.List == nil {

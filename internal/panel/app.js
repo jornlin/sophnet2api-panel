@@ -276,15 +276,23 @@ function creditScopeLabel(scope) {
   const s = String(scope || '').toUpperCase();
   return { ALL: '全部渠道', SOPHTEAM: 'SophTeam Agent', SOPHTEAM_CODE: 'SophTeam Code' }[s] || scope || '—';
 }
-// 余额下方小行灰字（信控规则）：ALL 且未锁定的信控已计入余额，不再额外标注；
-// API 不可用的信控标注实际可用范围（仅 SophTeam Agent/Code 可用）或已锁定。
+// 余额下方小行灰字（信控/SophTeam 专用余额规则）：ALL 且未锁定的信控已计入余额，不再额外标注；
+// API 不可用的信控标注实际可用范围（仅 SophTeam Agent/Code 可用）或已锁定；
+// sophteamOnlyBalance（2026-12-29 上游新增）不计入 currentBalance，仅 SophTeam 渠道可用。
 function creditNoteText(b) {
-  const c = b ? (+b.creditLimit || 0) : 0;
-  if (c <= 0) return '';
-  if (b.creditLimitLocked) return '信控已锁定';
-  if (creditUsableForAPI(b)) return '';
-  const label = creditScopeLabel(b.creditLimitScope);
-  return label && label !== '—' ? `仅 ${label} 可用` : `信控 ${fmtMoney(c)} 不可用于 API`;
+  if (!b) return '';
+  const notes = [];
+  const st = +b.sophteamOnlyBalance || 0;
+  if (st > 0) notes.push(`另有 SophTeam 专用 ${fmtMoney(st)} 不计入`);
+  const c = +b.creditLimit || 0;
+  if (c > 0) {
+    if (b.creditLimitLocked) notes.push('信控已锁定');
+    else if (!creditUsableForAPI(b)) {
+      const label = creditScopeLabel(b.creditLimitScope);
+      notes.push(label && label !== '—' ? `仅 ${label} 可用` : `信控 ${fmtMoney(c)} 不可用于 API`);
+    }
+  }
+  return notes.join(' · ');
 }
 // 可用余额构成文案（statCard 副标题，纯文本，会被 esc）。
 function balanceBreakdownText(b) {
@@ -298,6 +306,8 @@ function balanceBreakdownText(b) {
       ? `（信控 ${fmtMoney(credit)} 已锁定，API 不可用）`
       : `（信控 ${fmtMoney(credit)} 仅 ${creditScopeLabel(b.creditLimitScope)} 可用，不计入 API 余额）`;
   }
+  const st = +b.sophteamOnlyBalance || 0;
+  if (st > 0) s += ` · 另有 SophTeam 专用 ${fmtMoney(st)}（不计入 API 余额）`;
   return s;
 }
 // 余额构成（HTML 版，用于账号详情）。
@@ -311,6 +321,8 @@ function balanceCompositionHTML(b) {
     else parts.push(`信控 ${fmtMoney(credit)}<span class="tag warn">仅 ${esc(creditScopeLabel(b.creditLimitScope))} 可用</span>`);
   }
   parts.push(`欠费 ${fmtMoney(b.currentDebt)}`);
+  const st = +b.sophteamOnlyBalance || 0;
+  if (st > 0) parts.push(`SophTeam 专用 ${fmtMoney(st)}<span class="tag warn">仅 SophTeam 可用</span>`);
   return parts.join(' · ');
 }
 // 余额预警：API 可用余额低于生效阈值（未设置阈值 <=0 时按默认 1 元，与后端一致）。
@@ -734,6 +746,7 @@ async function viewOverview(root) {
   const ready = st.keys_ready != null ? st.keys_ready : accs.filter(a => a.key_state === 'ready').length;
   const totalBal = accs.reduce((s, a) => s + (a.balance ? usableBalance(a.balance) || 0 : 0), 0);
   const restrictedCredit = accs.reduce((s, a) => s + (a.balance && !creditUsableForAPI(a.balance) ? (+a.balance.creditLimit || 0) : 0), 0);
+  const sophteamOnly = accs.reduce((s, a) => s + (a.balance ? (+a.balance.sophteamOnlyBalance || 0) : 0), 0);
   const tot = (usage && usage.totals) || {};
   const successRate = (tot.requests || 0) > 0 ? Math.round(((tot.requests - (tot.errors || 0)) / tot.requests) * 100) + '%' : '—';
   $('sigDot').className = 'dot' + (d.health === 'ok' ? '' : (d.health === 'empty' ? ' warn' : ' bad'));
@@ -752,7 +765,7 @@ async function viewOverview(root) {
     <div class="stats">
       ${statCard('账号总数', st.accounts ?? 0, '', (st.accounts || 0) - (ready || 0) > 0 ? ((st.accounts - ready) + ' 个缺 Key') : '全部有可用 Key', 'user')}
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
-      ${statCard('总可用余额', fmtMoney(totalBal), 'accent', restrictedCredit > 0 ? `API 可用 · 另有仅 SophTeam 可用的信控 ${fmtMoney(restrictedCredit)} 未计入` : '各账号 API 可用余额之和', 'money')}
+      ${statCard('总可用余额', fmtMoney(totalBal), 'accent', 'API 可用' + (restrictedCredit > 0 ? ` · 另有仅 SophTeam 可用的信控 ${fmtMoney(restrictedCredit)} 未计入` : '') + (sophteamOnly > 0 ? ` · SophTeam 专用余额 ${fmtMoney(sophteamOnly)} 未计入` : '') + (restrictedCredit <= 0 && sophteamOnly <= 0 ? ' · 各账号 API 可用余额之和' : ''), 'money')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
       ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + successRate, 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
@@ -1511,7 +1524,14 @@ async function loadBalanceDetails(uid, boxId, size) {
     box.innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>时间</th><th>类型</th><th class="right">变动</th><th class="right">余额</th><th>备注</th></tr></thead><tbody>${list.map(x => {
       const neg = x.changeType === 'system-adjust';
       const amt = Number(x.changeAmount || 0);
-      return `<tr><td class="mono hint">${esc(fmtTime(x.createdAt))}</td><td><span class="tag ${x.changeType === 'deduction' ? 'warn' : 'accent'}">${esc(label[x.changeType] || x.changeType || '—')}</span></td><td class="mono right" style="color:${neg ? 'var(--bad)' : 'var(--ok)'}">${neg ? '-' : '+'}${fmtMoney(amt).replace('¥', '¥')}</td><td class="mono right">${fmtMoney(x.currentBalance)}</td><td class="hint">${esc(x.des || '')}</td></tr>`;
+      const st = Number(x.sophteamOnlyBalance || 0);
+      // 上游「邀请赠金转为 SophTeam 专用」这类重分类流水：changeAmount=0，只有 sophteamOnlyBalance 有值。
+      const reclass = st > 0 && amt === 0;
+      const amtHTML = reclass
+        ? `<span class="tag warn">转入 SophTeam 专用 ${fmtMoney(st)}</span>`
+        : `<span style="color:${neg ? 'var(--bad)' : 'var(--ok)'}">${neg ? '-' : '+'}${fmtMoney(amt)}</span>`;
+      const balHTML = fmtMoney(x.currentBalance) + (reclass ? `<div class="hint">另有专用 ${fmtMoney(st)}</div>` : '');
+      return `<tr><td class="mono hint">${esc(fmtTime(x.createdAt))}</td><td><span class="tag ${x.changeType === 'deduction' ? 'warn' : 'accent'}">${esc(label[x.changeType] || x.changeType || '—')}</span></td><td class="mono right">${amtHTML}</td><td class="mono right">${balHTML}</td><td class="hint">${esc(x.des || '')}</td></tr>`;
     }).join('')}</tbody></table></div><div class="hint" style="margin-top:6px">共 ${d.total ?? list.length} 条${d.pages > 1 ? '，第 1 / ' + d.pages + ' 页' : ''}</div>`;
   } catch (e) { box.innerHTML = `<div class="notice warn">${S().alert}<div>${esc(e.message || String(e))}</div></div>`; }
 }
@@ -2523,12 +2543,14 @@ async function viewBalance(root) {
     const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
     const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
     const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
+    const sophteamOnly = rows.reduce((s, r) => s + num(r, 'sophteamOnlyBalance'), 0);
     const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
     const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
     const todayFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0);
     const alertCnt = rows.filter(r => isBalanceAlert(r.balance)).length;
+    const extraSub = (restricted > 0 ? `，另有仅 SophTeam 可用的信控 ${fmtMoney(restricted)} 未计入` : '') + (sophteamOnly > 0 ? `；SophTeam 专用余额 ${fmtMoney(sophteamOnly)} 未计入` : '');
     $('balStats').innerHTML = `
-        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号 · API 可用' + (restricted > 0 ? `，另有仅 SophTeam 可用的信控 ${fmtMoney(restricted)} 未计入` : ''), 'money')}
+        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号 · API 可用' + extraSub, 'money')}
         ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
         ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
         ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(todayFee), 'bill')}
@@ -2669,6 +2691,7 @@ async function drawBalanceDetail(uid) {
           <div class="k">信控范围</div><div class="v">${esc(scopeLabel)}</div>
           <div class="k">信控剩余</div><div class="v mono">${b ? fmtMoney(creditRemain) : '—'}</div>
           <div class="k">当前欠费</div><div class="v mono">${b ? fmtMoney(b.currentDebt) : '—'}</div>
+          <div class="k">SophTeam 专用余额</div><div class="v mono">${b ? fmtMoney(b.sophteamOnlyBalance) : '—'} ${b && (+b.sophteamOnlyBalance || 0) > 0 ? '<span class="tag warn">仅 SophTeam 可用 · 不计入 API 余额</span>' : ''}</div>
           <div class="k">保证金</div><div class="v mono">${b ? fmtMoney(b.securityDeposit) : '—'}</div>
         </div>
       </div>
