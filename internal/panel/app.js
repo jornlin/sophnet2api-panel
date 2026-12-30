@@ -796,7 +796,7 @@ async function viewOverview(root) {
       ${statCard('账号总数', st.accounts ?? 0, '', (st.accounts || 0) - (ready || 0) > 0 ? ((st.accounts - ready) + ' 个缺 Key') : '全部有可用 Key', 'user')}
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
       ${statCard('总可用余额', fmtMoney(totalBal), 'accent', 'API 可用' + (restrictedCredit > 0 ? ` · 另有仅 SophTeam 可用的信控 ${fmtMoney(restrictedCredit)} 未计入` : '') + (sophteamOnly > 0 ? ` · SophTeam 专用余额 ${fmtMoney(sophteamOnly)} 未计入` : '') + (restrictedCredit <= 0 && sophteamOnly <= 0 ? ' · 各账号 API 可用余额之和' : ''), 'money')}
-      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'gift')}
+      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'layers')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
       ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + successRate, 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
@@ -890,6 +890,8 @@ function keyTag(a) {
 const ACC_STATE_OPTS = [['all', '全部状态'], ['ready', 'Key 已绑定'], ['missing', '缺 Key'], ['enabled', '可用中'], ['cooling', '冷却中'], ['disabled', '已禁用'], ['alert', '余额预警']];
 const ACC_TOKEN_OPTS = [['all', '全部会话'], ['ok', '有效'], ['expiring', '即将到期 (<5m)'], ['expired', '已过期']];
 const ACC_BAL_OPTS = [['all', '全部余额'], ['zero', '无余额/未刷新'], ['low', '< ¥10'], ['mid', '¥10–100'], ['high', '≥ ¥100']];
+const BAL_FILTER_OPTS = [['all', '全部余额'], ['ok', '有余额'], ['zero', '余额 ≤ 0'], ['alert', '余额预警'], ['team', '有 Team 额度'], ['debt', '有欠费'], ['nobal', '未刷新余额']];
+const BAL_SCOPE_OPTS = [['all', '全部信控范围'], ['all_scope', 'API 可用（ALL）'], ['team_scope', '仅 Team 可用'], ['none', '无信控']];
 const ACC_USAGE_OPTS = [['all', '全部用量'], ['used', '有调用'], ['unused', '未调用']];
 const ACC_ACTIVITY_OPTS = [['all', '全部运行态'], ['inflight', '有在途'], ['failing', '有失败']];
 const ACC_PWD_OPTS = [['all', '全部密码'], ['set', '已保存密码'], ['unset', '未保存密码'], ['changed', '改过密码']];
@@ -965,6 +967,17 @@ function balCellHTML(b, alert) {
     (note ? `<span class="bal-note" title="${esc(tip)}">${esc(note)}</span>` : '') + '</div>';
 }
 function balCell(a) { return balCellHTML(a.balance, a.balance_alert); }
+
+/* 金额单元格（余额看板通用）：负数标红并说明成因（上游把充值/赠送扣成负值 = 花超了），
+   0 弱化为灰；悬停给原始口径。 */
+function moneyCell(v, title) {
+  if (v == null || isNaN(v)) return '<span class="dim">—</span>';
+  const n = Number(v);
+  const txt = fmtMoney(n);
+  if (n < 0) return `<span class="bal-num bal-bad" title="${esc(title || '上游返回为负值（已超出充值/赠送额度）')}">${esc(txt)}</span>`;
+  if (n === 0) return `<span class="dim" title="${esc(title || '0')}">${esc(txt)}</span>`;
+  return `<span title="${esc(title || txt)}">${esc(txt)}</span>`;
+}
 
 /* Team 额度单元格：Team 桥可消耗的额度（信控剩余 + SophTeam 专用余额）。
    有额度显示金额 + 构成说明，为 0/未知显示「—」，title 带构成与口径。 */
@@ -1119,7 +1132,7 @@ async function viewAccounts(root) {
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
       ${statCard('已设置密码', pwdSet, pwdSet < all.length ? 'accent' : 'ok', all.length ? (all.length - pwdSet) + ' 个未设置' : '—', 'key')}
       ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 5 分钟内到期' : '无即将过期'), 'clock')}
-      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'gift')}
+      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'layers')}
       ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'money')}
     </div>
     <div class="box">
@@ -2558,56 +2571,103 @@ function balCacheLoad() {
 }
 function balCacheSave(entry) { try { localStorage.setItem(BAL_CACHE_KEY, JSON.stringify(entry)); } catch (e) { /* 配额满/隐私模式忽略 */ } }
 async function viewBalance(root) {
-  const st = qs('balance', { page: 1, size: 20, sort: 'currentBalance', dir: 'desc', q: '' });
-  let rows = [], dashRows = [], names = {};
+  const st = qs('balance', { page: 1, size: 20, sort: 'currentBalance', dir: 'desc', q: '', bal: 'all', scope: 'all' });
+  let rows = [], dashRows = [], names = {}, __balMeta = null;
   const rowName = uid => { const nm = names[uid]; return (nm && nm !== uid) ? nm : uid; };
   const num = (r, k) => r && r.balance ? +r.balance[k] || 0 : 0;
+  // 余额看板行的统一筛选（关键词 + 状态 + 信控范围），统计卡与列表共用同一结果。
+  const filterRows = () => {
+    const kw = (st.q || '').trim().toLowerCase();
+    return rows.filter(r => {
+      const b = r.balance;
+      if (st.bal === 'alert' && !isBalanceAlert(b)) return false;
+      if (st.bal === 'nobal' && b) return false;
+      if (st.bal === 'zero' && !(b && usableBalance(b) <= 0)) return false;
+      if (st.bal === 'team' && !(b && teamQuota(b) > 0)) return false;
+      if (st.bal === 'debt' && !(b && (+b.currentDebt || 0) > 0)) return false;
+      if (st.bal === 'ok' && !(b && usableBalance(b) > 0)) return false;
+      if (st.scope && st.scope !== 'all') {
+        if (!b) return false; // 未刷新余额的账号不参与信控范围筛选
+        const sc = String(b.creditLimitScope || '').toUpperCase();
+        if (st.scope === 'all_scope') { if (sc !== 'ALL') return false; }
+        else if (st.scope === 'team_scope') { if (!(sc === 'SOPHTEAM' || sc === 'SOPHTEAM_CODE' || b.creditLimitLocked)) return false; }
+        else if (st.scope === 'none') { if ((+b.creditLimit || 0) > 0) return false; }
+      }
+      if (kw && ![r.uid, rowName(r.uid), b && b.creditLimitScope, b && creditScopeLabel(b.creditLimitScope)].join(' ').toLowerCase().includes(kw)) return false;
+      return true;
+    }).sort((x, y) => {
+      // 默认（currentBalance 降序）时：未刷新余额 / 无可用余额的账号沉底更直观
+      return 0;
+    });
+  };
   const drawTable = () => {
     const tb = $('balTable'); if (!tb) return;
     const kw = (st.q || '').trim().toLowerCase();
     const cols = [
       { key: 'uid', label: '账号', sortable: true, sortVal: r => rowName(r.uid) + r.uid, render: r => { const nm = rowName(r.uid); return `<div><b>${hl(nm, kw)}</b></div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}`; } },
-      { key: 'currentBalance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? usableBalance(r.balance) : -1, render: r => r.balance ? balCellHTML(r.balance, isBalanceAlert(r.balance)) : '—' },
-      { key: 'team', label: 'Team 额度', sortable: true, right: true, mono: true, sortVal: r => r.balance ? teamQuota(r.balance) : -1, render: r => r.balance ? teamQuotaCell(r) : '—' },
-      { key: 'currentBalanceWithoutGift', label: '充值', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentBalanceWithoutGift'), render: r => r.balance ? fmtMoney(r.balance.currentBalanceWithoutGift) : '—' },
-      { key: 'currentGiftBalance', label: '赠送', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentGiftBalance'), render: r => r.balance ? fmtMoney(r.balance.currentGiftBalance) : '—' },
+      { key: 'currentBalance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? (usableBalance(r.balance) ?? -Infinity) : -Infinity, render: r => r.balance ? balCellHTML(r.balance, isBalanceAlert(r.balance)) : '—' },
+      { key: 'team', label: 'Team 额度', sortable: true, right: true, mono: true, sortVal: r => r.balance ? teamQuota(r.balance) : -Infinity, render: r => r.balance ? teamQuotaCell(r) : '—' },
+      { key: 'currentBalanceWithoutGift', label: '充值', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentBalanceWithoutGift'), render: r => r.balance ? moneyCell(r.balance.currentBalanceWithoutGift, '充值余额（不含赠送）') : '—' },
+      { key: 'currentGiftBalance', label: '赠送', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentGiftBalance'), render: r => r.balance ? moneyCell(r.balance.currentGiftBalance, '赠送余额') : '—' },
       { key: 'creditLimit', label: '信控', sortable: true, right: true, mono: true, sortVal: r => num(r, 'creditLimit'), render: r => {
-        if (!r.balance) return '—';
-        const c = +r.balance.creditLimit || 0;
+        const b = r.balance;
+        if (!b) return '—';
+        const c = +b.creditLimit || 0;
         if (!c) return '—';
-        if (creditUsableForAPI(r.balance)) return `${fmtMoney(c)} <span class="tag ok">API 可用</span>`;
-        const why = r.balance.creditLimitLocked ? '已锁定' : '仅 ' + creditScopeLabel(r.balance.creditLimitScope) + ' 可用';
-        return `${fmtMoney(c)} <span class="tag warn">${esc(why)}</span>`;
+        const rem = Math.max(0, c - (+b.currentDebt || 0));
+        if (creditUsableForAPI(b)) return `<span title="信控 ${fmtMoney(c)} · 剩余 ${fmtMoney(rem)} · 可用于 API">${fmtMoney(c)} <span class="tag ok">API 可用</span></span>`;
+        const why = b.creditLimitLocked ? '已锁定' : '仅 ' + creditScopeLabel(b.creditLimitScope) + ' 可用';
+        return `<span title="信控 ${fmtMoney(c)} · 剩余 ${fmtMoney(rem)} · ${esc(why)}">${fmtMoney(c)} <span class="tag warn">${esc(why)}</span></span>`;
+      } },
+      { key: 'creditRemain', label: '信控剩余', sortable: true, right: true, mono: true, sortVal: r => r.balance ? Math.max(0, (+r.balance.creditLimit || 0) - (+r.balance.currentDebt || 0)) : -Infinity, render: r => {
+        const b = r.balance;
+        if (!b) return '<span class="dim">—</span>';
+        const c = +b.creditLimit || 0;
+        if (!c) return '<span class="dim">—</span>';
+        const rem = Math.max(0, c - (+b.currentDebt || 0));
+        const scope = creditScopeLabel(b.creditLimitScope);
+        const why = b.creditLimitLocked ? '信控已锁定' : (creditUsableForAPI(b) ? 'API 可用' : '仅 ' + scope + ' 可用');
+        return `<span title="信控 ${fmtMoney(c)} − 欠费 ${fmtMoney(b.currentDebt)} = 剩余 ${fmtMoney(rem)} · ${esc(why)}">${fmtMoney(rem)}</span>`;
       } },
       { key: 'currentDebt', label: '欠费', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentDebt'), render: r => (r.balance && r.balance.currentDebt) ? `<span class="tag bad">${fmtMoney(r.balance.currentDebt)}</span>` : '—' },
-      { key: 'alert', label: '提醒', sortable: true, sortVal: r => isBalanceAlert(r.balance) ? 1 : 0, render: r => isBalanceAlert(r.balance) ? '<span class="tag warn"><span class="p"></span>预警</span>' : '<span class="hint">正常</span>' },
+      { key: 'alert', label: '提醒', sortable: true, sortVal: r => isBalanceAlert(r.balance) ? 1 : 0, render: r => {
+        if (!r.balance) return '<span class="hint" title="尚未刷新过余额">未刷新</span>';
+        return isBalanceAlert(r.balance) ? '<span class="tag warn"><span class="p"></span>预警</span>' : '<span class="hint">正常</span>';
+      } },
       { key: 'ops', label: '', right: true, render: r => `<button class="btn sec sm" data-act="bal-open" data-uid="${esc(r.uid)}">详情</button>` },
     ];
-    const list = rows.filter(r => !kw || [r.uid, rowName(r.uid), r.balance && r.balance.creditLimitScope].join(' ').toLowerCase().includes(kw));
+    const list = filterRows();
+    const cntEl = $('balCount');
+    if (cntEl) cntEl.textContent = `共 ${list.length} / ${rows.length} 个`;
     tb.innerHTML = clientTable(list, cols, st, kw, { empty: rows.length ? '无匹配账号' : '暂无余额数据，点击「刷新」拉取', rowClick: true, rowKey: 'uid' });
     root._balFilter = drawTable;
   };
   const applyData = (rowsIn, dashIn, namesIn, meta) => {
-    rows = rowsIn || []; dashRows = dashIn || []; names = namesIn || {};
+    rows = rowsIn || []; dashRows = dashIn || []; names = namesIn || {}; __balMeta = meta || null;
     const dashMap = {}; dashRows.forEach(r => { dashMap[r.uid] = r; });
-    const tot = rows.reduce((s, r) => s + (r.balance ? usableBalance(r.balance) || 0 : 0), 0);
-    const recharge = rows.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
-    const gift = rows.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
-    const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
-    const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
-    const sophteamOnly = rows.reduce((s, r) => s + num(r, 'sophteamOnlyBalance'), 0);
-    const teamTotal = rows.reduce((s, r) => s + (r.balance ? teamQuota(r.balance) : 0), 0);
-    const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
-    const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
-    const todayFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0);
-    const alertCnt = rows.filter(r => isBalanceAlert(r.balance)).length;
+    // 统计卡与列表使用同一筛选结果（筛选后合计随之变化），避免「筛选了却还是全量数字」的错位。
+    const fr = filterRows();
+    const tot = fr.reduce((s, r) => s + (r.balance ? usableBalance(r.balance) || 0 : 0), 0);
+    const recharge = fr.reduce((s, r) => s + num(r, 'currentBalanceWithoutGift'), 0);
+    const gift = fr.reduce((s, r) => s + num(r, 'currentGiftBalance'), 0);
+    const credit = fr.reduce((s, r) => s + num(r, 'creditLimit'), 0);
+    const restricted = fr.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
+    const sophteamOnly = fr.reduce((s, r) => s + num(r, 'sophteamOnlyBalance'), 0);
+    const teamTotal = fr.reduce((s, r) => s + (r.balance ? teamQuota(r.balance) : 0), 0);
+    const debt = fr.reduce((s, r) => s + num(r, 'currentDebt'), 0);
+    const monthFee = fr.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
+    const todayFee = fr.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0);
+    const alertCnt = fr.filter(r => isBalanceAlert(r.balance)).length;
+    const nobalCnt = fr.filter(r => !r.balance).length;
+    const filtered = fr.length !== rows.length;
     const extraSub = (restricted > 0 ? `，另有仅 SophTeam 可用的信控 ${fmtMoney(restricted)} 未计入` : '') + (sophteamOnly > 0 ? `；SophTeam 专用余额 ${fmtMoney(sophteamOnly)} 未计入` : '');
+    const scopeSub = filtered ? `已筛选 ${fr.length} / ${rows.length} 个账号` : `${rows.length} 个账号${nobalCnt ? '（' + nobalCnt + ' 个未刷新）' : ''}`;
     $('balStats').innerHTML = `
-        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', rows.length + ' 个账号 · API 可用' + extraSub, 'money')}
+        ${statCard('账号总可用余额', fmtMoney(tot), 'accent', scopeSub + ' · API 可用' + extraSub, 'money')}
         ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
         ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
         ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(todayFee), 'bill')}
-        ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', 'Team 桥可用' + (teamTotal > 0 ? '（信控剩余 + SophTeam 专用）' : ''), 'gift')}
+        ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', 'Team 桥可用' + (teamTotal > 0 ? '（信控剩余 + SophTeam 专用）' : ''), 'layers')}
         ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit) + (restricted > 0 ? `（受限 ${fmtMoney(restricted)}）` : ''), 'alert')}
         ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'clock')}`;
     drawTable();
@@ -2635,7 +2695,7 @@ async function viewBalance(root) {
       ${statCard('充值余额合计', '—', '', '', 'chart')}
       ${statCard('赠送余额合计', '—', '', '', 'gift')}
       ${statCard('本月费用合计', '—', '', '', 'bill')}
-      ${statCard('Team 额度合计', '—', '', '', 'gift')}
+      ${statCard('Team 额度合计', '—', '', '', 'layers')}
       ${statCard('欠费合计', '—', '', '', 'alert')}
       ${statCard('余额预警', '—', '', '', 'clock')}
     </div>
@@ -2644,8 +2704,11 @@ async function viewBalance(root) {
         <button class="btn sec sm" id="balReloadBtn" data-act="bal-reload" title="重新拉取余额与数据看板（跳过服务端缓存）">${S().refresh}刷新</button>
         <button class="btn sm" data-act="bal-refresh" title="向后台上游刷新全部账号余额">${S().refresh}同步全部账号余额</button></header>
       <div class="toolbar">
-        <div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称" value="${esc(st.q || '')}"></div>
+        <div class="search w-lg">${S().search}<input type="text" data-bal-q placeholder="搜索账号 UID / 昵称 / 信控范围" value="${esc(st.q || '')}"></div>
+        ${sel('data-bal-bal', BAL_FILTER_OPTS, st.bal)}
+        ${sel('data-bal-scope', BAL_SCOPE_OPTS, st.scope)}
         <span class="grow"></span>
+        <span class="hint" id="balCount"></span>
         <span class="hint" id="balMeta"></span>
         <button class="btn ghost sm" data-act="bal-clear-filters">清空筛选</button>
       </div>
@@ -2653,7 +2716,15 @@ async function viewBalance(root) {
     </div>`;
   root._balFilter = drawTable;
   const el = root.querySelector('[data-bal-q]');
-  if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; drawTable(); });
+  if (el) el.addEventListener('input', () => { st.q = el.value; st.page = 1; applyData(rows, dashRows, names, __balMeta); });
+  root.querySelectorAll('[data-bal-bal],[data-bal-scope]').forEach(selEl => {
+    selEl.addEventListener('change', () => {
+      if (selEl.matches('[data-bal-bal]')) st.bal = selEl.value;
+      if (selEl.matches('[data-bal-scope]')) st.scope = selEl.value;
+      st.page = 1;
+      applyData(rows, dashRows, names, __balMeta);
+    });
+  });
   const gen = (root._balGen = (root._balGen || 0) + 1);
   const loadData = async (forceDash, userInitiated) => {
     const btn = $('balReloadBtn');
@@ -3654,7 +3725,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'mod-clear-filters') { QS.models = { page: 1, size: QS.models ? QS.models.size || 20 : 20, sort: 'context_length', dir: 'desc', q: '', fn: '', ctx: 'all', mm: 'all', avail: 'all' }; reloadCurrent(); return; }
   if (act === 'inv-clear-filters') { const st = qs('invite', {}); st.q = ''; st.page = 1; const q = document.querySelector('#viewRoot [data-inv-q]'); if (q) q.value = ''; filterInviteTable(); return; }
   if (act === 'bill-clear-filters') { QS.billing.q = ''; QS.billing.page = 1; reloadCurrent(); return; }
-  if (act === 'bal-clear-filters') { QS.balance.q = ''; QS.balance.page = 1; reloadCurrent(); return; }
+  if (act === 'bal-clear-filters') { QS.balance.q = ''; QS.balance.bal = 'all'; QS.balance.scope = 'all'; QS.balance.page = 1; reloadCurrent(); return; }
   if (act === 'usg-clear-filters') { QS.usage.q = ''; QS.usage.page = 1; reloadCurrent(); return; }
   if (act === 'log-clear-filters') { QS.logs.ch = ''; QS.logs.q = ''; QS.logs.page = 1; reloadCurrent(); return; }
   if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', channel: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
