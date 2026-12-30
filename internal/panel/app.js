@@ -2595,9 +2595,6 @@ async function viewBalance(root) {
       }
       if (kw && ![r.uid, rowName(r.uid), b && b.creditLimitScope, b && creditScopeLabel(b.creditLimitScope)].join(' ').toLowerCase().includes(kw)) return false;
       return true;
-    }).sort((x, y) => {
-      // 默认（currentBalance 降序）时：未刷新余额 / 无可用余额的账号沉底更直观
-      return 0;
     });
   };
   const drawTable = () => {
