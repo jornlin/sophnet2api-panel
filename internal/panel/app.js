@@ -276,6 +276,34 @@ function creditScopeLabel(scope) {
   const s = String(scope || '').toUpperCase();
   return { ALL: '全部渠道', SOPHTEAM: 'SophTeam Agent', SOPHTEAM_CODE: 'SophTeam Code' }[s] || scope || '—';
 }
+// Team 专属可用额度（镜像后端 sophnet.Balance.SophteamQuota）：
+// 普通 API 不可用的信控剩余（creditLimit − currentDebt，>0 部分，且未锁定）+ sophteamOnlyBalance。
+// 这部分只能走 Sophteam Team 桥消耗，用于账号管理/余额看板的「Team 额度」列与选号判断。
+function teamQuota(b) {
+  if (!b) return 0;
+  let q = 0;
+  const c = +b.creditLimit || 0;
+  if (c > 0 && !b.creditLimitLocked && !creditUsableForAPI(b)) {
+    const rem = c - (+b.currentDebt || 0);
+    if (rem > 0) q += rem;
+  }
+  const st = +b.sophteamOnlyBalance || 0;
+  if (st > 0) q += st;
+  return q;
+}
+// Team 额度构成文案（tooltip/副标题，纯文本）。
+function teamQuotaBreakdown(b) {
+  if (!b) return '';
+  const parts = [];
+  const c = +b.creditLimit || 0;
+  if (c > 0 && !b.creditLimitLocked && !creditUsableForAPI(b)) {
+    const rem = c - (+b.currentDebt || 0);
+    if (rem > 0) parts.push(`信控剩余 ${fmtMoney(rem)}`);
+  }
+  const st = +b.sophteamOnlyBalance || 0;
+  if (st > 0) parts.push(`SophTeam 专用 ${fmtMoney(st)}`);
+  return parts.join(' + ');
+}
 // 余额下方小行灰字（信控/SophTeam 专用余额规则）：ALL 且未锁定的信控已计入余额，不再额外标注；
 // API 不可用的信控标注实际可用范围（仅 SophTeam Agent/Code 可用）或已锁定；
 // sophteamOnlyBalance（2026-12-29 上游新增）不计入 currentBalance，仅 SophTeam 渠道可用。
@@ -709,6 +737,7 @@ function ovCols() {
     { key: 'key', label: 'Key / 会话', sortable: true, sortVal: a => (a.key_state === 'ready' ? 0 : 2) + (a.token_state === 'expired' ? 0 : 1), render: a => `<div class="kvstack"><div class="kv-row">${a.key_state === 'ready' ? `<span class="tag ok"><span class="p"></span>已绑定</span><span class="mono hint">${esc(a.api_key_hint || '')}</span>` : '<span class="tag bad"><span class="p"></span>未绑定</span>'}</div><div>${tokenTag(a)}</div></div>` },
     { key: 'status', label: '状态', sortable: true, sortVal: a => a.disabled ? 3 : a.cooling ? 2 : a.balance_alert ? 1 : 0, render: a => `<div class="st-cell">${acctStatusTag(a)}${accBadges(a)}</div>` },
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; }, render: a => balCell(a) },
+    { key: 'team', label: 'Team 额度', sortable: true, right: true, mono: true, sortVal: a => a.balance ? teamQuota(a.balance) : -1, render: a => teamQuotaCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
     { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
     { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
@@ -747,6 +776,7 @@ async function viewOverview(root) {
   const totalBal = accs.reduce((s, a) => s + (a.balance ? usableBalance(a.balance) || 0 : 0), 0);
   const restrictedCredit = accs.reduce((s, a) => s + (a.balance && !creditUsableForAPI(a.balance) ? (+a.balance.creditLimit || 0) : 0), 0);
   const sophteamOnly = accs.reduce((s, a) => s + (a.balance ? (+a.balance.sophteamOnlyBalance || 0) : 0), 0);
+  const teamTotal = accs.reduce((s, a) => s + (a.balance ? teamQuota(a.balance) : 0), 0);
   const tot = (usage && usage.totals) || {};
   const successRate = (tot.requests || 0) > 0 ? Math.round(((tot.requests - (tot.errors || 0)) / tot.requests) * 100) + '%' : '—';
   $('sigDot').className = 'dot' + (d.health === 'ok' ? '' : (d.health === 'empty' ? ' warn' : ' bad'));
@@ -766,6 +796,7 @@ async function viewOverview(root) {
       ${statCard('账号总数', st.accounts ?? 0, '', (st.accounts || 0) - (ready || 0) > 0 ? ((st.accounts - ready) + ' 个缺 Key') : '全部有可用 Key', 'user')}
       ${statCard('可用 Key', ready ?? 0, ready > 0 ? 'ok' : 'warn', ready === 0 ? '网关无法推理' : '可直接调用', 'key')}
       ${statCard('总可用余额', fmtMoney(totalBal), 'accent', 'API 可用' + (restrictedCredit > 0 ? ` · 另有仅 SophTeam 可用的信控 ${fmtMoney(restrictedCredit)} 未计入` : '') + (sophteamOnly > 0 ? ` · SophTeam 专用余额 ${fmtMoney(sophteamOnly)} 未计入` : '') + (restrictedCredit <= 0 && sophteamOnly <= 0 ? ' · 各账号 API 可用余额之和' : ''), 'money')}
+      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'gift')}
       ${statCard('禁用 / 冷却', (st.disabled ?? 0) + ' / ' + (st.cooling ?? 0), (st.disabled || st.cooling) ? 'warn' : '', '在途 ' + (st.in_flight ?? 0), 'shield')}
       ${statCard('近 24h 请求', fmtNum(tot.requests || 0), '', '错误 ' + (tot.errors || 0) + ' · 成功率 ' + successRate, 'pulse')}
       ${statCard('近 24h Tokens', fmtNum(tot.total_tokens || 0), '', '入 ' + fmtNum(tot.prompt_tokens || 0) + ' / 出 ' + fmtNum(tot.completion_tokens || 0), 'chart')}
@@ -935,6 +966,19 @@ function balCellHTML(b, alert) {
 }
 function balCell(a) { return balCellHTML(a.balance, a.balance_alert); }
 
+/* Team 额度单元格：Team 桥可消耗的额度（信控剩余 + SophTeam 专用余额）。
+   有额度显示金额 + 构成说明，为 0/未知显示「—」，title 带构成与口径。 */
+function teamQuotaCell(a) {
+  const b = a.balance;
+  if (!b) return '<span class="dim">—</span>';
+  const q = teamQuota(b);
+  if (q <= 0) return '<span class="dim" title="无 Team 专属额度（无不可 API 信控 + 无 SophTeam 专用余额）">—</span>';
+  const txt = fmtMoney(q);
+  const tip = 'Team 额度 ' + txt + '（' + teamQuotaBreakdown(b) + '）· 仅 Team 桥可用，普通 API 不可用';
+  return `<div class="bal-cell"><span class="bal-num bal-accent" title="${esc(tip)}">${esc(txt)}</span>` +
+    `<span class="bal-note" title="${esc(tip)}">Team 额度</span></div>`;
+}
+
 /* isNewAccount：入库时间在 7 天内 → 视为新入库账号（列表里标「新」）。 */
 function isNewAccount(a) { return !!(a.created_at && Date.now() - new Date(a.created_at).getTime() < 7 * 86400000); }
 
@@ -1027,6 +1071,7 @@ async function viewAccounts(root) {
   const alertCnt = all.filter(a => a.balance_alert).length;
   const pwdSet = all.filter(a => a.has_password).length;
   const inflight = all.reduce((s, a) => s + (a.in_flight || 0), 0);
+  const teamTotal = all.reduce((s, a) => s + (a.balance ? teamQuota(a.balance) : 0), 0);
   const sumOk = all.reduce((s, a) => s + (a.success_count || 0), 0);
   const sumFail = all.reduce((s, a) => s + (a.fail_total || 0), 0);
   const sumTok = all.reduce((s, a) => s + ((a.usage && a.usage.total_tokens) || 0), 0);
@@ -1050,6 +1095,7 @@ async function viewAccounts(root) {
       return `<div class="kvstack"><div class="kv-row">${kt}</div><div>${tokenTag(a)}</div></div>`;
     } },
     { key: 'balance', label: '余额', sortable: true, right: true, mono: true, sortVal: a => { const v = a.balance ? usableBalance(a.balance) : null; return v == null ? -Infinity : v; } /* 未刷新余额排最前（升序最危险） */, render: a => balCell(a) },
+    { key: 'team', label: 'Team 额度', sortable: true, right: true, mono: true, sortVal: a => a.balance ? teamQuota(a.balance) : -1, render: a => teamQuotaCell(a) },
     { key: 'usage', label: '累计用量', sortable: true, right: true, mono: true, sortVal: a => a.usage ? (a.usage.total_tokens || 0) : -1, render: a => accUsageCell(a) },
     { key: 'ok', label: '成功 / 失败', sortable: true, right: true, mono: true, sortVal: a => (a.success_count || 0) * 1000000 + (a.fail_total || 0), render: a => accOkCell(a) + (a.in_flight > 0 ? ` <span class="tag cyan" title="当前在途请求数">在途 ${a.in_flight}</span>` : '') },
     { key: 'last', label: '最近成功', sortable: true, right: true, mono: true, sortVal: a => accLastOk(a) || '', render: a => accRecentCell(a) },
@@ -1073,6 +1119,7 @@ async function viewAccounts(root) {
       ${statCard('缺 Key', all.length - ready, (all.length - ready) ? 'warn' : '', '需要绑定或创建', 'alert')}
       ${statCard('已设置密码', pwdSet, pwdSet < all.length ? 'accent' : 'ok', all.length ? (all.length - pwdSet) + ' 个未设置' : '—', 'key')}
       ${statCard('会话已过期', tokExpired, tokExpired ? 'bad' : '', (tokExpiring ? tokExpiring + ' 个 5 分钟内到期' : '无即将过期'), 'clock')}
+      ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', teamTotal > 0 ? 'Team 桥可用（信控剩余 + SophTeam 专用）' : '无 Team 专属额度', 'gift')}
       ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'money')}
     </div>
     <div class="box">
@@ -2521,6 +2568,7 @@ async function viewBalance(root) {
     const cols = [
       { key: 'uid', label: '账号', sortable: true, sortVal: r => rowName(r.uid) + r.uid, render: r => { const nm = rowName(r.uid); return `<div><b>${hl(nm, kw)}</b></div>${nm !== r.uid ? `<div class="hint mono">UID ${hl(r.uid, kw)}</div>` : ''}`; } },
       { key: 'currentBalance', label: 'API 可用余额', sortable: true, right: true, mono: true, sortVal: r => r.balance ? usableBalance(r.balance) : -1, render: r => r.balance ? balCellHTML(r.balance, isBalanceAlert(r.balance)) : '—' },
+      { key: 'team', label: 'Team 额度', sortable: true, right: true, mono: true, sortVal: r => r.balance ? teamQuota(r.balance) : -1, render: r => r.balance ? teamQuotaCell(r) : '—' },
       { key: 'currentBalanceWithoutGift', label: '充值', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentBalanceWithoutGift'), render: r => r.balance ? fmtMoney(r.balance.currentBalanceWithoutGift) : '—' },
       { key: 'currentGiftBalance', label: '赠送', sortable: true, right: true, mono: true, sortVal: r => num(r, 'currentGiftBalance'), render: r => r.balance ? fmtMoney(r.balance.currentGiftBalance) : '—' },
       { key: 'creditLimit', label: '信控', sortable: true, right: true, mono: true, sortVal: r => num(r, 'creditLimit'), render: r => {
@@ -2548,6 +2596,7 @@ async function viewBalance(root) {
     const credit = rows.reduce((s, r) => s + num(r, 'creditLimit'), 0);
     const restricted = rows.reduce((s, r) => s + (r.balance && !creditUsableForAPI(r.balance) ? (+r.balance.creditLimit || 0) : 0), 0);
     const sophteamOnly = rows.reduce((s, r) => s + num(r, 'sophteamOnlyBalance'), 0);
+    const teamTotal = rows.reduce((s, r) => s + (r.balance ? teamQuota(r.balance) : 0), 0);
     const debt = rows.reduce((s, r) => s + num(r, 'currentDebt'), 0);
     const monthFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.curMonthFee) || 0), 0);
     const todayFee = rows.reduce((s, r) => s + ((dashMap[r.uid] && dashMap[r.uid].dashboard && dashMap[r.uid].dashboard.todayFee) || 0), 0);
@@ -2558,6 +2607,7 @@ async function viewBalance(root) {
         ${statCard('充值余额合计', fmtMoney(recharge), '', '', 'chart')}
         ${statCard('赠送余额合计', fmtMoney(gift), '', '', 'gift')}
         ${statCard('本月费用合计', fmtMoney(monthFee), '', '今日 ' + fmtMoney(todayFee), 'bill')}
+        ${statCard('Team 额度合计', fmtMoney(teamTotal), teamTotal > 0 ? 'accent' : '', 'Team 桥可用' + (teamTotal > 0 ? '（信控剩余 + SophTeam 专用）' : ''), 'gift')}
         ${statCard('欠费合计', fmtMoney(debt), debt > 0 ? 'bad' : '', '信控合计 ' + fmtMoney(credit) + (restricted > 0 ? `（受限 ${fmtMoney(restricted)}）` : ''), 'alert')}
         ${statCard('余额预警', alertCnt, alertCnt ? 'warn' : '', alertCnt ? 'API 可用余额 < 阈值' : '全部正常', 'clock')}`;
     drawTable();
@@ -2585,6 +2635,7 @@ async function viewBalance(root) {
       ${statCard('充值余额合计', '—', '', '', 'chart')}
       ${statCard('赠送余额合计', '—', '', '', 'gift')}
       ${statCard('本月费用合计', '—', '', '', 'bill')}
+      ${statCard('Team 额度合计', '—', '', '', 'gift')}
       ${statCard('欠费合计', '—', '', '', 'alert')}
       ${statCard('余额预警', '—', '', '', 'clock')}
     </div>
@@ -2696,6 +2747,7 @@ async function drawBalanceDetail(uid) {
           <div class="k">信控剩余</div><div class="v mono">${b ? fmtMoney(creditRemain) : '—'}</div>
           <div class="k">当前欠费</div><div class="v mono">${b ? fmtMoney(b.currentDebt) : '—'}</div>
           <div class="k">SophTeam 专用余额</div><div class="v mono">${b ? fmtMoney(b.sophteamOnlyBalance) : '—'} ${b && (+b.sophteamOnlyBalance || 0) > 0 ? '<span class="tag warn">仅 SophTeam 可用 · 不计入 API 余额</span>' : ''}</div>
+          <div class="k">Team 可用额度</div><div class="v mono"><b>${b ? fmtMoney(teamQuota(b)) : '—'}</b> ${b && teamQuota(b) > 0 ? '<span class="tag ok">Team 桥可用</span>' : '<span class="hint">无 Team 专属额度</span>'}</div>
           <div class="k">保证金</div><div class="v mono">${b ? fmtMoney(b.securityDeposit) : '—'}</div>
         </div>
       </div>
