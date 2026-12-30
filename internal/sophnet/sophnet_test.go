@@ -267,3 +267,29 @@ func TestBalanceAlertDefaultThreshold(t *testing.T) {
 		t.Error("nil balance should use default threshold and not alert")
 	}
 }
+
+// SophteamQuota：仅 SophTeam 产品可用的额度 = 受限信控剩余 + sophteamOnlyBalance。
+func TestSophteamQuota(t *testing.T) {
+	cases := []struct {
+		name string
+		b    Balance
+		want float64
+	}{
+		{"SOPHTEAM credit remaining", Balance{CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 19.44}, 80.56},
+		{"SOPHTEAM_CODE credit remaining", Balance{CreditLimit: 100, CreditLimitScope: "SOPHTEAM_CODE"}, 100},
+		{"ALL credit is API usable, not quota", Balance{CreditLimit: 100, CreditLimitScope: "ALL", CurrentDebt: 10}, 0},
+		{"locked credit excluded", Balance{CreditLimit: 100, CreditLimitScope: "ALL", CreditLimitLocked: true}, 0},
+		{"sophteamOnly balance", Balance{SophteamOnlyBalance: 460}, 460},
+		{"both", Balance{CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 10, SophteamOnlyBalance: 40}, 130},
+		{"over-debt clamped", Balance{CreditLimit: 100, CreditLimitScope: "SOPHTEAM", CurrentDebt: 150}, 0},
+	}
+	for _, c := range cases {
+		if got := c.b.SophteamQuota(); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s: SophteamQuota = %v, want %v", c.name, got, c.want)
+		}
+	}
+	var nilB *Balance
+	if nilB.SophteamQuota() != 0 {
+		t.Error("nil Balance quota should be 0")
+	}
+}

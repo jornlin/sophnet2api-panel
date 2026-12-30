@@ -158,16 +158,18 @@ type modelsFile struct {
 	} `json:"accounts"`
 }
 
-// balanceSnap 某账号最近一次余额快照（只存选号需要的 API 可用余额 + 时间）。
+// balanceSnap 某账号最近一次余额快照（API 可用余额 + 仅 SophTeam 可用的受限额度 + 时间）。
 type balanceSnap struct {
-	usable float64
-	at     time.Time
+	usable     float64
+	restricted float64
+	at         time.Time
 }
 
 type balancesFile struct {
 	Accounts map[string]struct {
-		Usable float64   `json:"usable"`
-		At     time.Time `json:"at"`
+		Usable     float64   `json:"usable"`
+		Restricted float64   `json:"restricted,omitempty"`
+		At         time.Time `json:"at"`
 	} `json:"accounts"`
 }
 
@@ -1089,12 +1091,18 @@ func (p *Pool) load() {
 
 // SetBalance 记录某账号最新 API 可用余额快照（内存）。批量刷新结束后调用 SaveBalances 落盘。
 func (p *Pool) SetBalance(uid string, usable float64) {
+	p.SetBalanceDetail(uid, usable, 0)
+}
+
+// SetBalanceDetail 记录某账号最新余额快照：API 可用余额 + 仅 SophTeam 可用的受限额度
+// （SOPHTEAM/SOPHTEAM_CODE 信控剩余 + sophteamOnlyBalance，供 Sophteam Team 桥选号）。
+func (p *Pool) SetBalanceDetail(uid string, usable, restricted float64) {
 	uid = strings.TrimSpace(uid)
 	if uid == "" {
 		return
 	}
 	p.mu.Lock()
-	p.balances[uid] = balanceSnap{usable: usable, at: time.Now()}
+	p.balances[uid] = balanceSnap{usable: usable, restricted: restricted, at: time.Now()}
 	p.mu.Unlock()
 }
 
@@ -1103,6 +1111,21 @@ func (p *Pool) BalanceUsable(uid string) (float64, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.balanceUsableLocked(uid, time.Now())
+}
+
+// SophteamQuota 返回某账号已知且未过期的仅 SophTeam 可用额度（SOPHTEAM 信控剩余 +
+// sophteamOnlyBalance），供 Sophteam Team 桥选号。未刷新/过期返回 ok=false。
+func (p *Pool) SophteamQuota(uid string) (float64, bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	snap, ok := p.balances[uid]
+	if !ok {
+		return 0, false
+	}
+	if ttl := p.lim.BalanceTTL; ttl > 0 && time.Now().Sub(snap.at) > ttl {
+		return 0, false
+	}
+	return snap.restricted, true
 }
 
 // balanceUsableLocked 调用方持 p.mu：余额快照存在且未超过 BalanceTTL 才返回 ok。
@@ -1154,7 +1177,7 @@ func (p *Pool) loadBalances() {
 	defer p.mu.Unlock()
 	for uid, e := range bf.Accounts {
 		if uid = strings.TrimSpace(uid); uid != "" {
-			p.balances[uid] = balanceSnap{usable: e.Usable, at: e.At}
+			p.balances[uid] = balanceSnap{usable: e.Usable, restricted: e.Restricted, at: e.At}
 		}
 	}
 }
@@ -1168,14 +1191,16 @@ func (p *Pool) SaveBalances() error {
 	defer p.balSaveMu.Unlock()
 	p.mu.RLock()
 	bf := balancesFile{Accounts: make(map[string]struct {
-		Usable float64   `json:"usable"`
-		At     time.Time `json:"at"`
+		Usable     float64   `json:"usable"`
+		Restricted float64   `json:"restricted,omitempty"`
+		At         time.Time `json:"at"`
 	}, len(p.balances))}
 	for uid, snap := range p.balances {
 		bf.Accounts[uid] = struct {
-			Usable float64   `json:"usable"`
-			At     time.Time `json:"at"`
-		}{Usable: snap.usable, At: snap.at}
+			Usable     float64   `json:"usable"`
+			Restricted float64   `json:"restricted,omitempty"`
+			At         time.Time `json:"at"`
+		}{Usable: snap.usable, Restricted: snap.restricted, At: snap.at}
 	}
 	p.mu.RUnlock()
 	data, err := json.MarshalIndent(bf, "", "  ")

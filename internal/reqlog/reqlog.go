@@ -74,16 +74,18 @@ type Attempt struct {
 // 归档里不会出现来源字段）——来源信息比 token 计数敏感，运营可自行决定是否落盘。
 // 仍然不写提示词、响应正文、Authorization 或其它凭证。
 type Event struct {
-	Time       time.Time `json:"time"`
-	RequestID  string    `json:"request_id"`
-	Path       string    `json:"path"`
-	Account    string    `json:"account,omitempty"`
-	Model      string    `json:"model,omitempty"`
-	Status     int       `json:"status"`
-	OK         bool      `json:"ok"`
-	Outcome    string    `json:"outcome"`
-	DurationMs int64     `json:"duration_ms"`
-	TTFBMs     int64     `json:"ttfb_ms,omitempty"`
+	Time      time.Time `json:"time"`
+	RequestID string    `json:"request_id"`
+	Path      string    `json:"path"`
+	// Channel 请求通道：sophnet（标准 API）/ sophteam（Sophteam Team 桥）。面板据此区分展示/筛选。
+	Channel    string `json:"channel,omitempty"`
+	Account    string `json:"account,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Status     int    `json:"status"`
+	OK         bool   `json:"ok"`
+	Outcome    string `json:"outcome"`
+	DurationMs int64  `json:"duration_ms"`
+	TTFBMs     int64  `json:"ttfb_ms,omitempty"`
 	// UpTTFBMs 只算上游首字节（不含网关排队/重试）；与 TTFBMs 的差值即网关开销。
 	UpTTFBMs int64 `json:"upstream_ttfb_ms,omitempty"`
 	Attempts int   `json:"attempts,omitempty"`
@@ -110,6 +112,7 @@ type Event struct {
 // 便于面板用一段 IP 前缀或 UA 片段捞请求；From/To 是闭区间（零值 = 该侧不设界），
 // 供「今天 / 近 7 天 / 自定义区间」这类时间查询使用。
 type Filter struct {
+	Channel   string
 	Outcome   string
 	Account   string
 	Model     string
@@ -583,8 +586,8 @@ func (w *archiveWriter) read(limit int, filter Filter) ([]Event, error) {
 
 // archiveReadKey 从 limit + filter 生成缓存键（结构化，无碰撞歧义）。
 func archiveReadKey(limit int, f Filter) string {
-	return fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%d|%d|%s",
-		limit, f.Outcome, f.Account, f.Model, f.ClientIP, f.UserAgent, f.Retried,
+	return fmt.Sprintf("%d|%s|%s|%s|%s|%s|%s|%s|%d|%d|%s",
+		limit, f.Channel, f.Outcome, f.Account, f.Model, f.ClientIP, f.UserAgent, f.Retried,
 		f.From.UnixNano(), f.To.UnixNano(), f.Raw)
 }
 
@@ -754,6 +757,9 @@ func readFileTail(path string, filter Filter, need int, out *[]Event) error {
 func (f Filter) Match(e Event) bool { return f.match(e) }
 
 func (f Filter) match(e Event) bool {
+	if f.Channel != "" && !strings.EqualFold(e.Channel, f.Channel) {
+		return false
+	}
 	if f.Outcome != "" && e.Outcome != f.Outcome {
 		return false
 	}
@@ -786,7 +792,7 @@ func (f Filter) match(e Event) bool {
 		return false
 	}
 	if f.Raw != "" {
-		hay := e.RequestID + " " + e.Path + " " + e.Model + " " + e.Account + " " + e.Outcome + " " + e.ClientIP + " " + e.UserAgent
+		hay := e.RequestID + " " + e.Path + " " + e.Channel + " " + e.Model + " " + e.Account + " " + e.Outcome + " " + e.ClientIP + " " + e.UserAgent
 		for _, a := range e.Trail {
 			hay += " " + a.Account + " " + a.Kind + " " + a.Msg
 			if a.Status != 0 {

@@ -2161,6 +2161,7 @@ async function viewUsage(root) {
 /* ── 视图：请求记录（后端分页排序筛选） ───────────────── */
 const REQ_OUTCOME_OPTS = [['', '全部结果'], ['success', '成功'], ['http_error', 'HTTP 错误']];
 const REQ_RETRY_OPTS = [['', '全部重试情况'], ['yes', '有换号重试'], ['no', '未重试']];
+const REQ_CHANNEL_OPTS = [['', '全部通道'], ['sophnet', '标准 API'], ['sophteam', 'Team 桥']];
 const REQ_RANGE_OPTS = [['all', '全部时间'], ['1h', '近 1 小时'], ['6h', '近 6 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天'], ['custom', '自定义时间']];
 // yyyy-MM-ddTHH:mm（datetime-local 与后端 parseTimeParam 通用）
 function fmtDateTimeLocal(d) {
@@ -2174,7 +2175,7 @@ function reqRangeFrom(range) {
   return fmtDateTimeLocal(new Date(Date.now() - map[range] * 3600 * 1000));
 }
 async function viewRequests(root) {
-  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' });
+  const st = qs('requests', { page: 1, size: 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', channel: '', from: '', to: '', range: 'all' });
   if (!st.range) st.range = (st.from || st.to) ? 'custom' : 'all';
   if (st.range !== 'custom' && st.range !== 'all') st.from = reqRangeFrom(st.range);
   const custom = st.range === 'custom';
@@ -2191,6 +2192,7 @@ async function viewRequests(root) {
           <input class="w-md" type="text" data-req="model" placeholder="模型（模糊）" value="${esc(st.model || '')}">
           ${sel('data-req="outcome"', REQ_OUTCOME_OPTS, st.outcome || '')}
           ${sel('data-req="retried"', REQ_RETRY_OPTS, st.retried || '')}
+          ${sel('data-req="channel"', REQ_CHANNEL_OPTS, st.channel || '')}
           ${sel('data-req-range', REQ_RANGE_OPTS, st.range || 'all', 'w-sm')}
           <span id="reqRangeSlot">${buildRange()}</span>
           <span class="grow"></span>
@@ -2241,7 +2243,7 @@ async function loadReqData(st) {
   const metaEl = $('reqMeta'); if (metaEl) metaEl.textContent = '加载中…';
   const params = new URLSearchParams();
   params.set('limit', st.size); params.set('page', st.page); params.set('sort', st.sort); params.set('order', st.dir);
-  ['q', 'account', 'model', 'outcome', 'retried', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
+  ['q', 'account', 'model', 'outcome', 'retried', 'channel', 'from', 'to'].forEach(k => { if (st[k]) params.set(k, st[k]); });
   const d = await api('/panel/api/request_logs?' + params.toString());
   const es = d.entries || [];
   const m = d.metrics || {};
@@ -2254,6 +2256,7 @@ async function loadReqData(st) {
   const ecols = [
     { key: 'time', label: '时间', sortable: true, render: e => `<span class="mono nowrap">${esc(fmtTimeSec(e.time))}</span>` },
     { key: 'path', label: '路径', sortable: true, mono: true, render: e => `<span class="nowrap">${esc(e.path || '—')}</span>` },
+    { key: 'channel', label: '通道', sortable: true, render: e => e.channel === 'sophteam' ? '<span class="tag accent" title="Sophteam Team 桥（消耗仅 SophTeam 可用额度）">Team</span>' : '<span class="tag" title="标准 SophNet API">API</span>' },
     { key: 'model', label: '模型', sortable: true, mono: true, render: e => `<span class="nowrap">${hl(e.model || '—', st.model || st.q)}</span>` },
     { key: 'account', label: '账号', sortable: true, hint: true, render: e => `<span class="nowrap">${hl(e.account || '—', st.account || st.q)}</span>` },
     { key: 'status', label: '状态码', sortable: true, right: true, mono: true, render: e => `<span class="tag ${e.ok ? 'ok' : 'bad'}">${e.status || '—'}</span>` },
@@ -2286,6 +2289,7 @@ function showReqDetail(key) {
   });
   const rows = [
     ['请求 ID', e.request_id], ['时间', fmtTimeSec(e.time)], ['路径', e.path],
+    ['通道', e.channel === 'sophteam' ? 'Team 桥（sophteam）' : '标准 API（sophnet）'],
     ['账号', e.account], ['模型', e.model], ['HTTP 状态', e.status], ['结果', e.outcome],
     ['总耗时', e.duration_ms != null ? fmtSec(e.duration_ms) : ''], ['TTFB', e.ttfb_ms ? fmtSec(e.ttfb_ms) : ''],
     ['上游 TTFB', e.upstream_ttfb_ms ? fmtSec(e.upstream_ttfb_ms) : ''],
@@ -3132,6 +3136,19 @@ const CFG_SCHEMA = [
     { path: 'model_routing.highspeed_models', label: '白名单模型', type: 'list', desc: '基础模型 id（逗号分隔，大小写不敏感）；"*" 表示所有存在 -highspeed 变体的模型；留空 = 不启用。', placeholder: 'DeepSeek-V4.1-Flash-1214' },
     { path: 'model_routing.account_models_ttl_minutes', label: '账号模型探测间隔', type: 'number', unit: '分钟', min: 1, max: 1440, desc: '多久探测一次各账号可用模型（GET /v1/models），用于按模型能力选号。' },
   ] },
+  { key: 'sophteam', title: 'Sophteam Team 桥', desc: '把仅 SophTeam 可用的额度（SOPHTEAM/SOPHTEAM_CODE 信控剩余 + sophteamOnlyBalance）通过 Sophteam Agent 接口包装成标准 OpenAI / Anthropic API。默认关闭；开启后只影响 sophteam/* 模型请求，普通模型路径完全不变。', icon: 'gift', fields: [
+    { path: 'sophteam.enabled', label: '启用 Team 桥', type: 'switch', desc: '开启后 /v1/models 会多出 13 个 sophteam/* 模型（sophteam/peak、sophteam/tier-peak、sophteam/tier-professional、sophteam/tier-efficient、sophteam/glm-5.3、sophteam/qwen3.8-max、sophteam/deepseek-v4-pro、sophteam/qwen4-max-preview、sophteam/qwen3.8-flash、sophteam/kimi-k3.1-pro、sophteam/glm-5.3-flash、sophteam/deepseek-v4.1-flash-1017、sophteam/minimax-m3.1-flash）；关闭时请求 sophteam/* 返回 400 明确提示。' },
+    { path: 'sophteam.only_mode', label: '仅 Team 模式（隔离测试）', type: 'switch', desc: '开启后只接受 sophteam/* 模型：普通模型与生图/音频/视频接口返回 503 sophteam_only_mode，/v1/models 只列 Team 模型。' },
+    { path: 'sophteam.base_url', label: 'Sophteam 基址', type: 'text', desc: '默认 https://sophteam.sophnet.com', placeholder: 'https://sophteam.sophnet.com' },
+    { path: 'sophteam.org_id', label: 'Sophteam 组织 ID', type: 'text', desc: 'digital-employee 的 server_id，默认 srv_sophteam。', placeholder: 'srv_sophteam' },
+    { path: 'sophteam.timeout_seconds', label: '单次调用超时', type: 'number', unit: '秒', min: 5, max: 600, desc: '一次 Agent 调用（建临时会话→发消息→轮询→取回复）的总超时。' },
+    { path: 'sophteam.poll_interval_ms', label: '轮询间隔', type: 'number', unit: '毫秒', min: 200, max: 10000, desc: '轮询 run 状态的间隔（默认 1000ms）。' },
+    { path: 'sophteam.max_concurrency', label: '最大并发', type: 'number', unit: '个', min: 1, max: 16, desc: 'Team 桥同时处理的请求数上限。' },
+    { path: 'sophteam.max_attempts', label: '最大尝试账号数', type: 'number', unit: '个', min: 1, max: 8, desc: '失败时最多换几个受限账号重试。' },
+    { path: 'sophteam.account_uids', label: '账号白名单', type: 'list', desc: '可选：逗号分隔的 uid；非空时桥只使用这些账号（灰度 / 单账号验证）。留空 = 所有有受限额度的账号。', placeholder: '111263' },
+    { path: 'sophteam.dedicated_agent', label: '专用 Agent 隔离', type: 'switch', desc: '开启后每个账号创建一个 Team 桥专用 Agent（名称见下）：模型/思考强度只改它，不与账号内置 Agent 的对话/设置混用；创建失败会退回内置 Agent。建议保持开启。' },
+    { path: 'sophteam.agent_name', label: '专用 Agent 名称', type: 'text', desc: '按该名称查找/复用专用 Agent；留空默认 sophnet2api Bridge。', placeholder: 'sophnet2api Bridge' },
+  ] },
   { key: 'schedule', title: '定时任务', desc: '余额与用量账单的周期刷新，以及余额刷新的并发节奏。', icon: 'refresh', fields: [
     { path: 'schedule.balance_refresh_enabled', label: '周期刷新余额', type: 'switch', desc: '开启后按设定间隔刷新组织余额。' },
     { path: 'schedule.balance_refresh_minutes', label: '余额刷新间隔', type: 'number', unit: '分钟', min: 1, max: 1440, env: 'Q2A_BALANCE_REFRESH_MINUTES', desc: '建议 5 ~ 30 分钟。' },
@@ -3215,7 +3232,7 @@ async function viewConfig(root) {
   cfgData = JSON.parse(JSON.stringify(raw));
   cfgOriginal = JSON.stringify(cfgData);
   const cfg = cfgData;
-  root.innerHTML = `<div id="cfgWrap">
+  root.innerHTML = `<div id="sophStatus" class="cfg-card" style="display:none"></div><div id="cfgWrap">
     <div class="cfg-actions">
       <span id="cfgState" class="dirty-dot" hidden></span><span class="grow" id="cfgMsg">修改后点击保存，支持热生效的字段立即生效；标记「需重启」的字段重启进程后生效。</span>
       <button class="btn sec sm" data-act="cfg-reload">${S().refresh}重新加载</button>
@@ -3230,6 +3247,20 @@ async function viewConfig(root) {
   $('cfgText').value = JSON.stringify(cfg, null, 2);
   $('cfgState').hidden = true;
   bindCfgEvents($('cfgWrap'));
+  loadSophteamStatus();
+}
+
+// loadSophteamStatus 系统设置页顶部：Sophteam Team 桥当前状态（受限账号数/额度/模型）。
+async function loadSophteamStatus() {
+  const box = $('sophStatus');
+  if (!box) return;
+  try {
+    const d = await api('/panel/api/sophteam');
+    const on = !!d.enabled;
+    box.style.display = '';
+    box.innerHTML = `<div class="ch"><div class="ic">${S().gift || S().gear}</div><div><h3>Sophteam Team 桥状态：${on ? '已启用' : '已关闭'}${d.only_mode ? ' · 仅 Team 模式' : ''}</h3>
+      <p>受限账号 <b>${d.eligible_accounts || 0}</b> 个（其中普通余额 ≤ 0：${d.low_balance_accounts || 0} 个） · 受限额度合计 <b>${fmtMoney(d.restricted_total || 0)}</b> · 模型：${esc((d.models || []).join(' / ') || '—')}${(d.account_uids && d.account_uids.length) ? ' · 白名单：' + esc(d.account_uids.join(',')) : ''}</p></div></div>`;
+  } catch (e) { box.style.display = 'none'; }
 }
 
 function cfgIsDirty() { return cfgData && cfgOriginal !== JSON.stringify(cfgData); }
@@ -3317,6 +3348,9 @@ function resetGroupDefaults(grpKey) {
     'schedule.balance_refresh_enabled': true, 'schedule.balance_refresh_minutes': 5,
     'schedule.balance_refresh.concurrency': 1, 'schedule.balance_refresh.gap_min_seconds': 1, 'schedule.balance_refresh.gap_max_seconds': 2,
     'session_sticky.enabled': true, 'session_sticky.ttl': '30m', 'session_sticky.gc_interval': '5m',
+    'sophteam.enabled': false, 'sophteam.only_mode': false, 'sophteam.base_url': 'https://sophteam.sophnet.com', 'sophteam.org_id': 'srv_sophteam',
+    'sophteam.timeout_seconds': 120, 'sophteam.poll_interval_ms': 1000, 'sophteam.max_concurrency': 2, 'sophteam.max_attempts': 3, 'sophteam.account_uids': [],
+    'sophteam.dedicated_agent': true, 'sophteam.agent_name': 'sophnet2api Bridge',
     'prompt.mode': 'passthrough', 'prompt.file': '',
     'logging.request_client_info': true, 'logging.request_archive_enabled': true, 'logging.request_archive_dir': '', 'logging.request_archive_retention_days': 7, 'logging.request_archive_max_mb': 64,
   };
@@ -3571,7 +3605,7 @@ async function dispatchAct(act, btn, uid) {
   if (act === 'bal-clear-filters') { QS.balance.q = ''; QS.balance.page = 1; reloadCurrent(); return; }
   if (act === 'usg-clear-filters') { QS.usage.q = ''; QS.usage.page = 1; reloadCurrent(); return; }
   if (act === 'log-clear-filters') { QS.logs.ch = ''; QS.logs.q = ''; QS.logs.page = 1; reloadCurrent(); return; }
-  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
+  if (act === 'req-clear') { QS.requests = { page: 1, size: QS.requests.size || 20, sort: 'time', dir: 'desc', q: '', account: '', model: '', outcome: '', retried: '', channel: '', from: '', to: '', range: 'all' }; reloadCurrent(); return; }
   if (act === 'req-detail') { showReqDetail(btn.dataset.exp); return; }
   if (act === 'bill-open') { openBillDetail(uid); return; }
   if (act === 'bill-reload') {

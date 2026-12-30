@@ -41,6 +41,9 @@ const maxImageEditsBytes = 24 << 20
 
 // imagesGenerations 文生图（OpenAI /v1/images/generations）。
 func (h *Handler) imagesGenerations(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	body, err := readCappedBody(r)
 	if errors.Is(err, errBodyTooLarge) {
 		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body exceeds 8MB limit")
@@ -83,6 +86,9 @@ func (h *Handler) imagesGenerations(w http.ResponseWriter, r *http.Request) {
 // imagesEdits 图生图（OpenAI /v1/images/edits，multipart）：从表单取 prompt/size/model/image，
 // 图片文件转 data URI 交给 Qwen-Image-Edit-2509（异步任务）。
 func (h *Handler) imagesEdits(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	body, err := readImageEditsBody(r)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())

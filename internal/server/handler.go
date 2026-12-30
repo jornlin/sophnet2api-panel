@@ -50,6 +50,8 @@ type Config struct {
 	// HighspeedModels 是白名单（大小写不敏感；空 = 不启用任何模型；"*" = 所有存在变体的模型）。
 	PreferHighspeed bool
 	HighspeedModels []string
+	// Sophteam 是 Sophteam Team 桥配置（默认关闭；只影响 sophteam/* 模型请求）。
+	Sophteam SophteamConfig
 	// 冷却/熔断/在途等池参数不在这里：它们在 pool.Limits（pool.ApplyLimits 热改），
 	// 由 pool 自己持有，避免"参数在 handler、执行在 pool"的两处漂移。
 }
@@ -79,6 +81,14 @@ type Handler struct {
 	cfg  Config
 	mux  *http.ServeMux
 	rtMu sync.RWMutex
+
+	// Sophteam Team 桥运行态（见 sophteam.go）。
+	sophMu         sync.Mutex
+	sophBusy       map[string]bool
+	sophLastUsed   map[string]time.Time
+	sophAgents     map[string]sophAgentCacheEntry
+	sophAgentState map[string]sophAgentState
+	sophSem        chan struct{}
 }
 
 // NewHandler 构建 handler。
@@ -106,7 +116,8 @@ func NewHandler(cfg Config) *Handler {
 	if cfg.DefaultModel == "" {
 		cfg.DefaultModel = sophnet.DefaultConfigName
 	}
-	h := &Handler{cfg: cfg, mux: http.NewServeMux()}
+	cfg.Sophteam = cfg.Sophteam.normalized()
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sophBusy: map[string]bool{}, sophLastUsed: map[string]time.Time{}, sophAgents: map[string]sophAgentCacheEntry{}, sophAgentState: map[string]sophAgentState{}}
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("POST /v1/responses", h.withAuth(h.responses))
 	h.mux.HandleFunc("POST /v1/messages", h.withAnthropicAuth(h.messages))
@@ -163,6 +174,8 @@ type Runtime struct {
 	// 模型路由：-highspeed 变体优先（整份覆盖，可热改）。
 	PreferHighspeed bool
 	HighspeedModels []string
+	// Sophteam Team 桥配置（整份覆盖，可热改）。
+	Sophteam SophteamConfig
 }
 
 // ApplyRuntime 立即改默认模型、出站提示词改写、API 密钥与重试策略（面板保存配置时调用）。
@@ -188,6 +201,7 @@ func (h *Handler) ApplyRuntime(rt Runtime) {
 	}
 	h.cfg.PreferHighspeed = rt.PreferHighspeed
 	h.cfg.HighspeedModels = append([]string(nil), rt.HighspeedModels...)
+	h.cfg.Sophteam = rt.Sophteam.normalized()
 }
 
 func (h *Handler) runtime() Runtime {
@@ -204,6 +218,7 @@ func (h *Handler) runtime() Runtime {
 		RetryMaxDelay:   h.cfg.RetryMaxDelay,
 		PreferHighspeed: h.cfg.PreferHighspeed,
 		HighspeedModels: append([]string(nil), h.cfg.HighspeedModels...),
+		Sophteam:        h.cfg.Sophteam,
 	}
 }
 
@@ -334,6 +349,10 @@ func (h *Handler) modelRealm(model string) string {
 // 同名模型两区下发的 id 字符串一模一样，不前缀就只能留一条；前缀即 resolve_model.go
 // 里的路由协议，客户端挑哪个地区就发哪个前缀，裸名仍按账号地区兜底。
 func (h *Handler) modelList() []map[string]any {
+	scfg := h.sophteamCfg()
+	if scfg.OnlyMode {
+		return h.sophteamModelEntries()
+	}
 	out := make([]map[string]any, 0, 32)
 	for _, mi := range h.cfg.Upstream.Catalog() {
 		entry := map[string]any{
@@ -377,28 +396,39 @@ func (h *Handler) modelList() []map[string]any {
 	}
 	// 生图模型：客户端要能在 /v1/models 里发现它才能选。目录已含同名 AIGC 条目时不再
 	// 重复追加；capability 标 image_generation，与 chat 模型区分开。
+	hasSeedream := false
 	for _, mi := range h.cfg.Upstream.Catalog() {
 		if strings.EqualFold(mi.ID, sophnet.ImageModelSeedream) {
-			return out
+			hasSeedream = true
+			break
 		}
 	}
-	out = append(out, map[string]any{
-		"id":         sophnet.ImageModelSeedream,
-		"object":     "model",
-		"created":    1753600000,
-		"owned_by":   "sophnet-cn",
-		"capability": "image_generation",
-		"available":  true,
-		"status":     "available",
-		"vision":     false,
-		"reasoning":  false,
-	})
+	if !hasSeedream {
+		out = append(out, map[string]any{
+			"id":         sophnet.ImageModelSeedream,
+			"object":     "model",
+			"created":    1753600000,
+			"owned_by":   "sophnet-cn",
+			"capability": "image_generation",
+			"available":  true,
+			"status":     "available",
+			"vision":     false,
+			"reasoning":  false,
+		})
+	}
+	if scfg.effectiveEnabled() {
+		out = append(out, h.sophteamModelEntries()...)
+	}
 	return out
 }
 
 // Models 是面板模型页的载荷：每条带 realm 前缀与页面需要的展示字段（能力胶囊、
 // 思考档位、倍率、上下文）。与 /v1/models 分开，避免把面板字段混进 OpenAI 契约。
 func (h *Handler) Models() []map[string]any {
+	scfg := h.sophteamCfg()
+	if scfg.OnlyMode {
+		return h.sophteamPanelModelEntries()
+	}
 	catalog := h.cfg.Upstream.Catalog()
 	support := h.cfg.Pool.ModelSupportCounts()
 	probed := h.cfg.Pool.ModelsProbed()
@@ -483,6 +513,9 @@ func (h *Handler) Models() []map[string]any {
 			"supports_image": false,
 			"credits":        "x1.0",
 		})
+	}
+	if scfg.effectiveEnabled() {
+		out = append(out, h.sophteamPanelModelEntries()...)
 	}
 	return out
 }
@@ -598,6 +631,39 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 声明数在开轮转之前定下来：换号重试沿用同一份入站 body，声明数不会变。
 	if tr := traceFrom(r); tr != nil {
 		tr.ToolsDeclared = len(peek.Tools)
+	}
+
+	// Sophteam Team 桥路由：只影响 sophteam/* 模型；普通模型路径完全不变。
+	// （model 为空/auto 时先落默认模型；仅 Team 模式下空/auto 且默认不是 Team 模型时落默认 Team 模型。）
+	rawModel := strings.TrimSpace(peek.Model)
+	effModel := rawModel
+	if rawModel == "" || strings.EqualFold(rawModel, "auto") {
+		effModel = h.runtime().DefaultModel
+		if h.sophteamOnlyMode() && !isSophteamModel(effModel) {
+			effModel = defaultSophteamModel().ID
+		}
+	}
+	if isSophteamModel(effModel) {
+		if !h.sophteamEnabled() {
+			if tr := traceFrom(r); tr != nil {
+				tr.Model = effModel
+			}
+			writeOpenAIError(w, http.StatusBadRequest, "sophteam_disabled",
+				"Sophteam Team 桥未启用：请在面板「系统设置 → Sophteam Team 桥」开启 sophteam.enabled")
+			return
+		}
+		if def, ok := resolveSophteamModel(effModel); ok {
+			h.sophteamChat(w, r, body, peek, def)
+			return
+		}
+	}
+	if h.sophteamOnlyMode() {
+		if tr := traceFrom(r); tr != nil {
+			tr.Model = effModel
+		}
+		writeOpenAIError(w, http.StatusServiceUnavailable, "sophteam_only_mode",
+			"当前为仅 Team 桥模式（sophteam.only_mode=true），只接受 sophteam/* 模型；普通模型已停用")
+		return
 	}
 
 	// 地区前缀（[realm:]model）在这里剥掉：后面 mapModel / 出站 body / 台账都用裸名。

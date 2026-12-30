@@ -70,6 +70,28 @@ func (b *Balance) APIUsableBalance() float64 {
 	return b.CurrentBalance - b.CreditLimit
 }
 
+// SophteamQuota 返回「仅 SophTeam 产品可用」的额度（元）：
+//   - 普通 API 不可用的信控额度剩余部分（creditLimitScope 非 ALL 或已锁定）：creditLimit − currentDebt；
+//   - sophteamOnlyBalance（2026-12-29 邀请赠金重分类）。
+//
+// 这两部分普通 API（api.sophnet.com / open-apis）都不能用，只能通过 Sophteam Agent 消耗；
+// 面板用它做「Sophteam Team 桥」的选号依据。
+func (b *Balance) SophteamQuota() float64 {
+	if b == nil {
+		return 0
+	}
+	var q float64
+	if b.CreditLimit > 0 && !b.CreditLimitLocked && !b.CreditUsableForAPI() {
+		if rem := b.CreditLimit - b.CurrentDebt; rem > 0 {
+			q += rem
+		}
+	}
+	if b.SophteamOnlyBalance > 0 {
+		q += b.SophteamOnlyBalance
+	}
+	return q
+}
+
 // DefaultBalanceThreshold 上游未设置余额预警阈值（<=0）时使用的默认阈值（元）。
 const DefaultBalanceThreshold = 1
 

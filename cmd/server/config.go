@@ -107,6 +107,25 @@ type Config struct {
 		File string `json:"file"`
 	} `json:"prompt"`
 
+	// Sophteam 是「Sophteam Team 桥」配置：把仅 SophTeam 可用额度（SOPHTEAM/SOPHTEAM_CODE
+	// 信控剩余 + sophteamOnlyBalance）通过 Sophteam Agent 接口包装成标准 API。
+	// 默认关闭（enabled=false）：只影响 sophteam/* 模型请求，普通模型路径完全不变。
+	Sophteam struct {
+		Enabled        bool     `json:"enabled"`
+		OnlyMode       bool     `json:"only_mode"` // 仅 Team 模式：只接受 sophteam/* 模型（隔离测试用）
+		BaseURL        string   `json:"base_url"`
+		OrgID          string   `json:"org_id"`
+		TimeoutSeconds int      `json:"timeout_seconds"`
+		PollIntervalMs int      `json:"poll_interval_ms"`
+		MaxConcurrency int      `json:"max_concurrency"`
+		MaxAttempts    int      `json:"max_attempts"`
+		AccountUIDs    []string `json:"account_uids"`
+		// DedicatedAgent 每个账号创建一个 Team 桥专用 Agent（与内置 Agent 隔离，模型/思考强度
+		// 只改专用 Agent，不影响用户自己的 Sophteam 对话）；创建失败时回退内置 Agent。
+		DedicatedAgent bool   `json:"dedicated_agent"`
+		AgentName      string `json:"agent_name"`
+	} `json:"sophteam"`
+
 	Logging struct {
 		RequestClientInfo           bool   `json:"request_client_info"`
 		RequestArchiveEnabled       bool   `json:"request_archive_enabled"`
@@ -167,6 +186,15 @@ func Default() *Config {
 	c.Logging.RequestArchiveRetentionDays = 7
 	c.Logging.RequestArchiveMaxMB = 64
 	c.Logging.RequestClientInfo = true
+	c.Sophteam.BaseURL = "https://sophteam.sophnet.com"
+	c.Sophteam.OrgID = "srv_sophteam"
+	c.Sophteam.TimeoutSeconds = 120
+	c.Sophteam.PollIntervalMs = 1000
+	c.Sophteam.MaxConcurrency = 2
+	c.Sophteam.MaxAttempts = 3
+	c.Sophteam.AccountUIDs = []string{}
+	c.Sophteam.DedicatedAgent = true
+	c.Sophteam.AgentName = "sophnet2api Bridge"
 	return c
 }
 
@@ -259,6 +287,26 @@ func applyEnv(c *Config) {
 	integer("Q2A_BALANCE_REFRESH_MINUTES", &c.Schedule.BalanceRefreshMinutes)
 	str("Q2A_PROMPT_MODE", &c.Prompt.Mode)
 	str("Q2A_PROMPT_FILE", &c.Prompt.File)
+	str("Q2A_SOPHTEAM_BASE_URL", &c.Sophteam.BaseURL)
+	str("Q2A_SOPHTEAM_ORG_ID", &c.Sophteam.OrgID)
+	str("Q2A_SOPHTEAM_AGENT_NAME", &c.Sophteam.AgentName)
+	envBool("Q2A_SOPHTEAM_ENABLED", &c.Sophteam.Enabled)
+	envBool("Q2A_SOPHTEAM_ONLY_MODE", &c.Sophteam.OnlyMode)
+}
+
+func envBool(name string, dst *bool) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		*dst = true
+	case "0", "false", "no", "off":
+		*dst = false
+	default:
+		log.Printf("[config] %s=%q 不是布尔值，已忽略（用默认值 %v）", name, v, *dst)
+	}
 }
 
 func envInt(name, v string, dst *int) {
@@ -433,6 +481,53 @@ func (c *Config) normalize() error {
 			return err
 		}
 		c.PromptText = text
+	}
+	// Sophteam Team 桥：缺省值 + 范围收敛（配置缺字段/手改越界都不影响启动）。
+	if strings.TrimSpace(c.Sophteam.BaseURL) == "" {
+		c.Sophteam.BaseURL = "https://sophteam.sophnet.com"
+	}
+	if strings.TrimSpace(c.Sophteam.OrgID) == "" {
+		c.Sophteam.OrgID = "srv_sophteam"
+	}
+	if c.Sophteam.TimeoutSeconds <= 0 {
+		c.Sophteam.TimeoutSeconds = 120
+	}
+	if c.Sophteam.TimeoutSeconds < 5 {
+		c.Sophteam.TimeoutSeconds = 5
+	}
+	if c.Sophteam.TimeoutSeconds > 600 {
+		c.Sophteam.TimeoutSeconds = 600
+	}
+	if c.Sophteam.PollIntervalMs <= 0 {
+		c.Sophteam.PollIntervalMs = 1000
+	}
+	if c.Sophteam.PollIntervalMs < 200 {
+		c.Sophteam.PollIntervalMs = 200
+	}
+	if c.Sophteam.PollIntervalMs > 10000 {
+		c.Sophteam.PollIntervalMs = 10000
+	}
+	if c.Sophteam.MaxConcurrency <= 0 {
+		c.Sophteam.MaxConcurrency = 2
+	}
+	if c.Sophteam.MaxConcurrency > 16 {
+		c.Sophteam.MaxConcurrency = 16
+	}
+	if c.Sophteam.MaxAttempts <= 0 {
+		c.Sophteam.MaxAttempts = 3
+	}
+	if c.Sophteam.MaxAttempts > 8 {
+		c.Sophteam.MaxAttempts = 8
+	}
+	cleaned := make([]string, 0, len(c.Sophteam.AccountUIDs))
+	for _, u := range c.Sophteam.AccountUIDs {
+		if u = strings.TrimSpace(u); u != "" {
+			cleaned = append(cleaned, u)
+		}
+	}
+	c.Sophteam.AccountUIDs = cleaned
+	if strings.TrimSpace(c.Sophteam.AgentName) == "" {
+		c.Sophteam.AgentName = "sophnet2api Bridge"
 	}
 	return nil
 }

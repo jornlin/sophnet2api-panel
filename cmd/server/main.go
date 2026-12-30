@@ -24,6 +24,7 @@ import (
 	"github.com/jornlin/sophnet2api-panel/internal/server"
 	"github.com/jornlin/sophnet2api-panel/internal/session"
 	"github.com/jornlin/sophnet2api-panel/internal/sophnet"
+	"github.com/jornlin/sophnet2api-panel/internal/sophteam"
 	"github.com/jornlin/sophnet2api-panel/internal/usage"
 )
 
@@ -57,6 +58,26 @@ func applyUpstream(up *sophnet.Client, c *Config) {
 }
 
 func usagePathFor(stateFile string) string { return stateSibling(stateFile, "usage.json") }
+
+// sophteamCfgOf 把配置翻成 handler 的 Team 桥配置。
+func sophteamCfgOf(c *Config) server.SophteamConfig {
+	if c == nil {
+		return server.SophteamConfig{}
+	}
+	return server.SophteamConfig{
+		Enabled:        c.Sophteam.Enabled,
+		OnlyMode:       c.Sophteam.OnlyMode,
+		BaseURL:        c.Sophteam.BaseURL,
+		OrgID:          c.Sophteam.OrgID,
+		Timeout:        time.Duration(c.Sophteam.TimeoutSeconds) * time.Second,
+		PollInterval:   time.Duration(c.Sophteam.PollIntervalMs) * time.Millisecond,
+		MaxConcurrency: c.Sophteam.MaxConcurrency,
+		MaxAttempts:    c.Sophteam.MaxAttempts,
+		AccountUIDs:    append([]string(nil), c.Sophteam.AccountUIDs...),
+		DedicatedAgent: c.Sophteam.DedicatedAgent,
+		AgentName:      c.Sophteam.AgentName,
+	}
+}
 
 func requestArchiveDir(cfg *Config) string {
 	if d := cfg.Logging.RequestArchiveDir; d != "" {
@@ -148,6 +169,10 @@ func main() {
 				prices[mi.ID] = [3]float64{mi.InputPrice, mi.OutputPrice, mi.InputCachedPrice}
 			}
 		}
+		// Team 桥模型的 ≈ 单价（按底层 SophNet 模型目录价折算）。
+		for id, p := range sophteam.ModelPriceCNY {
+			prices[id] = p
+		}
 		if len(prices) > 0 {
 			usage.SetPrices(prices)
 		}
@@ -184,22 +209,24 @@ func main() {
 		RequestClientInfo: cfg.Logging.RequestClientInfo,
 		PreferHighspeed:   cfg.ModelRouting.PreferHighspeed,
 		HighspeedModels:   cfg.ModelRouting.HighspeedModels,
+		Sophteam:          sophteamCfgOf(cfg),
 	})
 	var pn *panel.Panel
 	pn = panel.New(panel.Config{
-		Pool:       p,
-		Upstream:   up,
-		Scheduler:  sch,
-		AuthDir:    cfg.AuthDir,
-		StateFile:  cfg.StateFile,
-		APIKey:     cfg.APIKey,
-		Version:    appVersion,
-		Logs:       logs,
-		Models:     h.Models,
-		Usage:      rec,
-		RequestLog: rlog,
-		ConfigPath: *cfgPath,
-		Session:    sess,
+		Pool:           p,
+		Upstream:       up,
+		Scheduler:      sch,
+		AuthDir:        cfg.AuthDir,
+		StateFile:      cfg.StateFile,
+		APIKey:         cfg.APIKey,
+		Version:        appVersion,
+		Logs:           logs,
+		Models:         h.Models,
+		SophteamStatus: h.SophteamStatus,
+		Usage:          rec,
+		RequestLog:     rlog,
+		ConfigPath:     *cfgPath,
+		Session:        sess,
 		LoadConfig: func() (any, error) {
 			cfgMu.Lock()
 			defer cfgMu.Unlock()
@@ -232,6 +259,7 @@ func main() {
 				RetryMaxDelay:   time.Duration(next.Retry.MaxDelayMs) * time.Millisecond,
 				PreferHighspeed: next.ModelRouting.PreferHighspeed,
 				HighspeedModels: next.ModelRouting.HighspeedModels,
+				Sophteam:        sophteamCfgOf(next),
 			})
 			sch.ApplySchedule(next.BalanceRefreshInt, paceOf(next))
 			pn.ApplyAPIKey(next.APIKey)

@@ -57,6 +57,19 @@
     "mode": "passthrough",
     "file": ""
   },
+  "sophteam": {
+    "enabled": false,
+    "only_mode": false,
+    "base_url": "https://sophteam.sophnet.com",
+    "org_id": "srv_sophteam",
+    "timeout_seconds": 120,
+    "poll_interval_ms": 1000,
+    "max_concurrency": 2,
+    "max_attempts": 3,
+    "account_uids": [],
+    "dedicated_agent": true,
+    "agent_name": "sophnet2api Bridge"
+  },
   "logging": {
     "request_client_info": true,
     "request_archive_enabled": true,

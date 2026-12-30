@@ -32,21 +32,23 @@ import (
 
 // Config 面板依赖。
 type Config struct {
-	Pool       *pool.Pool
-	Upstream   *sophnet.Client
-	Scheduler  *scheduler.Scheduler
-	AuthDir    string
-	StateFile  string // 池状态文件路径（data/state.json）；签到状态存同目录 checkin_state.json
-	APIKey     string
-	Version    string
-	Logs       *Ring
-	Models     func() []map[string]any
-	Usage      *usage.Recorder
-	RequestLog *reqlog.Recorder
-	ConfigPath string
-	LoadConfig func() (any, error)
-	SaveConfig func(raw []byte) ([]string, error)
-	Session    *session.Router
+	Pool      *pool.Pool
+	Upstream  *sophnet.Client
+	Scheduler *scheduler.Scheduler
+	AuthDir   string
+	StateFile string // 池状态文件路径（data/state.json）；签到状态存同目录 checkin_state.json
+	APIKey    string
+	Version   string
+	Logs      *Ring
+	Models    func() []map[string]any
+	// SophteamStatus 可选：Sophteam Team 桥状态（启用/受限账号/受限额度/模型）。
+	SophteamStatus func() map[string]any
+	Usage          *usage.Recorder
+	RequestLog     *reqlog.Recorder
+	ConfigPath     string
+	LoadConfig     func() (any, error)
+	SaveConfig     func(raw []byte) ([]string, error)
+	Session        *session.Router
 }
 
 // Panel 挂在 /panel/ 下。
@@ -170,6 +172,7 @@ func New(cfg Config) *Panel {
 	p.mux.HandleFunc("GET /panel/api/billing", p.withAuth(p.billingAll))
 	p.mux.HandleFunc("GET /panel/api/usage", p.withAuth(p.usageView))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
+	p.mux.HandleFunc("GET /panel/api/sophteam", p.withAuth(p.sophteamStatus))
 	p.mux.HandleFunc("POST /panel/api/models/probe", p.withAuth(p.modelsProbe))
 	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/models/refresh", p.withAuth(p.accountModelsRefresh))
 
@@ -479,6 +482,7 @@ func (p *Panel) requestLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	order := strings.ToLower(q.Get("order"))
 	flt := reqlog.Filter{
+		Channel:   q.Get("channel"),
 		Outcome:   q.Get("outcome"),
 		Account:   q.Get("account"),
 		Model:     q.Get("model"),
@@ -566,6 +570,8 @@ func sortEvents(es []reqlog.Event, key string, desc bool) {
 		less = func(i, j int) bool { return es[i].Account < es[j].Account }
 	case "path":
 		less = func(i, j int) bool { return es[i].Path < es[j].Path }
+	case "channel":
+		less = func(i, j int) bool { return es[i].Channel < es[j].Channel }
 	}
 	sort.SliceStable(es, func(i, j int) bool {
 		if desc {
@@ -603,6 +609,15 @@ func parseTimeParam(v string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// sophteamStatus Sophteam Team 桥状态（面板「系统设置」状态条用）。
+func (p *Panel) sophteamStatus(w http.ResponseWriter, r *http.Request) {
+	if p.cfg.SophteamStatus == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "models": []string{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, p.cfg.SophteamStatus())
 }
 
 func (p *Panel) logsHandler(w http.ResponseWriter, r *http.Request) {
@@ -3020,11 +3035,14 @@ func (p *Panel) noteBalance(uid string, b *sophnet.Balance) {
 	// （creditLimitScope 非 ALL 或已锁定的信控仅限 SophTeam，普通 API Key 调用会 402）；
 	// 阈值未设置（<=0）时按默认阈值 1 元（与前端着色口径一致）。
 	usable := b.APIUsableBalance()
+	// 仅 SophTeam 可用的受限额度（SOPHTEAM/SOPHTEAM_CODE 信控剩余 + sophteamOnlyBalance），
+	// 供 Sophteam Team 桥选号：只在有受限额度的账号上跑，才能真正花掉这部分额度。
+	restricted := b.SophteamQuota()
 	p.balanceAlert[uid] = b.BalanceAlert()
 	p.balanceMu.Unlock()
 	// 同时写入池的余额快照，供选号策略（余额最多/最少）与余额保护使用。
 	if p.cfg.Pool != nil {
-		p.cfg.Pool.SetBalance(uid, usable)
+		p.cfg.Pool.SetBalanceDetail(uid, usable, restricted)
 	}
 }
 

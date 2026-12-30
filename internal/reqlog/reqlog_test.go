@@ -237,3 +237,26 @@ func TestArchiveTailReadAcrossChunks(t *testing.T) {
 		}
 	}
 }
+
+// 通道过滤必须进归档读取缓存 key：否则先查全部再查 channel=sophteam 会命中旧缓存。
+func TestArchiveChannelFilterAndCacheKey(t *testing.T) {
+	dir := t.TempDir()
+	r := New(Config{Enabled: true, Dir: dir, MaxBytes: 1 << 20, RetentionDays: 7})
+	base := time.Now().Add(-time.Minute)
+	r.Record(Event{Time: base, RequestID: "api-1", Channel: "sophnet", Status: 200, OK: true, Outcome: OutcomeSuccess})
+	r.Record(Event{Time: base.Add(time.Second), RequestID: "team-1", Channel: "sophteam", Model: "sophteam/deepseek", Status: 200, OK: true, Outcome: OutcomeSuccess})
+	r.Close()
+
+	all, err := r.ReadArchive(10, Filter{})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("all = %+v err=%v", all, err)
+	}
+	team, err := r.ReadArchive(10, Filter{Channel: "sophteam"})
+	if err != nil || len(team) != 1 || team[0].RequestID != "team-1" {
+		t.Fatalf("team = %+v err=%v", team, err)
+	}
+	api, err := r.ReadArchive(10, Filter{Channel: "sophnet"})
+	if err != nil || len(api) != 1 || api[0].RequestID != "api-1" {
+		t.Fatalf("api = %+v err=%v", api, err)
+	}
+}

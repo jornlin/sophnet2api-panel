@@ -33,6 +33,9 @@ type speechRequest struct {
 
 // audioSpeeches POST /v1/audio/speech：语合成。
 func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	body, err := readCappedBody(r)
 	if errors.Is(err, errBodyTooLarge) {
 		writeOpenAIError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body exceeds 8MB limit")
@@ -136,6 +139,9 @@ func (h *Handler) audioSpeeches(w http.ResponseWriter, r *http.Request) {
 // audioTranscriptions POST /v1/audio/transcriptions（multipart 上传 file）：
 // 转写音频为文字。response_format=text 时返回纯文本，其余返回 {text}（缺省 json）。
 func (h *Handler) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !strings.HasPrefix(mediaType, "multipart/") {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "content-type must be multipart/form-data")

@@ -6,6 +6,7 @@
 - **账号生命周期**：设备授权登录 / token 文件导入 / 续期 / 注销恢复（上游对短信、密码登录强制阿里云智能人机验证，面板只保留设备授权与 JSON 导入）
 - **API Key 池**：多账号 Key 负载均衡、失效隔离、额度告警
 - **额度可观测**：组织余额（充值/赠送/信控/欠费/阈值；API 可用余额扣除仅限 SophTeam 的信控额度）、数据看板、模型目录与定价、用量台账、请求记录、月度账单
+- **Sophteam Team 桥**（默认关闭）：把仅 SophTeam 可用额度（`SOPHTEAM`/`SOPHTEAM_CODE` 信控剩余 + `sophteamOnlyBalance`）通过 Sophteam Agent 接口包装成标准 OpenAI / Anthropic 兼容 API（13 个模型、思考强度、流式与工具调用；专用 Agent 隔离；请求记录可按通道区分）
 - 单二进制、内嵌面板（`/panel/`）、零第三方依赖
 
 > **非官方项目**：本项目与 SophNet 官方无任何关系，未获授权，仅用于本人授权账号的协议互操作与额度管理。
@@ -115,7 +116,7 @@ docker compose up -d --build
 ## 配置
 
 部分键可用 `Q2A_*` 环境变量覆盖（环境变量优先于 `config.json` / 面板保存的值）。可覆盖的键：
-`Q2A_LISTEN`、`Q2A_API_KEY`、`Q2A_AUTH_DIR`、`Q2A_STATE_FILE`、`Q2A_DEFAULT_MODEL`、`Q2A_TIMEOUT_SECONDS`、`Q2A_HEADER_TIMEOUT_SECONDS`、`Q2A_IDLE_TIMEOUT_SECONDS`、`Q2A_USER_AGENT`、`Q2A_LLM_BASE`、`Q2A_MANAGE_BASE`、`Q2A_ACCOUNT_BASE`、`Q2A_MAX_IN_FLIGHT`、`Q2A_MAX_ROTATE`、`Q2A_BUSY_ROTATE`、`Q2A_RETRY_DELAY_MS`、`Q2A_RETRY_MAX_DELAY_MS`、`Q2A_BALANCE_REFRESH_MINUTES`、`Q2A_PROMPT_MODE`、`Q2A_PROMPT_FILE`。
+`Q2A_LISTEN`、`Q2A_API_KEY`、`Q2A_AUTH_DIR`、`Q2A_STATE_FILE`、`Q2A_DEFAULT_MODEL`、`Q2A_TIMEOUT_SECONDS`、`Q2A_HEADER_TIMEOUT_SECONDS`、`Q2A_IDLE_TIMEOUT_SECONDS`、`Q2A_USER_AGENT`、`Q2A_LLM_BASE`、`Q2A_MANAGE_BASE`、`Q2A_ACCOUNT_BASE`、`Q2A_MAX_IN_FLIGHT`、`Q2A_MAX_ROTATE`、`Q2A_BUSY_ROTATE`、`Q2A_RETRY_DELAY_MS`、`Q2A_RETRY_MAX_DELAY_MS`、`Q2A_BALANCE_REFRESH_MINUTES`、`Q2A_PROMPT_MODE`、`Q2A_PROMPT_FILE`、`Q2A_SOPHTEAM_ENABLED`、`Q2A_SOPHTEAM_ONLY_MODE`、`Q2A_SOPHTEAM_BASE_URL`、`Q2A_SOPHTEAM_ORG_ID`、`Q2A_SOPHTEAM_AGENT_NAME`。
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -136,6 +137,7 @@ docker compose up -d --build
 | `prompt.*` | `mode=passthrough` | 系统提示词改写（`Q2A_PROMPT_MODE` / `Q2A_PROMPT_FILE`） |
 | `session_sticky.*` | `enabled=true` / `ttl=30m` / `gc_interval=5m` | 同一会话粘同一账号 |
 | `model_routing.*` | `prefer_highspeed=true` / `highspeed_models=[DeepSeek-V4.1-Flash-1214]` / `account_models_ttl_minutes=60` | 请求基础模型时优先使用 `<model>-highspeed` 变体（账号支持时；连续两次失败回落基础模型）；白名单为模型 id（`*` = 所有存在变体的模型，空 = 不启用）；账号模型能力探测间隔。注意变体是独立计费模型（kimi/MiniMax highspeed 为 2 倍价） |
+| `sophteam.*` | `enabled=false` / `only_mode=false` / `base_url=https://sophteam.sophnet.com` / `org_id=srv_sophteam` / `timeout_seconds=120` / `poll_interval_ms=1000` / `max_concurrency=2` / `max_attempts=3` / `account_uids=[]` / `dedicated_agent=true` / `agent_name=sophnet2api Bridge` | **Sophteam Team 桥**（默认关闭）：把仅 SophTeam 可用额度包装成标准 API。`enabled` 总开关；`only_mode` 仅 Team 模式（普通模型与生图/音频/视频接口返回 503，`/v1/models` 只列 Team 模型，隔离测试用）；`account_uids` 白名单（灰度/单账号验证）；`dedicated_agent`/`agent_name` 每账号桥专用 Agent（与内置 Agent 隔离）；详见 [SOPHTEAM-BRIDGE.md](SOPHTEAM-BRIDGE.md) |
 
 ---
 
@@ -157,10 +159,10 @@ docker compose up -d --build
 - **模型广场**：模型目录（搜索、上下文区间、输入模态、能力、可用状态筛选/排序/分页；上下文/最大输出/价格，能力含文本/视觉/生图/语音/视频等，不可用模型显示「不可用」标签）。目录来源 = 管理面定价目录 + 公开能力信息 + 推理域 `GET /v1/models` 补缺（新上线模型/变体如 `deepseek-v4.1-flash-1214-highspeed` 优先出现在 `/v1/models`，定价目录可能滞后）：缺失条目价格显示「未定价」、`variant_of` 标出基础模型并继承其上下文/模态/推理能力；「支持账号」列来自「实测账号模型」按钮逐账号探测 `GET /v1/models` 的能力矩阵（也可由系统设置里的周期探测刷新）
 - **邀请奖励**：全账号汇总视图（6 张汇总卡：可提现 Token / 累计获得 / 累计奖励金 / 可兑换奖励金 / 今日已签到 / 可领取任务）+ 账号列表（邀请码、今日签到、可提现 Token、可领任务、可兑换奖励金、推荐/充值、累计奖励金，搜索/排序/分页/行内快捷签到·领取·提现·兑换）+ 顶部批量操作（批量签到 / 批量领取任务 / 批量提现 / 批量兑换奖励金，页面内表格上方进度区显示实时进度与逐账号结果，不弹窗）；批量操作并发 8 执行；当天签到/提现/兑换进度记录在 `checkin_state.json`（`state_file` 同目录，跨天清空）：批量签到跳过今日已签到账号、批量提现跳过今日已提现/无新 Token 账号、批量兑换跳过今日已兑换/无新奖励金账号（均直接跳过不打上游），有新 Token 入账（签到成功/领取任务/welfare 查到 Token>0）时自动解除提现跳过、有新奖励金（邀请汇总 currentReward>0）时自动解除兑换跳过；服务端 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）；前端进页面优先渲染浏览器本地缓存（localStorage）或内存数据，不自动拉取（全账号聚合 200+ 账号较慢），点「刷新数据」强制刷新全量；签到/领取/提现/兑换等操作后自动刷新；点击行或「详情」打开单账号弹窗（签到统计与日历、每日任务、邀请码/SOPHTEAM 邀请链接、邀请记录、充值卡、Token 流水、快捷操作）
 - **用量统计**：时间窗切换（24h/3d/7d/30d/全部）、KPI、请求趋势图、模型 Token Top、按账号/按模型明细（搜索/排序/分页）。目前仅按账号/模型聚合，不提供逐请求明细（逐请求见请求记录）
-- **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
+- **请求记录**：服务端筛选（关键词 / 账号 uid 模糊 / 模型模糊 / 结果 / 是否换号重试 / **通道（全部 / 标准 API / Team 桥）** / 时间预设或自定义区间）+ 排序 + 分页（局部刷新，输入不丢焦点），指标卡，单条详情；列表「通道」列用 `API` / `Team` 标签区分标准 SophNet 请求与 Sophteam Team 桥请求，「尝试」列与详情展示换号重试次数及逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时）
 - **月度账单**：4 张汇总卡（区间费用 / 预测月末 / 区间 Tokens / 项目数）+ 日期区间筛选 + 全账号账单表（账号/费用/预测/Token/项目数，排序/搜索/分页）；全账号聚合较慢（200+ 账号 × 上游约 4s），所以**进页面立即渲染骨架并优先用浏览器本地缓存（localStorage，按日期区间保存，最多 8 个区间）秒开**，没有缓存才等待接口；要最新数据点右上「刷新」按钮（跳过服务端 10 分钟缓存强制重拉，按钮显示「刷新中…」不阻塞旧数据）；标题旁显示「本地缓存 · 保存于…」/「缓存 HH:mm」/「更新于 HH:mm」；点击行或「详情」打开单账号账单弹窗（每日费用、每日 Tokens 柱状图、近 12 个月趋势、按项目汇总、按日明细）
 - **余额看板**：顶部 6 张全局汇总卡（总可用余额/充值/赠送/本月费用/欠费/预警）、账号余额表（排序/搜索/分页，点击行打开单账号详情弹窗：额度构成（API 可用余额/充值/赠送/信控额度·锁定·范围/信控剩余/欠费/保证金）、数据看板 KPI、阈值设置、余额流水）、一键刷新全部余额（并发 8）。进页面立即渲染骨架并优先浏览器本地缓存（localStorage）秒开（不自动请求），点「刷新」才重新拉取余额+数据看板（按钮显示「刷新中…」，保留旧数据不阻塞）；「同步全部账号余额」后刷新余额表不会强制清掉数据看板缓存。**口径**：API 可用余额 = 上游 `currentBalance`（= 充值 + 赠送 + 信控额度 − 欠费）**扣除不可用于 API 的信控额度**；只有 `creditLimitScope=ALL` 且未锁定的信控可用于普通 API Key（**已计入** API 可用余额），`SOPHTEAM` / `SOPHTEAM_CODE` 的信控（新用户额度）仅限 SophTeam Agent/Code，普通 Key 调用会返回 402，**不计入** API 可用余额；列表余额数字下方小行灰字标注不可用信控的可用范围：`仅 SophTeam Agent 可用` / `仅 SophTeam Code 可用`（不计入 API 余额）/ `信控已锁定`（ALL 信控已计入余额，悬停构成可见 `+ 信控 ¥X`）；另有上游 `sophteamOnlyBalance`（2026-12-29 起「邀请赠金转为 SophTeam 专用」重分类转入，仅 SophTeam 渠道可用、上游 `currentBalance` 本就未含它，**不计入** API 余额，也不扣减），余额下方/构成里标注 `另有 SophTeam 专用 ¥X 不计入`，流水里重分类行（changeAmount=0）显示 `转入 SophTeam 专用 ¥X`；API 可用余额 **低于** 阈值时触发预警（默认阈值 1）；带 5 分钟缓存（过期先返回旧数据并后台刷新；`?refresh=1` 强制同步刷新）
-- **系统设置**：分组可视化表单（服务器/上游/池与熔断（含选号策略、余额保护）/冷却/换号重试/模型路由/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、列表字段、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑
+- **系统设置**：分组可视化表单（服务器/上游/池与熔断（含选号策略、余额保护）/冷却/换号重试/模型路由/**Sophteam Team 桥**/定时任务/会话粘性/Prompt/日志），开关、数字单位、时长预设、列表字段、密钥显隐与复制、环境变量与「需重启」标记、前端+后端校验、脏状态提示、恢复默认/恢复已保存、高级 JSON 折叠编辑；Sophteam Team 桥分组顶部显示实时状态条（启用/仅 Team 模式/受限账号数/受限额度合计/模型列表）；含专用 Agent 开关与名称
 - **运行日志**：频道筛选、关键词搜索、分页、脱敏显示
 
 ---
@@ -223,11 +225,12 @@ docker compose up -d --build
 | POST | `/panel/api/balance` | 刷新全池余额（异步任务，返回 `{ok,task_id,total,kind}`；进度查 `/panel/api/batch/progress?id=`） |
 | GET | `/panel/api/balance` | 余额快照 |
 | GET | `/panel/api/dashboard` | 账户侧数据看板（各账号 `billing_board`，带 5 分钟缓存：过期先返回旧数据并后台刷新，`?refresh=1` 强制同步刷新；全账号聚合并发 16） |
-| GET | `/panel/api/models` | 模型目录（自动刷新；带 `variant_of` / `price_known` / `account_support`） |
+| GET | `/panel/api/models` | 模型目录（自动刷新；带 `variant_of` / `price_known` / `account_support`；Team 桥启用时追加 `sophteam/*` 模型） |
+| GET | `/panel/api/sophteam` | Sophteam Team 桥状态（enabled / only_mode / 受限账号数 / 低余额账号数 / 受限额度合计 / 13 个模型 / 白名单 / 并发 / 专用 Agent 配置） |
 | POST | `/panel/api/models/probe` | 逐账号探测可用模型（`GET /v1/models`，异步批量任务，并发 8，无 API Key 的账号直接跳过，进度查 `/panel/api/batch/progress`；更新能力矩阵并把并集并入目录） |
 | POST | `/panel/api/accounts/{uid}/models/refresh` | 单账号刷新可用模型能力缓存 |
 | GET | `/panel/api/usage` | 本地用量台账（显示 ≈费用） |
-| GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/user_agent/retried/from/to` 筛选，`sort/order/page/limit` 排序分页；`retried=yes|no` 按是否发生换号重试筛选；归档读取带 3 秒短期缓存，翻页/筛选/切回秒开） |
+| GET | `/panel/api/request_logs` | 请求记录（`q/outcome/account/model/client_ip/user_agent/retried/channel/from/to` 筛选，`sort/order/page/limit` 排序分页；`retried=yes|no` 按是否发生换号重试筛选；`channel=sophnet|sophteam` 按通道筛选；归档读取带 3 秒短期缓存，翻页/筛选/切回秒开） |
 | GET | `/panel/api/logs` | 运行日志 |
 | GET/POST | `/panel/api/config` | 配置读写（热生效） |
 
@@ -289,6 +292,26 @@ GET  /v1/videos/{id}/content  302 跳到视频文件（completed 后可用）
 - 出站走多模态对话模型（`cn:doubao-seed-2-0-mini-260428` 缺省 / `cn:qwen3-omni-flash`），`input_audio` 块带 **raw base64**（不能带 `data:` 前缀）
 - 上游独立的 `/easyllms/speechtotext/non-stream` 当前 500、WebSocket 流式 1008，不可用，未接入
 - 支持音频格式：mp3 / wav / m4a / webm / ogg / flac / aac / pcm（按上传文件名扩展名推断）
+
+---
+
+## Sophteam Team 桥（仅 SophTeam 可用额度 → 标准 API）
+
+Sophteam 的 `SOPHTEAM` / `SOPHTEAM_CODE` 信控额度和 `sophteamOnlyBalance`（邀请赠金重分类）普通 SophNet API 都不能用（402），只能通过 Sophteam 的 digital-employee Agent 消耗。Team 桥把它们包装成标准接口：
+
+- 模型（13 个，与 Sophteam 控制台对齐）：`sophteam/peak`、`sophteam/tier-peak`、`sophteam/tier-professional`、`sophteam/tier-efficient`、`sophteam/glm-5.3`、`sophteam/qwen3.8-max`、`sophteam/deepseek-v4-pro`、`sophteam/qwen4-max-preview`、`sophteam/qwen3.8-flash`、`sophteam/kimi-k3.1-pro`、`sophteam/glm-5.3-flash`、`sophteam/deepseek-v4.1-flash-1017`（默认）、`sophteam/minimax-m3.1-flash`；支持别名（`sophteam/deepseek`/`glm`/`kimi`/`qwen`…）；必须带 `sophteam` 前缀
+- 思考强度：OpenAI `reasoning_effort` / Anthropic `thinking.budget_tokens` / Responses `reasoning.effort` → 映射到 Agent 的 `dm-reasoning`（default/low/medium/high/max，按模型支持的档位就近收敛）；思考文本透出为 `reasoning_content` / Anthropic `thinking` 块
+- 上下文：模型窗口 1,000,000（`/v1/models` 按此上报，max_output 48k）；通过 Agent 实际有效约 200k tokens（单条消息 8000 字符上限，桥自动分片发送）
+- 协议：`/v1/chat/completions`（JSON + SSE 流式 + tools/tool_choice/parallel）、`/v1/messages`（Anthropic，含 thinking/tools）、`/v1/responses`（Codex，含 reasoning.effort）；`/v1/models` 列出这些模型
+- 开关：`sophteam.enabled`（默认 `false`，面板「系统设置 → Sophteam Team 桥」可热改）；`sophteam.only_mode` 只接受 Team 模型（普通模型/生图/音频/视频返回 503，`/v1/models` 只列 Team 模型），用于隔离测试
+- 灰度：`sophteam.account_uids` 指定账号白名单（先单账号验证再放开）
+- 专用 Agent：`sophteam.dedicated_agent`（默认 `true`）为每个账号建桥专用 Agent（`agent_name` 默认 `sophnet2api Bridge`），只改它的模型/思考强度，不动账号内置 Agent
+- 选号：只用有受限额度的账号（`SOPHTEAM`/`SOPHTEAM_CODE` 信控剩余 + `sophteamOnlyBalance`，余额快照 `balances.json` 的 `restricted` 字段），普通 API 可用余额 ≤ 0 的账号优先（确保扣的是受限额度）；账号全忙时在并发信号量内短暂等待释放（等待上限按 `max_concurrency` 放大，默认约 144s；仍无空号才返回 `sophteam_account_busy`）
+- 可观测：请求记录 `channel=sophteam`（面板「通道」列 `Team` 标签 / 通道筛选），用量台账按 `sophteam/*` 模型单独分桶，运行日志行追加 `via=team`
+- 实现：每个请求建临时群聊（上下文隔离）→ 分片发消息（最后一片 @Agent）→ 轮询 run 终态 → 取回复/思考 → 删群聊；工具调用用 prompt 协议让 Agent 输出标准 `tool_calls` JSON，再解析回 OpenAI 格式
+- 完整设计与限制见 [SOPHTEAM-BRIDGE.md](SOPHTEAM-BRIDGE.md)
+
+> 注意：这是对 Sophteam 客户端内部接口的封装（非官方公开 API），建议只自用、小流量；Agent 是完整 Agent（带系统提示/记忆/工具），延迟约 7~15 秒（长 prompt 更久），不支持 token 级真实流式。
 
 ---
 

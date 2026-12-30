@@ -33,7 +33,9 @@ type reqTrace struct {
 	ClientIP string
 	UA       string
 	Model    string
-	Account  string
+	// Channel 请求通道：空 = 标准 API（记录时写 sophnet），sophteam = Sophteam Team 桥。
+	Channel string
+	Account string
 	// Attempts 本请求实际尝试过的账号次数（含同账号排队重试与换号轮转）。
 	Attempts int
 	// Trail 逐次尝试轨迹（账号 / 上游状态 / 错误分类 / 耗时），面板据此展示
@@ -94,8 +96,9 @@ func (t *reqTrace) addUsage(model string, d usage.Delta) {
 		if v, ok := usage.EstimateCredit(model, d.PromptTokens, d.CompletionTokens, d.CacheHitTokens); ok {
 			t.Credit += v
 			t.HasCredit = true
-		} else {
+		} else if t.Channel != "sophteam" {
 			// 有真实产出的请求必然会被上游扣费（实测每轮固定 2 分），只是金额滞后到账。
+			// Team 桥不在 SophNet 余额流水里对账，未收录单价时保持「—」而不是永远待对账。
 			t.CreditPending = true
 		}
 	}
@@ -296,6 +299,9 @@ func logChatRow(tr *reqTrace, status int, outcome string, dur time.Duration, wit
 	if tr.Attempts > 1 {
 		att = fmt.Sprintf(" | att=%d", tr.Attempts)
 	}
+	if tr.Channel == "sophteam" {
+		att += " | via=team"
+	}
 	log.Printf("| #%03d | %s | %s | %s | %d | tok=%s | credit=%s | ttfb=%s | uttfb=%s | dur=%s | rid=%s%s | out=%s%s",
 		chatSeq.Add(1), tr.Start.Format("15:04:05"), tr.Model, tr.Account, status,
 		tok, credit, ttfb, uttfb, dur.Round(time.Millisecond), tr.ID, att, outcome, src)
@@ -354,10 +360,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			tr.Credit, tr.HasCredit, tr.CreditPending = 0, true, false
 		}
 	}
+	channel := tr.Channel
+	if channel == "" {
+		channel = "sophnet"
+	}
 	rec.Record(reqlog.Event{
 		Time:             tr.Start,
 		RequestID:        tr.ID,
 		Path:             r.URL.Path,
+		Channel:          channel,
 		Account:          tr.Account,
 		Model:            tr.Model,
 		Status:           status,

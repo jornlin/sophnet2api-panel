@@ -34,6 +34,9 @@ type videoCreateRequest struct {
 
 // videosCreate POST /v1/videos：提交视频任务，返回 OpenAI 风格任务对象。
 func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	body, err := readCappedBody(r)
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "read body: "+err.Error())
@@ -147,6 +150,9 @@ func (h *Handler) videosCreate(w http.ResponseWriter, r *http.Request) {
 
 // videosGet GET /v1/videos/{id}：查询视频任务。
 func (h *Handler) videosGet(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "video id is required")
@@ -283,6 +289,9 @@ func videoTaskObject(res *sophnet.VideoGenResult, basePath string) map[string]an
 
 // videosContent GET /v1/videos/{id}/content：302 重定向到视频 URL（OpenAI 风格下载端点）。
 func (h *Handler) videosContent(w http.ResponseWriter, r *http.Request) {
+	if h.rejectSophteamOnly(w) {
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", "video id is required")
