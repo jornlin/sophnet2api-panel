@@ -24,6 +24,7 @@
   8. `GET /api/digital-employee/channels/{ch_id}/messages?limit=50` 按 `message_id` 取回复文本
   9. `DELETE /api/sophteam/v1/channels/{ch_id}` 清理临时群聊
   10. `DELETE /api/sophteam/v1/agents/{id}` 删除 Agent 必须带 JSON body `{"confirm": true, "confirm_name": "<Agent 名>"}`（否则 422）；删除可能异步（503 `runtime_unavailable` pending 时重试 DELETE 即可）
+  11. `POST /api/digital-employee/agents/{id}/stop` 停止卡在 `waiting_user`（如 `tool_result_unknown`）的 run（`{mode:"graceful", reason}`）
 - 鉴权：直接用账号的 SophNet 会话 JWT（`accounts/<uid>.json` 的 `token`，与面板共用续期逻辑）。
 
 ## 2. 总体架构
@@ -210,6 +211,7 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
   - `reasoning_content`（OpenAI 非流式/流式、Anthropic thinking）
   - 长 prompt 分片（每片 ≤8000、仅最后一片带 mention、尾部不丢）
   - 首次错误不被覆盖；并发等待账号释放（3 路并发单账号全 200）；平台 HTML 注释清理
+  - run 停在 `waiting_user`：连续 5 次轮询后快速失败（`agent_waiting_user`）并调用 `StopAgent`
   - 请求记录 `channel=sophteam` / `sophnet`
 - `internal/pool` / `internal/sophnet`：受限额度快照与 `SophteamQuota` 计算。
 - `internal/reqlog`：channel 过滤与归档读缓存 key。
@@ -235,9 +237,11 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 - 采样参数（temperature/top_p 等）被忽略；Agent 自身的工具仍可能被平台侧触发（prompt 中已要求不要使用）。
 - 思考强度是**账号级串行**改动 Agent 配置：同一账号的并发请求会互相排队（桥层每账号单在途），不会串设置。
 - 这是对 Sophteam 客户端内部接口的封装，非官方公开 API，存在变更/限流风险；只建议自用、小流量。
+- 上游平台偶发把 run 挂到 `waiting_user`（如 `tool_result_unknown`，实测一次平台级故障期间所有账号/模型都卡住）：
+  桥连续 5 次轮询仍为 `waiting_user` 时自动 `stopAgent` 清理并返回 502 `agent_waiting_user`，不空等超时。
 - 计费估算：面板的「≈费用」按底层 SophNet 模型价目估算；Sophteam 实际扣费（观测到极短一轮约 ¥0.12~0.24）可能不同。
 
-## 9. 验收要点（2026-12-30 实测，10.0.1.36:7868）
+## 9. 验收要点（2026-12-30~31 实测，10.0.1.36:7868）
 
 - 开关：默认关闭时 `sophteam/*` 返回 400 `sophteam_disabled`、`/v1/models` 不含 Team 模型；开启后 13 个模型（`context_length=1000000`、`max_output_tokens=48000`、`efforts`、`price_factor`）。
 - 协议：`/v1/chat/completions`（非流式/流式）、`/v1/messages`（含 thinking/tools）、`/v1/responses`（含 reasoning.effort）全部通过。
@@ -247,4 +251,5 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 - 并发：6 路并发、8 请求压测（混合模型/思考强度/流式/tools）全部 200、内容不串；账号全忙时等待释放后成功。
 - 长上下文：40k/100k/400k/600k/800k 字符（分片发送）均答对 needle；850k 起 Agent 服务端截断（有效约 200k tokens，见 3.3）。
 - 计费：实测单次极短调用约 ¥0.12~0.24（SOPHTEAM 信控 `currentDebt` 增加）；面板 ≈费用为估算值。
+- 上游故障：曾遇平台级 `waiting_user/tool_result_unknown` 卡死（直连上游、多账号/模型/新建 Agent 均复现）；桥快速失败并 `stopAgent` 清理（单测覆盖）。
 - 回归：普通模型（`cn:DeepSeek-V4.1-Flash-1214`）正常；请求记录 `channel=sophteam`/`sophnet` 可区分；`go test ./...` 全绿。

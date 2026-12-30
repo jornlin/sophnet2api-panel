@@ -14,6 +14,7 @@
 //	POST   /api/digital-employee/servers/{org}/channels               建临时群聊（隔离上下文）
 //	POST   /api/digital-employee/messages/send                        发消息（顶层 mentions 触发 Agent；单条 ≤8000 字符）
 //	GET    /api/sophteam/v1/runs/{run_id}                             轮询运行状态（终态 + output.message_id）
+//	POST   /api/digital-employee/agents/{id}/stop                     停止卡在 waiting_user 的 run
 //	GET    /api/digital-employee/channels/{ch_id}/messages            取回复消息
 //	DELETE /api/sophteam/v1/channels/{ch_id}                          删临时群聊
 //

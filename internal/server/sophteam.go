@@ -1270,7 +1270,7 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 			tr.noteAttempt(acct)
 		}
 		attemptStart := time.Now()
-		reply, thinking, run, err := h.runSophteamAgent(r.Context(), acct, cfg, def, req.ReasoningEffort, prompt)
+		reply, thinking, _, err := h.runSophteamAgent(r.Context(), acct, cfg, def, req.ReasoningEffort, prompt)
 		if tr != nil {
 			tr.finishAttempt(err)
 		}
@@ -1304,10 +1304,6 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 			if tr.UpTTFBMs == 0 {
 				tr.UpTTFBMs = time.Since(attemptStart).Milliseconds()
 			}
-		}
-		if run != nil && run.ToolCalls > 0 && len(calls) == 0 {
-			// Agent 自己调了内部工具（通常不该发生）：只记日志便于排查。
-			_ = run
 		}
 		release()
 		includeUsage := req.Stream && req.StreamOptions != nil && req.StreamOptions.IncludeUsage
