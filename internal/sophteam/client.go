@@ -316,6 +316,7 @@ type Run struct {
 	RunID           string          `json:"run_id"`
 	Status          string          `json:"status"`
 	DisplayState    string          `json:"display_state"`
+	ReasonCode      string          `json:"reason_code"`
 	Output          json.RawMessage `json:"output"`
 	Error           json.RawMessage `json:"error"`
 	Failure         json.RawMessage `json:"failure"`
@@ -349,6 +350,21 @@ func (c *Client) Run(ctx context.Context, token, runID string) (*Run, error) {
 	}
 	out.OutputMessageID = extractOutputMessageID(out.Output)
 	return &out, nil
+}
+
+// StopAgent 停止 Agent 当前进行中的 run（POST /api/digital-employee/agents/{agent_id}/stop）。
+// 用于上游把 run 挂到 waiting_user（如 tool_result_unknown）时清理，避免 Agent 长期 running。
+func (c *Client) StopAgent(ctx context.Context, token, agentID string) error {
+	body := map[string]any{"mode": "graceful", "reason": "sophnet2api bridge: run stuck in waiting_user"}
+	return c.doJSON(ctx, http.MethodPost, "/api/digital-employee/agents/"+url.PathEscape(agentID)+"/stop", token, body, nil)
+}
+
+// WaitingUser 报告 run 是否卡在「等待用户回复」状态（API 桥无人可回复，永远等不到终态）。
+func (r *Run) WaitingUser() bool {
+	if r == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.DisplayState), "waiting_user")
 }
 
 // Terminal 报告运行是否已到终态（done/failed/cancelled/...）。

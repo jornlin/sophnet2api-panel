@@ -182,7 +182,8 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 - 失败换号：最多 `max_attempts` 个账号；401 记会话失效（`NoteSessionDead`），其他错误只换号不罚号。
   **保留第一次真实错误**（后续「没有其他账号可换」不会把它覆盖成 `no_sophteam_account`）。
 - 错误码：`sophteam_disabled`(400)、`sophteam_only_mode`(503)、`no_sophteam_account`(503，白名单/无受限额度)、
-  `sophteam_account_busy`(503，全忙超时)、`sophteam_timeout`(504)、`sophteam_auth`(502)、`sophteam_error`(502，上游错误原文)。
+  `sophteam_account_busy`(503，全忙超时)、`sophteam_timeout`(504)、`sophteam_auth`(502)、
+  `agent_waiting_user`(502，上游 run 停在 waiting_user 如 tool_result_unknown：连续 5 次轮询后自动 stopAgent 清理并快速失败)、`sophteam_error`(502，上游错误原文)。
 
 ## 6. 稳定性与回滚
 

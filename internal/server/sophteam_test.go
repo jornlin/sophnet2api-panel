@@ -44,7 +44,9 @@ type fakeSophteam struct {
 	// 行为注入：模拟上游限制 / 失败 / 慢响应。
 	maxSendChars int           // >0 时 text 超过该长度返回 422（模拟上游 8000 字符限制）
 	runFail      bool          // run 终态为 failed
+	waitingUser  bool          // run 停在 waiting_user（模拟上游 tool_result_unknown）
 	sendDelay    time.Duration // send 处理前延迟（用于并发测试制造在途重叠）
+	stopped      []string      // StopAgent 调用记录
 }
 
 type fakeChannel struct {
@@ -202,6 +204,13 @@ func (f *fakeSophteam) handler() http.Handler {
 		f.agentVer[id]++
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "effort": f.agentEffort[id], "version": f.agentVer[id]})
 	})
+	mux.HandleFunc("POST /api/digital-employee/agents/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		f.mu.Lock()
+		f.stopped = append(f.stopped, id)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "stopped_runs": []any{}})
+	})
 	mux.HandleFunc("DELETE /api/sophteam/v1/agents/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		f.mu.Lock()
@@ -280,11 +289,19 @@ func (f *fakeSophteam) handler() http.Handler {
 		out := map[string]any(nil)
 		thinking := f.thinking
 		fail := f.runFail
-		if polls >= 2 {
+		waiting := f.waitingUser
+		display := status
+		reason := ""
+		if waiting {
+			status = "running"
+			display = "waiting_user"
+			reason = "tool_result_unknown"
+		} else if polls >= 2 {
 			status = "done"
 			if fail {
 				status = "failed"
 			}
+			display = status
 			ch.msgs = append(ch.msgs, map[string]any{
 				"message_id": replyMsgID, "seq": 2,
 				"sender": map[string]any{"member_kind": "agent", "member_id": run.agentID, "display_name": "Agent"},
@@ -298,7 +315,7 @@ func (f *fakeSophteam) handler() http.Handler {
 			steps = append(steps, map[string]any{"step_no": 0, "title": "thinking", "kind": "thinking", "status": "completed", "text": thinking})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": status, "run_id": id, "display_state": status, "output": out,
+			"status": status, "run_id": id, "display_state": display, "reason_code": reason, "output": out,
 			"error": nil, "failure": nil, "tool_calls": 0, "steps": 1, "steps_detail": steps,
 		})
 	})
@@ -1091,5 +1108,28 @@ func TestSophteamStripPlatformArtifacts(t *testing.T) {
 	}
 	if got, _ := parseSophteamReply("plain", false); got != "plain" {
 		t.Fatalf("plain = %q", got)
+	}
+}
+
+func TestSophteamWaitingUserFastFail(t *testing.T) {
+	f := newFakeSophteam()
+	f.waitingUser = true
+	h, _ := newSophteamTestHandler(t, f, SophteamConfig{Enabled: true, PollInterval: 5 * time.Millisecond, Timeout: 10 * time.Second}, func(p *pool.Pool) {
+		p.SetBalanceDetail("111263", -1, 50)
+	})
+	t0 := time.Now()
+	rec := doReq(h, http.MethodPost, "/v1/chat/completions",
+		`{"model":"sophteam/deepseek-v4.1-flash-1017","messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "agent_waiting_user") {
+		t.Fatalf("waiting_user: %d %s", rec.Code, rec.Body.String())
+	}
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("fast-fail took %v, want <5s", d)
+	}
+	f.mu.Lock()
+	stopped := append([]string(nil), f.stopped...)
+	f.mu.Unlock()
+	if len(stopped) == 0 {
+		t.Fatalf("expected StopAgent called")
 	}
 }

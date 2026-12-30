@@ -1119,6 +1119,7 @@ func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg Sop
 	// 轮询 run 直到终态。
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
+	waitingPolls := 0
 	for {
 		run, err = client.Run(runCtx, token, send.RunID)
 		if err != nil {
@@ -1126,6 +1127,25 @@ func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg Sop
 		}
 		if run.Terminal() {
 			break
+		}
+		// 上游把 run 挂到 waiting_user（等待用户回复，如 tool_result_unknown）时，
+		// API 桥没有人可以回复，永远等不到终态；连续 5 次轮询仍 waiting_user 就主动
+		// stopAgent 清理并快速失败，避免空等整个超时、Agent 长期 running。
+		if run.WaitingUser() {
+			waitingPolls++
+			if waitingPolls >= 5 {
+				sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
+				_ = client.StopAgent(sctx, token, agent.AgentID)
+				scancel()
+				reason := strings.TrimSpace(run.ReasonCode)
+				if reason == "" {
+					reason = "waiting_user"
+				}
+				return "", run.Thinking(), run, &sophteam.APIError{Status: 502, Code: "agent_waiting_user",
+					Message: "Sophteam Agent 停在等待用户回复（" + reason + "），API 桥无法继续，已停止该 run"}
+			}
+		} else {
+			waitingPolls = 0
 		}
 		select {
 		case <-runCtx.Done():
@@ -1319,6 +1339,10 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 	var ae *sophteam.APIError
 	if errors.As(lastErr, &ae) && ae.Status == http.StatusUnauthorized {
 		writeOpenAIError(w, http.StatusBadGateway, "sophteam_auth", "Sophteam 会话鉴权失败："+ae.Error())
+		return
+	}
+	if errors.As(lastErr, &ae) && ae.Code == "agent_waiting_user" {
+		writeOpenAIError(w, http.StatusBadGateway, "agent_waiting_user", ae.Message)
 		return
 	}
 	writeOpenAIError(w, http.StatusBadGateway, "sophteam_error", lastErr.Error())
