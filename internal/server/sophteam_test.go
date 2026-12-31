@@ -20,19 +20,20 @@ import (
 // fakeSophteam 模拟 Sophteam digital-employee 接口：Agent 列表 / 建群 / 发消息 / run / 消息 /
 // 删群聊 / Agent 详情 / 创建 Agent / 切换模型 / 思考强度。
 type fakeSophteam struct {
-	mu         sync.Mutex
-	reply      string // 默认 "OK"
-	replyFunc  func(prompt string) string
-	thinking   string
-	agents     []map[string]any
-	channels   map[string]*fakeChannel
-	runs       map[string]*fakeRun
-	prompts    []string
-	created    []map[string]any // channel 创建请求体
-	deleted    []string         // 删除的 channel
-	sendBody   []map[string]any
-	authTokens []string
-	seq        int
+	mu          sync.Mutex
+	reply       string // 默认 "OK"
+	replyFunc   func(prompt string) string
+	thinking    string
+	agents      []map[string]any
+	channels    map[string]*fakeChannel
+	runs        map[string]*fakeRun
+	prompts     []string
+	created     []map[string]any // channel 创建请求体
+	createdChID []string         // 创建的 channel id（按序）
+	deleted     []string         // 删除的 channel
+	sendBody    []map[string]any
+	authTokens  []string
+	seq         int
 
 	agentModel    map[string]string // agent_id -> 当前模型
 	agentEffort   map[string]string // agent_id -> 当前思考强度
@@ -42,11 +43,17 @@ type fakeSophteam struct {
 	deletedAgents []string
 
 	// 行为注入：模拟上游限制 / 失败 / 慢响应。
-	maxSendChars int           // >0 时 text 超过该长度返回 422（模拟上游 8000 字符限制）
-	runFail      bool          // run 终态为 failed
-	waitingUser  bool          // run 停在 waiting_user（模拟上游 tool_result_unknown）
-	sendDelay    time.Duration // send 处理前延迟（用于并发测试制造在途重叠）
-	stopped      []string      // StopAgent 调用记录
+	maxSendChars    int           // >0 时 text 超过该长度返回 422（模拟上游 8000 字符限制）
+	runFail         bool          // run 终态为 failed
+	waitingUser     bool          // run 停在 waiting_user（模拟上游 tool_result_unknown）
+	budgetExhausted bool          // run 停在 waiting_user 且 reason_code=model_budget_exhausted（模拟额度耗尽）
+	sendDelay       time.Duration // send 处理前延迟（用于并发测试制造在途重叠）
+	stopped         []string      // StopAgent 调用记录
+
+	// 群规则与消息删除（复用群聊 / system 约束走群规则）。
+	rules       map[string]string // ch_id -> 当前群规则 markdown
+	ruleVersion map[string]int    // ch_id -> 当前版本号
+	deletedMsgs []string          // 被删除的消息 id
 }
 
 type fakeChannel struct {
@@ -73,6 +80,8 @@ func newFakeSophteam() *fakeSophteam {
 		agentEffort: map[string]string{},
 		agentVer:    map[string]int{},
 		agentNames:  map[string]string{},
+		rules:       map[string]string{},
+		ruleVersion: map[string]int{},
 		agents: []map[string]any{
 			{"agent_id": "agt_deepseek", "name": "DeepSeek", "model": "model-dfmodel"},
 			{"agent_id": "agt_commander", "name": "指挥官", "model": "model-dfmodel"},
@@ -230,6 +239,7 @@ func (f *fakeSophteam) handler() http.Handler {
 		}
 		f.channels[chID] = &fakeChannel{chID: chID, agentID: agentID}
 		f.created = append(f.created, in)
+		f.createdChID = append(f.createdChID, chID)
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "ch_id": chID, "kind": "channel"})
@@ -290,9 +300,14 @@ func (f *fakeSophteam) handler() http.Handler {
 		thinking := f.thinking
 		fail := f.runFail
 		waiting := f.waitingUser
+		budget := f.budgetExhausted
 		display := status
 		reason := ""
-		if waiting {
+		if budget {
+			status = "running"
+			display = "waiting_user"
+			reason = "model_budget_exhausted"
+		} else if waiting {
 			status = "running"
 			display = "waiting_user"
 			reason = "tool_result_unknown"
@@ -335,6 +350,48 @@ func (f *fakeSophteam) handler() http.Handler {
 		f.mu.Lock()
 		f.deleted = append(f.deleted, chID)
 		delete(f.channels, chID)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /api/digital-employee/channels/{ch}/rules", func(w http.ResponseWriter, r *http.Request) {
+		chID := r.PathValue("ch")
+		f.mu.Lock()
+		cur := f.rules[chID]
+		ver := f.ruleVersion[chID]
+		f.mu.Unlock()
+		if cur == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "current": nil, "can_publish": true, "history": []any{}, "proposals": []any{}, "pending_count": 0})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "current": map[string]any{"version": ver, "markdown": cur}, "can_publish": true, "history": []any{}, "proposals": []any{}, "pending_count": 0})
+	})
+	mux.HandleFunc("PUT /api/digital-employee/channels/{ch}/rules", func(w http.ResponseWriter, r *http.Request) {
+		chID := r.PathValue("ch")
+		var in struct {
+			BaseVersion int    `json:"base_version"`
+			Markdown    string `json:"markdown"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		f.rules[chID] = in.Markdown
+		f.ruleVersion[chID]++
+		ver := f.ruleVersion[chID]
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "version": ver, "markdown": in.Markdown})
+	})
+	mux.HandleFunc("DELETE /api/sophteam/v1/channels/{ch}/messages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		chID := r.PathValue("ch")
+		id := r.PathValue("id")
+		f.mu.Lock()
+		f.deletedMsgs = append(f.deletedMsgs, id)
+		if ch := f.channels[chID]; ch != nil {
+			for i, m := range ch.msgs {
+				if m["message_id"] == id {
+					ch.msgs[i] = map[string]any{"message_id": id, "deleted_at": 1, "text": ""}
+					break
+				}
+			}
+		}
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -406,7 +463,8 @@ func TestSophteamChatNonStream(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.created) != 1 || len(f.deleted) != 1 {
+	// 复用群聊：只建一次（首次），不删除（留给后续复用）。
+	if len(f.created) != 1 || len(f.deleted) != 0 {
 		t.Fatalf("created=%d deleted=%d", len(f.created), len(f.deleted))
 	}
 	modes := f.created[0]["agent_reply_modes"].(map[string]any)
@@ -420,11 +478,21 @@ func TestSophteamChatNonStream(t *testing.T) {
 	if len(mentions) != 1 || mentions[0].(map[string]any)["uid"] != "agt_deepseek" {
 		t.Fatalf("mentions = %+v", mentions)
 	}
+	// 系统约束写进群规则（system prompt），消息只带对话。
+	rule := f.rules[f.createdCh()]
+	for _, want := range []string{"[SYSTEM]", "be brief"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("group rule missing %q:\n%s", want, rule)
+		}
+	}
 	prompt := f.prompts[0]
-	for _, want := range []string{"[API 模式]", "[SYSTEM]", "be brief", "[CONVERSATION]", "user: hi"} {
+	for _, want := range []string{"[CONVERSATION]", "user: hi"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "be brief") {
+		t.Errorf("system content must not be duplicated in message prompt: %s", prompt)
 	}
 	if len(f.authTokens) == 0 || f.authTokens[0] != "Bearer tok-111263" {
 		t.Fatalf("auth tokens = %v", f.authTokens)
@@ -432,6 +500,14 @@ func TestSophteamChatNonStream(t *testing.T) {
 	if q, _ := p.SophteamQuota("111263"); q != 80.56 {
 		t.Fatalf("quota = %v", q)
 	}
+}
+
+// createdCh 返回最近创建的群聊 id（测试用）。
+func (f *fakeSophteam) createdCh() string {
+	if len(f.createdChID) == 0 {
+		return ""
+	}
+	return f.createdChID[0]
 }
 
 func TestSophteamStream(t *testing.T) {
@@ -698,11 +774,20 @@ func TestSophteamPromptAndParse(t *testing.T) {
 		ToolChoice:     "required",
 		ResponseFormat: map[string]any{"type": "json_object"},
 	}
-	p := buildSophteamPrompt(req)
-	for _, want := range []string{"[SYSTEM]\nsys", "hello[image omitted]", "assistant tool_call id=call_1 name=f arguments={}", "tool tool_call_id=call_1: result", "[TOOLS]", "本次请求必须调用至少一个工具", "只输出一个合法的 JSON 对象"} {
-		if !strings.Contains(p, want) {
-			t.Errorf("prompt missing %q:\n%s", want, p)
+	sysP, msgP := buildSophteamPrompt(req)
+	for _, want := range []string{"[SYSTEM]\nsys", "只输出一个合法的 JSON 对象"} {
+		if !strings.Contains(sysP, want) {
+			t.Errorf("system prompt missing %q:\n%s", want, sysP)
 		}
+	}
+	for _, want := range []string{"hello[image omitted]", "assistant tool_call id=call_1 name=f arguments={}", "tool tool_call_id=call_1: result", "[TOOLS]", "本次请求必须调用至少一个工具"} {
+		if !strings.Contains(msgP, want) {
+			t.Errorf("message prompt missing %q:\n%s", want, msgP)
+		}
+	}
+	// 工具定义必须排在对话之后（落在最近可见窗口内）。
+	if strings.Index(msgP, "[TOOLS]") < strings.Index(msgP, "[CONVERSATION]") {
+		t.Errorf("[TOOLS] must follow [CONVERSATION]:\n%s", msgP)
 	}
 
 	cases := []struct {
@@ -1131,5 +1216,100 @@ func TestSophteamWaitingUserFastFail(t *testing.T) {
 	f.mu.Unlock()
 	if len(stopped) == 0 {
 		t.Fatalf("expected StopAgent called")
+	}
+}
+
+// 复用群聊：连续两次请求只建一次群聊，且每轮结束清理消息。
+func TestSophteamChannelReuseAndCleanup(t *testing.T) {
+	f := newFakeSophteam()
+	h, _ := newSophteamTestHandler(t, f, SophteamConfig{Enabled: true}, func(p *pool.Pool) {
+		p.SetBalanceDetail("111263", -1, 50)
+	})
+	body := `{"model":"sophteam/deepseek-v4.1-flash-1017","messages":[{"role":"system","content":"SYS-RULE"},{"role":"user","content":"hi"}]}`
+	for i := 0; i < 3; i++ {
+		if rec := doReq(h, http.MethodPost, "/v1/chat/completions", body); rec.Code != http.StatusOK {
+			t.Fatalf("req %d: %d %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.created) != 1 {
+		t.Fatalf("channel created %d times, want 1 (reuse)", len(f.created))
+	}
+	if len(f.deleted) != 0 {
+		t.Fatalf("channel deleted %d times, want 0 (reuse)", len(f.deleted))
+	}
+	// 群规则写入系统约束。
+	chID := f.createdChID[0]
+	if !strings.Contains(f.rules[chID], "SYS-RULE") {
+		t.Fatalf("group rule missing SYS-RULE: %q", f.rules[chID])
+	}
+	// 每轮结束清理消息（3 轮都清理过，含回复消息）。
+	if len(f.deletedMsgs) == 0 {
+		t.Fatalf("expected channel message cleanup after each run")
+	}
+	// 每轮消息都带对话（用同一个群）。
+	if len(f.prompts) != 3 {
+		t.Fatalf("prompts = %d, want 3", len(f.prompts))
+	}
+	for _, p := range f.prompts {
+		if !strings.Contains(p, "user: hi") {
+			t.Fatalf("prompt missing conversation: %q", p)
+		}
+	}
+}
+
+// 额度耗尽（model_budget_exhausted）应返回明确的 503 sophteam_quota_exhausted（而非 502 agent_waiting_user）。
+func TestSophteamBudgetExhausted(t *testing.T) {
+	f := newFakeSophteam()
+	f.budgetExhausted = true
+	h, _ := newSophteamTestHandler(t, f, SophteamConfig{Enabled: true, PollInterval: 5 * time.Millisecond, Timeout: 10 * time.Second}, func(p *pool.Pool) {
+		p.SetBalanceDetail("111263", -1, 50)
+	})
+	rec := doReq(h, http.MethodPost, "/v1/chat/completions",
+		`{"model":"sophteam/deepseek-v4.1-flash-1017","messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "sophteam_quota_exhausted") {
+		t.Fatalf("budget exhausted: %d %s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	stopped := len(f.stopped)
+	f.mu.Unlock()
+	if stopped == 0 {
+		t.Fatal("expected StopAgent called on budget exhausted")
+	}
+}
+
+// 工具定义必须落在 prompt 尾部（最后一片，最近可见窗口内）。
+func TestSophteamToolsAfterConversation(t *testing.T) {
+	f := newFakeSophteam()
+	h, _ := newSophteamTestHandler(t, f, SophteamConfig{Enabled: true}, func(p *pool.Pool) {
+		p.SetBalanceDetail("111263", -1, 50)
+	})
+	big := strings.Repeat("长文内容", 4000) // 16000 字符 -> 3 片
+	body, _ := json.Marshal(map[string]any{
+		"model":    "sophteam/deepseek-v4.1-flash-1017",
+		"messages": []map[string]any{{"role": "user", "content": big}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "description": "天气", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	rec := doReq(h, http.MethodPost, "/v1/chat/completions", string(body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	f.mu.Lock()
+	sends := append([]map[string]any(nil), f.sendBody...)
+	f.mu.Unlock()
+	if len(sends) < 2 {
+		t.Fatalf("expected chunked sends, got %d", len(sends))
+	}
+	last, _ := sends[len(sends)-1]["text"].(string)
+	if !strings.Contains(last, "[TOOLS]") || !strings.Contains(last, "[TOOL PROTOCOL]") {
+		t.Fatalf("tools must be in the last chunk (visible window): tail=%q", last[max(0, len(last)-200):])
+	}
+	for i := 0; i < len(sends)-1; i++ {
+		if txt, _ := sends[i]["text"].(string); strings.Contains(txt, "[TOOLS]") {
+			t.Fatalf("chunk %d should not contain [TOOLS]", i)
+		}
 	}
 }

@@ -301,17 +301,17 @@ Sophteam 的 `SOPHTEAM` / `SOPHTEAM_CODE` 信控额度和 `sophteamOnlyBalance`�
 
 - 模型（13 个，与 Sophteam 控制台对齐）：`sophteam/peak`、`sophteam/tier-peak`、`sophteam/tier-professional`、`sophteam/tier-efficient`、`sophteam/glm-5.3`、`sophteam/qwen3.8-max`、`sophteam/deepseek-v4-pro`、`sophteam/qwen4-max-preview`、`sophteam/qwen3.8-flash`、`sophteam/kimi-k3.1-pro`、`sophteam/glm-5.3-flash`、`sophteam/deepseek-v4.1-flash-1017`（默认）、`sophteam/minimax-m3.1-flash`；支持别名（`sophteam/deepseek`/`glm`/`kimi`/`qwen`…）；必须带 `sophteam` 前缀
 - 思考强度：OpenAI `reasoning_effort` / Anthropic `thinking.budget_tokens` / Responses `reasoning.effort` → 映射到 Agent 的 `dm-reasoning`（default/low/medium/high/max，按模型支持的档位就近收敛）；思考文本透出为 `reasoning_content` / Anthropic `thinking` 块
-- 上下文：模型窗口 1,000,000（`/v1/models` 按此上报，max_output 48k）；通过 Agent 实际有效约 200k tokens（单条消息 8000 字符上限，桥自动分片发送）
+- 上下文：模型窗口 1,000,000（`/v1/models` 按此上报，max_output 48k）；**真实上限是 Agent 每轮只看最近约 9 条消息**（8 历史 + 1 触发，超过直接丢弃、无摘要）：单条 8000 字符上限 + 分片 → 有效约 6.4 万字符。系统提示写入**群规则**（每轮必然可见、可压制 Agent 内置人设），工具协议放在**最后一片**（落在可见窗口内）
 - 协议：`/v1/chat/completions`（JSON + SSE 流式 + tools/tool_choice/parallel）、`/v1/messages`（Anthropic，含 thinking/tools）、`/v1/responses`（Codex，含 reasoning.effort）；`/v1/models` 列出这些模型
 - 开关：`sophteam.enabled`（默认 `false`，面板「系统设置 → Sophteam Team 桥」可热改）；`sophteam.only_mode` 只接受 Team 模型（普通模型/生图/音频/视频返回 503，`/v1/models` 只列 Team 模型），用于隔离测试
 - 灰度：`sophteam.account_uids` 指定账号白名单（先单账号验证再放开）
 - 专用 Agent：`sophteam.dedicated_agent`（默认 `true`）为每个账号建桥专用 Agent（`agent_name` 默认 `sophnet2api Bridge`），只改它的模型/思考强度，不动账号内置 Agent
 - 选号：只用有受限额度的账号（`SOPHTEAM`/`SOPHTEAM_CODE` 信控剩余 + `sophteamOnlyBalance`，余额快照 `balances.json` 的 `restricted` 字段），普通 API 可用余额 ≤ 0 的账号优先（确保扣的是受限额度）；账号全忙时在并发信号量内短暂等待释放（等待上限按 `max_concurrency` 放大，默认约 144s；仍无空号才返回 `sophteam_account_busy`）
 - 可观测：请求记录 `channel=sophteam`（面板「通道」列 `Team` 标签 / 通道筛选），用量台账按 `sophteam/*` 模型单独分桶，运行日志行追加 `via=team`
-- 实现：每个请求建临时群聊（上下文隔离）→ 分片发消息（最后一片 @Agent）→ 轮询 run 终态 → 取回复/思考 → 删群聊；工具调用用 prompt 协议让 Agent 输出标准 `tool_calls` JSON，再解析回 OpenAI 格式
+- 实现：每账号**复用**一个长期群聊（首次约 15s 进群初始化，之后约 10s/轮）→ 写群规则（系统提示）→ 分片发消息（工具协议在最后一片，最后一片 @Agent）→ 轮询 run 终态 → 取回复/思考 → 清理群消息；工具调用用 prompt 协议让 Agent 输出标准 `tool_calls` JSON，再解析回 OpenAI 格式；账号额度耗尽（`model_budget_exhausted`）返回 503 `sophteam_quota_exhausted`
 - 完整设计与限制见 [SOPHTEAM-BRIDGE.md](SOPHTEAM-BRIDGE.md)
 
-> 注意：这是对 Sophteam 客户端内部接口的封装（非官方公开 API），建议只自用、小流量；Agent 是完整 Agent（带系统提示/记忆/工具），延迟约 7~15 秒（长 prompt 更久），不支持 token 级真实流式。
+> 注意：这是对 Sophteam 客户端内部接口的封装（非官方公开 API），建议只自用、小流量；Agent 是完整 Agent（带系统提示/记忆/工具），延迟约 10 秒（首次进群约 15 秒、长 prompt 更久），不支持 token 级真实流式；上下文硬上限约 6.4 万字符（最近 9 条消息窗口）。
 
 ---
 

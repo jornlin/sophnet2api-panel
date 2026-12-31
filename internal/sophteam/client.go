@@ -167,6 +167,55 @@ func (c *Client) DeleteChannel(ctx context.Context, token, chID string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/api/sophteam/v1/channels/"+url.PathEscape(chID), token, nil, nil)
 }
 
+// GroupRules 是群规则内容（GET/PUT /api/digital-employee/channels/{ch_id}/rules）。
+type GroupRules struct {
+	Current       *RuleVersion  `json:"current"`
+	CanPublish    bool          `json:"can_publish"`
+	History       []RuleVersion `json:"history"`
+	Proposals     []any         `json:"proposals"`
+	HistoryBefore any           `json:"history_before"`
+	PendingCount  int           `json:"pending_count"`
+}
+
+// RuleVersion 是群规则的一个版本（version 为发布版本号，首次为 0）。
+type RuleVersion struct {
+	Version    int    `json:"version"`
+	Markdown   string `json:"markdown"`
+	AuthorID   string `json:"author_id,omitempty"`
+	AuthorName string `json:"author_name,omitempty"`
+}
+
+// GetGroupRules 读取群规则（GET /api/digital-employee/channels/{ch_id}/rules）。
+func (c *Client) GetGroupRules(ctx context.Context, token, chID string) (*GroupRules, error) {
+	var out GroupRules
+	path := "/api/digital-employee/channels/" + url.PathEscape(chID) + "/rules"
+	if err := c.doJSON(ctx, http.MethodGet, path, token, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetGroupRules 发布群规则（PUT /api/digital-employee/channels/{ch_id}/rules）。
+// baseVersion 为当前版本号（首次传 0）。markdown 上限 8KB。
+func (c *Client) SetGroupRules(ctx context.Context, token, chID, markdown string, baseVersion int) (int, error) {
+	body := map[string]any{"base_version": baseVersion, "markdown": markdown}
+	var out struct {
+		Version int `json:"version"`
+	}
+	path := "/api/digital-employee/channels/" + url.PathEscape(chID) + "/rules"
+	if err := c.doJSON(ctx, http.MethodPut, path, token, body, &out); err != nil {
+		return 0, err
+	}
+	return out.Version, nil
+}
+
+// DeleteChannelMessage 删除单条消息（DELETE /api/sophteam/v1/channels/{ch_id}/messages/{id}）。
+// 用于复用群聊时清理上一轮的上下文，避免累积占满可见窗口。
+func (c *Client) DeleteChannelMessage(ctx context.Context, token, chID, messageID string) error {
+	path := "/api/sophteam/v1/channels/" + url.PathEscape(chID) + "/messages/" + url.PathEscape(messageID)
+	return c.doJSON(ctx, http.MethodDelete, path, token, nil, nil)
+}
+
 // Mention 是消息里 @ 的成员（Agent 需要顶层 mentions 才会被触发）。
 type Mention struct {
 	UID  string `json:"uid"`

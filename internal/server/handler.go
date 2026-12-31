@@ -89,6 +89,15 @@ type Handler struct {
 	sophAgents     map[string]sophAgentCacheEntry
 	sophAgentState map[string]sophAgentState
 	sophSem        chan struct{}
+	// sophChannels 复用群聊池：每个账号一个长期群聊（避免每请求重建群聊的 Agent 初始化开销，
+	// 实测约 2.5× 提速）。用后清理消息，避免上下文累积占满可见窗口。
+	sophChannels map[string]sophChannelEntry
+}
+
+// sophChannelEntry 一个账号的复用群聊状态。
+type sophChannelEntry struct {
+	chID     string
+	lastUsed time.Time
 }
 
 // NewHandler 构建 handler。
@@ -117,7 +126,7 @@ func NewHandler(cfg Config) *Handler {
 		cfg.DefaultModel = sophnet.DefaultConfigName
 	}
 	cfg.Sophteam = cfg.Sophteam.normalized()
-	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sophBusy: map[string]bool{}, sophLastUsed: map[string]time.Time{}, sophAgents: map[string]sophAgentCacheEntry{}, sophAgentState: map[string]sophAgentState{}}
+	h := &Handler{cfg: cfg, mux: http.NewServeMux(), sophBusy: map[string]bool{}, sophLastUsed: map[string]time.Time{}, sophAgents: map[string]sophAgentCacheEntry{}, sophAgentState: map[string]sophAgentState{}, sophChannels: map[string]sophChannelEntry{}}
 	h.mux.HandleFunc("POST /v1/chat/completions", h.withAuth(h.chatCompletions))
 	h.mux.HandleFunc("POST /v1/responses", h.withAuth(h.responses))
 	h.mux.HandleFunc("POST /v1/messages", h.withAnthropicAuth(h.messages))

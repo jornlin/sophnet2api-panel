@@ -16,13 +16,13 @@
   2. `POST /api/digital-employee/servers/{org}/agents` 创建桥专用 Agent（`{name, description, persona:{directive}, model, payer_confirmed:true}`；`GET /api/digital-employee/agents/{id}` 轮询就绪）
   3. `PATCH /api/digital-employee/servers/{org}/agents/{id}/profile` `{model, version}` 切换模型（409 `conflict_version` 重读重试）
   4. `GET/PATCH /api/digital-employee/agents/{id}/dm-reasoning` `{effort, version}` 设置思考强度（levels: `default/low/medium/high/max`）
-  5. `POST /api/digital-employee/servers/{org}/channels` 建一个临时群聊（只拉目标 Agent，`agent_reply_modes.agent = mention_only`、`agent_introduce.agent = false`）
+  5. `POST /api/digital-employee/servers/{org}/channels` 建一个**长期复用**的群聊（只拉目标 Agent，`agent_reply_modes.agent = mention_only`、`agent_introduce.agent = false`）；每账号一个，进程内缓存（实测复用比每次新建快约 2.5×）
   6. `POST /api/digital-employee/messages/send` 发消息（`ch_id`、`server_id`、`text`、`muid`、`kind: "text"`、顶层 `mentions: [{uid, name, kind:"agent"}]`）
      - **实测单条消息上限 8000 字符**（超限返回 422 `Messages are limited to 8000 characters`）；长 prompt 自动分片发送
   7. 轮询 `GET /api/sophteam/v1/runs/{run_id}` 直到 `status` 终态（`done` / `failed` / `cancelled`），取 `output.message_id`；
      `steps_detail[].kind == "thinking"` 的文本作为思考内容透出
   8. `GET /api/digital-employee/channels/{ch_id}/messages?limit=50` 按 `message_id` 取回复文本
-  9. `DELETE /api/sophteam/v1/channels/{ch_id}` 清理临时群聊
+  9. `DELETE /api/sophteam/v1/channels/{ch_id}/messages/{id}` 每轮结束清理群聊消息（复用群聊的上下文隔离）；`PUT /api/digital-employee/channels/{ch_id}/rules` `{base_version, markdown}` 写群规则（系统提示载体）
   10. `DELETE /api/sophteam/v1/agents/{id}` 删除 Agent 必须带 JSON body `{"confirm": true, "confirm_name": "<Agent 名>"}`（否则 422）；删除可能异步（503 `runtime_unavailable` pending 时重试 DELETE 即可）
   11. `POST /api/digital-employee/agents/{id}/stop` 停止卡在 `waiting_user`（如 `tool_result_unknown`）的 run（`{mode:"graceful", reason}`）
 - 鉴权：直接用账号的 SophNet 会话 JWT（`accounts/<uid>.json` 的 `token`，与面板共用续期逻辑）。
@@ -89,10 +89,15 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 ### 3.3 上下文
 
 - 底层模型（`cn:DeepSeek-V4.1-Flash-1017` 等）在 SophNet `/v1/models` 声明的窗口是 **1,000,000 tokens**、最大输出 48,000，桥在 `/v1/models` 与面板模型列表按此上报。
-- **实际通过 Sophteam Agent 的有效上下文 ≈ 200k tokens**（约 80 万英文字符）：
-  - 单条 `messages/send` 上限 8000 字符，桥自动把长 prompt 切成 `[部分 i/N]` 多片顺序发送（前面的片不带 mention，最后一片 @Agent），Agent 在同一临时群聊里能看到这些消息；
-  - 实测 600k / 800k 字符（~15~20 万 token）能完整看到并答对 needle；850k 字符起 Agent 只能看到最后的几片（服务端上下文截断/压缩），1M 字符（~25 万 token）时直接看不到前半。
-  - 结论：**能塞多长受 Sophteam Agent 运行时限制，而不是模型窗口的 1M**；超大 prompt 建议客户端自己控制。
+- **Agent 每轮只看得到最近约 9 条消息**（8 条历史 + 1 条触发消息），**没有摘要/压缩**，超过部分直接丢弃（2026-12-31 实测）：
+  - 9 条全见；12 条见 4–12；20 条见 12–20；51 条见 43–51（第 1 片放了随机 secret，Agent 明确回「看不到」）；
+  - 不是 token 限制：3 条 6.5k 字符消息全见；400k 字符（51 片）只见最后 9 片。
+  - 单条 `messages/send` 上限 8000 字符，桥自动把长 prompt 切成 `[部分 i/N]` 多片顺序发送（前面的片不带 mention，最后一片 @Agent）。
+  - 结论：**有效上下文 ≈ 8 片 × 7968 字符 ≈ 6.4 万字符**；超过 8 片时最早的片（系统提示、工具定义、对话开头）会被丢弃。
+- **优化（2026-12-31）**：
+  - **系统约束走群规则**（`PUT /api/digital-employee/channels/{ch_id}/rules`，≤8KB）：`[角色]` + `[SYSTEM]` + `[OUTPUT FORMAT]` 写进群规则，**每轮必然可见**，不受消息窗口影响；实测规则能压制 Agent 内置人设提示（写「禁止自我介绍」后不再自报家门）、并承载 JSON 输出约束（10 片丢了前 2 片仍遵守）。
+  - **工具定义与协议挪到最后一片**（`[TOOL PROTOCOL]` 位于 `[CONVERSATION]` 之后）：实测 10 片时也能正确触发 `tool_calls`；放第一片则在超过 8 片时被丢弃。
+  - **复用群聊**：每账号一个长期群聊，每轮结束清理消息（`DELETE .../channels/{ch}/messages/{id}`），实测约 2.5× 提速（27s → 10~13s）。
 - 超时：`timeout_seconds`（默认 120s）之外，按 prompt 大小动态放宽（每 1000 字符 +200ms，封顶 15 分钟），适配多分片长上下文。
 
 ## 4. 请求格式兼容（OpenAI Chat Completions）
@@ -101,14 +106,12 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
   `tools`、`tool_choice`、`parallel_tool_calls`、`response_format`、`stream`、
   `stream_options.include_usage`、`reasoning_effort`、`max_tokens`/`max_completion_tokens`/`temperature` 等。
   Agent 不支持采样参数：`temperature`/`top_p`/`max_tokens`/`stop`/`n` 等被接受但忽略（不报错）。
-- **messages 序列化**：把整段对话 + system + tools 拼成一条给 Agent 的文本 prompt：
-  - 开头固定 `[API 模式]` 指令：要求 Agent 不使用自己的工具/浏览器/技能，只做纯文本回复；
-  - `[SYSTEM]`：system 消息；
-  - `[TOOLS]`：`tools` 的 JSON 定义（`tool_choice: "none"` 时不提供）；
-  - `[TOOL PROTOCOL]`：要求需要调工具时**只输出** `{"tool_calls":[{"id","type","function":{"name","arguments"}}]}`；
-    支持 `tool_choice`：`none`（不提供工具）、`required`（要求至少调一个）、`{type:"function", function:{name}}`（要求调用指定工具）、`parallel_tool_calls:false`（最多一个）；
-  - `[OUTPUT FORMAT]`：`response_format` 为 `json_object` / `json_schema` 时追加约束；
-  - `[CONVERSATION]`：按角色逐条展开（`assistant` 的 `tool_calls`、`tool` 的 `tool_call_id` 都保留）。
+- **messages 序列化**：拆成两份：
+  - **系统提示（写入群规则，`PUT .../channels/{ch}/rules`）**：固定 `[角色]` 指令（纯文本、不用自己工具、不自我介绍、不提群组平台）、`[会话]` 说明、`[SYSTEM]`（system 消息）、`[OUTPUT FORMAT]`（`response_format` 为 `json_object` / `json_schema` 时）；每轮必然可见、不受消息窗口影响。
+  - **消息 prompt（发到群聊）**：`[CONVERSATION]` 按角色逐条展开（`assistant` 的 `tool_calls`、`tool` 的 `tool_call_id` 都保留），**工具内容放在对话之后**：
+    - `[TOOLS]`：`tools` 的 JSON 定义（`tool_choice: "none"` 时不提供）；
+    - `[TOOL PROTOCOL]`：要求需要调工具时**只输出** `{"tool_calls":[{"id","type","function":{"name","arguments"}}]}`；支持 `tool_choice`：`none`（不提供工具）、`required`（要求至少调一个）、`{type:"function", function:{name}}`（要求调用指定工具）、`parallel_tool_calls:false`（最多一个）；
+    - 放在末尾是为了落在最近约 8 条消息的可见窗口内（实测放第一片时超 8 片会被丢，放最后一片时 10 片也能触发）。
 - **工具调用解析**：仅当请求带 `tools` 且 `tool_choice != "none"` 时解析回复；支持直接 JSON、```json 代码块、
   前后带说明文字；`arguments` 是对象时自动序列化成字符串；输出标准 `tool_calls` + `finish_reason: "tool_calls"`。
   后续请求把 `role: "tool"` 的结果带回对话，Agent 会基于结果继续。
@@ -192,7 +195,8 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 - 开启后也只影响 `sophteam/*` 模型请求；普通模型路径（选号/转发/重试/计费）零改动。
 - 灰度：先 `account_uids: ["111263"]` 单账号验证，再清空白名单放开全部受限账号。
 - 出问题：面板把 `enabled` 关掉即可立即回滚（热生效）。
-- 每个请求用临时群聊并 defer 删除，不污染账号在 Sophteam 里的私聊历史；超时/取消也会尝试清理（独立 10s ctx）。
+- 每账号复用同一个群聊，每轮结束清理该群消息（专用 Agent / 群聊与账号内置 Agent 私聊完全隔离）；群聊不可用（被删）时自动重建。
+- 复用群聊的说明：机器人首次进群有初始化成本（约 15s），复用后每轮约 10s。
 - 请求超时由 `timeout_seconds` 控制（长 prompt 自动放宽）；客户端断开（ctx cancel）时停止轮询并清理。
 
 ## 7. 测试与验收
@@ -200,9 +204,11 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 ### 7.1 单元测试（离线）
 
 - `internal/sophteam`：httptest 模拟 Agents / CreateChannel / SendMessage / Run / Messages / DeleteChannel /
-  Agent 详情 / CreateAgent / 切模型 / 思考强度 / 删除 Agent / 错误响应；`SplitMessage`、`SendChunkedMessages`；`Run.Thinking()`。
+  GetGroupRules / SetGroupRules / DeleteChannelMessage / Agent 详情 / CreateAgent / 切模型 / 思考强度 / 删除 Agent / 错误响应；`SplitMessage`、`SendChunkedMessages`；`Run.Thinking()`。
 - `internal/server`：
-  - prompt 序列化（system/多轮/tool_calls/tool 结果/工具协议/response_format）
+  - prompt 序列化（system 进群规则、`[CONVERSATION]` + 工具协议在末尾、`[OUTPUT FORMAT]` 进群规则）
+  - 复用群聊：3 次请求只建 1 次群聊、不删群、每轮清理消息；群规则写入 system；工具定义在最后一片
+  - 额度耗尽（`model_budget_exhausted`）→ 503 `sophteam_quota_exhausted` + `StopAgent`
   - tool_calls JSON 解析（直接 JSON / 代码块 / 带说明文字 / 非法）
   - 端到端（fake Sophteam 服务）：非流式、流式、tools、tools 流式、两轮 tool、tool_choice 各模式、parallel、
     `/v1/messages`、`/v1/messages` tools/stream/thinking、`/v1/responses`、`/v1/models`
@@ -230,15 +236,19 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 
 ## 8. 已知限制
 
-- Sophteam Agent 是完整 Agent（带系统提示/记忆/工具），不是裸模型；每次请求新建临时群聊保证上下文干净，
-  但会有额外 API 开销（建群/发消息/轮询/删群）和 7~15 秒级延迟（长 prompt 更久）。
-- **单条消息 8000 字符上限**：桥已自动分片，但非常大的 prompt 仍受 Agent 运行时上下文限制（实测有效约 200k tokens，见 3.3）。
+- Sophteam Agent 是完整 Agent（带系统提示/记忆/工具），不是裸模型；桥复用每账号一个长期群聊（每轮清理消息），
+  首次约 15 秒（进群初始化），之后约 10 秒/轮（长 prompt 更久）。
+- **上下文硬上限：每轮只看得到最近约 9 条消息**（8 条历史 + 1 条触发消息），**超过部分直接丢弃**（无摘要/压缩）。
+  单条消息 8000 字符上限 → 有效上下文约 6.4 万字符。超过 8 片时最早的片会丢（系统提示与工具协议已分别搬到
+  群规则和最后一片来规避，但对话本身开头超过 6.4 万字符仍会被截掉）。
 - 不支持 token 级真实流式（等 Agent 完整回复后一次性下发 SSE）；不支持图片输入（文本占位提示）。
-- 采样参数（temperature/top_p 等）被忽略；Agent 自身的工具仍可能被平台侧触发（prompt 中已要求不要使用）。
+- 采样参数（temperature/top_p 等）被忽略；Agent 自身的工具仍可能被平台侧触发（群规则/提示中已要求不要使用）。
 - 思考强度是**账号级串行**改动 Agent 配置：同一账号的并发请求会互相排队（桥层每账号单在途），不会串设置。
 - 这是对 Sophteam 客户端内部接口的封装，非官方公开 API，存在变更/限流风险；只建议自用、小流量。
 - 上游平台偶发把 run 挂到 `waiting_user`（如 `tool_result_unknown`，实测一次平台级故障期间所有账号/模型都卡住）：
   桥连续 5 次轮询仍为 `waiting_user` 时自动 `stopAgent` 清理并返回 502 `agent_waiting_user`，不空等超时。
+- 账号额度耗尽时上游返回 `display_state=waiting_user` + `reason_code=model_budget_exhausted`；
+  桥识别后返回 503 `sophteam_quota_exhausted`（会 `StopAgent`），提示换账号或充值。
 - 计费估算：面板的「≈费用」按底层 SophNet 模型价目估算；Sophteam 实际扣费（观测到极短一轮约 ¥0.12~0.24）可能不同。
 
 ## 9. 验收要点（2026-12-30~31 实测，10.0.1.36:7868）
@@ -247,9 +257,9 @@ server.Handler.chatCompletions ──► sophteamRoute（enabled / only_mode 判
 - 协议：`/v1/chat/completions`（非流式/流式）、`/v1/messages`（含 thinking/tools）、`/v1/responses`（含 reasoning.effort）全部通过。
 - 工具：tools 非流式/流式、两轮 tool 结果、`tool_choice` none/required/specific、parallel 均通过。
 - 推理：`reasoning_effort` 映射（low/medium/high/max、就近收敛、无参数重置 default）与 `reasoning_content`/thinking 块透出通过。
-- 隔离：每请求独立临时群聊，暗号测试跨请求不串；专用 Agent 只改自身模型/强度，不动内置 Agent；临时群聊无残留。
+- 隔离：复用群聊每轮清理消息（3 次请求只建 1 次群聊、不删群、每轮清消息），暗号测试跨请求不串；专用 Agent 只改自身模型/强度，不动内置 Agent。
 - 并发：6 路并发、8 请求压测（混合模型/思考强度/流式/tools）全部 200、内容不串；账号全忙时等待释放后成功。
-- 长上下文：40k/100k/400k/600k/800k 字符（分片发送）均答对 needle；850k 起 Agent 服务端截断（有效约 200k tokens，见 3.3）。
+- 长上下文：**实测窗口 = 最近约 9 条消息**（分片发送时 9 片全见、12 片见 4–12、20 片见 12–20、51 片见 43–51；放第 1 片的随机 secret Agent 明确回「看不到」）；旧结论「600k/800k 答对 needle」已被复测推翻（当时 needle 在末尾或可猜）。系统提示走群规则 + 工具协议放最后一片后，10 片也能正确触发 tool_calls。
 - 计费：实测单次极短调用约 ¥0.12~0.24（SOPHTEAM 信控 `currentDebt` 增加）；面板 ≈费用为估算值。
 - 上游故障：曾遇平台级 `waiting_user/tool_result_unknown` 卡死（直连上游、多账号/模型/新建 Agent 均复现）；桥快速失败并 `stopAgent` 清理（单测覆盖）。
 - 回归：普通模型（`cn:DeepSeek-V4.1-Flash-1214`）正常；请求记录 `channel=sophteam`/`sophnet` 可区分；`go test ./...` 全绿。

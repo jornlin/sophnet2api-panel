@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -433,90 +434,107 @@ func isJSONResponseFormat(v map[string]any) bool {
 	return t == "json_object" || t == "json_schema"
 }
 
-// buildSophteamPrompt 把 OpenAI 请求序列化成给 Sophteam Agent 的单条文本 prompt。
-func buildSophteamPrompt(req *sophteamChatReq) string {
-	var b strings.Builder
-	b.WriteString("[API 模式] 你现在是一个标准 API 网关背后的纯文本模型。不要使用你自己的任何工具（浏览器、文件、技能、搜索、MCP 等），只根据下面的对话内容作答。\n")
+// buildSophteamPrompt 把 OpenAI 请求拆成两份：
+//   - systemPrompt：系统级约束（角色、SYSTEM 内容、输出格式），写入**群规则**（每轮必然可见，
+//     不受消息窗口影响；实测规则能压制 Agent 的内置人设提示，并承载 JSON 输出约束）。
+//   - messagePrompt：每轮消息内容（对话 + 工具协议）。工具定义与协议**置于对话之后**，
+//     确保落在可见的最近约 8 条消息窗口内（实测工具协议放最后一片可正常触发 tool_calls，
+//     放第一片则在超过 8 片时被丢弃）。
+func buildSophteamPrompt(req *sophteamChatReq) (systemPrompt, messagePrompt string) {
+	// ---- systemPrompt：进入群规则 ----
+	var sb strings.Builder
+	sb.WriteString("[角色] 你是标准 API 网关背后的纯文本模型。不要使用你自己的任何工具（浏览器、文件、技能、搜索、MCP 等），不要自我介绍，不要提及任何群组或平台设定，只根据对话内容直接作答。\n")
+	sb.WriteString("[会话] 本会话每轮只注入最近若干条消息；需要引用更早内容时如实说明不可见，不要编造。\n")
 
 	var systems []string
-	var conv []sophteamMessage
 	for _, m := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(m.Role))
 		if role == "system" || role == "developer" {
 			if t := strings.TrimSpace(contentText(m.Content)); t != "" {
 				systems = append(systems, t)
 			}
+		}
+	}
+	if len(systems) > 0 {
+		sb.WriteString("\n[SYSTEM]\n")
+		sb.WriteString(strings.Join(systems, "\n"))
+		sb.WriteString("\n")
+	}
+	if isJSONResponseFormat(req.ResponseFormat) {
+		sb.WriteString("\n[OUTPUT FORMAT]\n只输出一个合法的 JSON 对象，不要输出任何其他文字。\n")
+		if strings.EqualFold(asString(req.ResponseFormat["type"]), "json_schema") {
+			if raw, err := json.Marshal(req.ResponseFormat["json_schema"]); err == nil && len(raw) > 2 {
+				sb.WriteString("输出必须符合以下 JSON Schema：\n")
+				sb.Write(raw)
+				sb.WriteString("\n")
+			}
+		}
+	}
+	systemPrompt = strings.TrimSpace(sb.String())
+
+	// ---- messagePrompt：对话 + 工具（工具放末尾）----
+	var mb strings.Builder
+	var conv []sophteamMessage
+	for _, m := range req.Messages {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		if role == "system" || role == "developer" {
 			continue
 		}
 		conv = append(conv, m)
 	}
-	if len(systems) > 0 {
-		b.WriteString("\n[SYSTEM]\n")
-		b.WriteString(strings.Join(systems, "\n"))
-		b.WriteString("\n")
-	}
-
-	if len(req.Tools) > 0 && !toolChoiceNone(req.ToolChoice) {
-		rawTools, _ := json.Marshal(req.Tools)
-		b.WriteString("\n[TOOLS]\n")
-		b.Write(rawTools)
-		b.WriteString("\n\n[TOOL PROTOCOL]\n")
-		b.WriteString("如果你需要调用上面 TOOLS 里的工具，只输出一个 JSON 对象（不要 markdown 代码块，不要任何解释文字）：\n")
-		b.WriteString("{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"工具名\",\"arguments\":\"参数 JSON 字符串\"}}]}\n")
-		b.WriteString("可以一次返回多个 tool_calls。不需要调用工具时，直接输出最终回答文本。\n")
-		b.WriteString("如果对话里已经有 tool 结果，请基于结果继续作答；只有确实需要时才再次调用工具。\n")
-		if name := toolChoiceFunction(req.ToolChoice); name != "" {
-			b.WriteString("本次请求必须调用工具 \"" + name + "\"。\n")
-		} else if toolChoiceRequired(req.ToolChoice) {
-			b.WriteString("本次请求必须调用至少一个工具。\n")
-		}
-		if req.ParallelTools != nil && !*req.ParallelTools {
-			b.WriteString("本次最多只能调用一个工具。\n")
-		}
-	}
-	if isJSONResponseFormat(req.ResponseFormat) {
-		b.WriteString("\n[OUTPUT FORMAT]\n只输出一个合法的 JSON 对象，不要输出任何其他文字。\n")
-		if strings.EqualFold(asString(req.ResponseFormat["type"]), "json_schema") {
-			if raw, err := json.Marshal(req.ResponseFormat["json_schema"]); err == nil && len(raw) > 2 {
-				b.WriteString("输出必须符合以下 JSON Schema：\n")
-				b.Write(raw)
-				b.WriteString("\n")
-			}
-		}
-	}
-
-	b.WriteString("\n[CONVERSATION]\n")
+	mb.WriteString("[CONVERSATION]\n")
 	for _, m := range conv {
 		role := strings.ToLower(strings.TrimSpace(m.Role))
 		switch role {
 		case "assistant":
 			text := contentText(m.Content)
 			if strings.TrimSpace(text) != "" {
-				b.WriteString("assistant: " + text + "\n")
+				mb.WriteString("assistant: " + text + "\n")
 			}
 			for _, tc := range m.ToolCalls {
 				id := tc.ID
 				if id == "" {
 					id = "call"
 				}
-				b.WriteString(fmt.Sprintf("assistant tool_call id=%s name=%s arguments=%s\n", id, tc.Function.Name, tc.Function.Arguments))
+				mb.WriteString(fmt.Sprintf("assistant tool_call id=%s name=%s arguments=%s\n", id, tc.Function.Name, tc.Function.Arguments))
 			}
 			if strings.TrimSpace(text) == "" && len(m.ToolCalls) == 0 {
-				b.WriteString("assistant: \n")
+				mb.WriteString("assistant: \n")
 			}
 		case "tool":
-			b.WriteString("tool")
+			mb.WriteString("tool")
 			if m.ToolCallID != "" {
-				b.WriteString(" tool_call_id=" + m.ToolCallID)
+				mb.WriteString(" tool_call_id=" + m.ToolCallID)
 			}
-			b.WriteString(": " + contentText(m.Content) + "\n")
+			mb.WriteString(": " + contentText(m.Content) + "\n")
 		case "user":
-			b.WriteString("user: " + contentText(m.Content) + "\n")
+			mb.WriteString("user: " + contentText(m.Content) + "\n")
 		default:
-			b.WriteString(role + ": " + contentText(m.Content) + "\n")
+			mb.WriteString(role + ": " + contentText(m.Content) + "\n")
 		}
 	}
-	return b.String()
+
+	// 工具定义与协议放在对话之后，保证落在最近可见窗口内。
+	if len(req.Tools) > 0 && !toolChoiceNone(req.ToolChoice) {
+		rawTools, _ := json.Marshal(req.Tools)
+		mb.WriteString("\n[TOOLS]\n")
+		mb.Write(rawTools)
+		mb.WriteString("\n\n[TOOL PROTOCOL]\n")
+		mb.WriteString("如果你需要调用上面 TOOLS 里的工具，只输出一个 JSON 对象（不要 markdown 代码块，不要任何解释文字）：\n")
+		mb.WriteString("{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"工具名\",\"arguments\":\"参数 JSON 字符串\"}}]}\n")
+		mb.WriteString("可以一次返回多个 tool_calls。不需要调用工具时，直接输出最终回答文本。\n")
+		mb.WriteString("如果对话里已经有 tool 结果，请基于结果继续作答；只有确实需要时才再次调用工具。\n")
+		if name := toolChoiceFunction(req.ToolChoice); name != "" {
+			mb.WriteString("本次请求必须调用工具 \"" + name + "\"。\n")
+		} else if toolChoiceRequired(req.ToolChoice) {
+			mb.WriteString("本次请求必须调用至少一个工具。\n")
+		}
+		if req.ParallelTools != nil && !*req.ParallelTools {
+			mb.WriteString("本次最多只能调用一个工具。\n")
+		}
+	}
+	messagePrompt = strings.TrimSpace(mb.String())
+	return
 }
 
 // parseSophteamReply 解析 Agent 回复：仅在允许工具时尝试提取 tool_calls JSON。
@@ -1059,9 +1077,65 @@ func (h *Handler) ensureSophteamAgentSettings(ctx context.Context, c *sophteam.C
 	return lastErr
 }
 
-// runSophteamAgent 执行一次完整调用：确保（专用）Agent 模型/思考强度 → 临时群聊 → 发消息 @Agent
-// → 轮询 run → 取回复/思考 → 删群聊。
-func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg SophteamConfig, def sophteamModelDef, effort, prompt string) (reply, thinking string, run *sophteam.Run, err error) {
+// acquireReuseChannel 获取该账号的复用群聊（有则复用，无则新建并登记）。
+// 复用群聊可省掉每请求新建群聊的 Agent 初始化开销（实测约 2.5× 提速）。
+func (h *Handler) acquireReuseChannel(ctx context.Context, client *sophteam.Client, cfg SophteamConfig, uid, token, agentID string) (string, func(), error) {
+	h.sophMu.Lock()
+	if h.sophChannels == nil {
+		h.sophChannels = map[string]sophChannelEntry{}
+	}
+	if e, ok := h.sophChannels[uid]; ok && e.chID != "" {
+		h.sophChannels[uid] = sophChannelEntry{chID: e.chID, lastUsed: time.Now()}
+		h.sophMu.Unlock()
+		return e.chID, func() {}, nil
+	}
+	h.sophMu.Unlock()
+
+	chID, err := client.CreateChannel(ctx, token, cfg.OrgID, "api-"+shortID(8), agentID)
+	if err != nil {
+		return "", nil, err
+	}
+	h.sophMu.Lock()
+	if h.sophChannels == nil {
+		h.sophChannels = map[string]sophChannelEntry{}
+	}
+	h.sophChannels[uid] = sophChannelEntry{chID: chID, lastUsed: time.Now()}
+	h.sophMu.Unlock()
+	return chID, func() {}, nil
+}
+
+// dropReuseChannel 丢弃该账号的复用群聊（出错时回退重建）。
+func (h *Handler) dropReuseChannel(uid string) {
+	h.sophMu.Lock()
+	if h.sophChannels != nil {
+		delete(h.sophChannels, uid)
+	}
+	h.sophMu.Unlock()
+}
+
+// cleanChannelMessages 删除群聊内的历史消息（复用群聊每轮清理，避免上下文累积占满可见窗口）。
+// 用独立 context，清理失败不影响本次结果。
+func cleanChannelMessages(ctx context.Context, client *sophteam.Client, token, chID string) {
+	if chID == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	msgs, err := client.Messages(cctx, token, chID, 100)
+	if err != nil {
+		return
+	}
+	for _, m := range msgs {
+		if m.MessageID == "" {
+			continue
+		}
+		_ = client.DeleteChannelMessage(cctx, token, chID, m.MessageID)
+	}
+}
+
+// runSophteamAgent 执行一次完整调用：确保（专用）Agent 模型/思考强度 → 复用群聊 + 写群规则
+// → 发消息 @Agent → 轮询 run → 取回复/思考 → 清理群聊消息。
+func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg SophteamConfig, def sophteamModelDef, effort, systemPrompt, prompt string) (reply, thinking string, run *sophteam.Run, err error) {
 	// 会话 token 与账户侧接口共用：过期前自动续期（RefreshToken 内部落盘）。
 	if err := h.cfg.Upstream.EnsureSession(acct); err != nil {
 		return "", "", nil, err
@@ -1090,16 +1164,29 @@ func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg Sop
 	if err := h.ensureSophteamAgentSettings(runCtx, client, token, cfg.OrgID, agent.AgentID, def, effort); err != nil {
 		return "", "", nil, err
 	}
-	chID, err := client.CreateChannel(runCtx, token, cfg.OrgID, "api-"+shortID(8), agent.AgentID)
+	chID, _, err := h.acquireReuseChannel(runCtx, client, cfg, acct.UID, token, agent.AgentID)
 	if err != nil {
 		return "", "", nil, err
 	}
-	// 清理临时群聊：用独立 context，客户端断开/超时也尽量删掉。
+	// 复用群聊出错（如被上游删除）时回退重建。
 	defer func() {
-		dctx, dcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer dcancel()
-		_ = client.DeleteChannel(dctx, token, chID)
+		if err != nil {
+			h.dropReuseChannel(acct.UID)
+		}
 	}()
+
+	// 写群规则：系统级约束每轮必然可见（不受 8 条消息窗口影响），实测能压制 Agent 内置人设提示。
+	if systemPrompt != "" {
+		rules, gerr := client.GetGroupRules(runCtx, token, chID)
+		baseVersion := 0
+		if gerr == nil && rules != nil && rules.Current != nil {
+			baseVersion = rules.Current.Version
+		}
+		if _, serr := client.SetGroupRules(runCtx, token, chID, systemPrompt, baseVersion); serr != nil {
+			// 群规则写失败不阻断本轮：消息里仍带工具协议，只是少了系统约束。
+			log.Printf("sophteam set group rules failed uid=%s err=%v", acct.UID, serr)
+		}
+	}
 
 	// 长 prompt 分片发送（上游单条消息上限 8000 字符）；最后一片 @Agent 触发 run。
 	send, err := client.SendChunkedMessages(runCtx, token, cfg.OrgID, chID, prompt,
@@ -1128,16 +1215,24 @@ func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg Sop
 		if run.Terminal() {
 			break
 		}
-		// 上游把 run 挂到 waiting_user（等待用户回复，如 tool_result_unknown）时，
-		// API 桥没有人可以回复，永远等不到终态；连续 5 次轮询仍 waiting_user 就主动
-		// stopAgent 清理并快速失败，避免空等整个超时、Agent 长期 running。
+		// 上游把 run 挂到 waiting_user（等待用户回复）时，API 桥没有人可以回复，永远等不到终态；
+		// 连续 5 次轮询仍 waiting_user 就主动 stopAgent 清理并快速失败，避免空等整个超时。
 		if run.WaitingUser() {
 			waitingPolls++
 			if waitingPolls >= 5 {
+				reason := strings.TrimSpace(run.ReasonCode)
+				// 区分额度耗尽（model_budget_exhausted）与上游故障：额度耗尽是账号状态问题，
+				// 不应打 502 让调用方重试同账号，而是明确 503 提示换账号。
+				if reason == "model_budget_exhausted" {
+					sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
+					_ = client.StopAgent(sctx, token, agent.AgentID)
+					scancel()
+					return "", run.Thinking(), run, &sophteam.APIError{Status: 503, Code: "sophteam_quota_exhausted",
+						Message: "Sophteam 账号额度已耗尽（model_budget_exhausted），请切换有受限额度的账号或充值"}
+				}
 				sctx, scancel := context.WithTimeout(context.Background(), 10*time.Second)
 				_ = client.StopAgent(sctx, token, agent.AgentID)
 				scancel()
-				reason := strings.TrimSpace(run.ReasonCode)
 				if reason == "" {
 					reason = "waiting_user"
 				}
@@ -1183,6 +1278,8 @@ func (h *Handler) runSophteamAgent(ctx context.Context, acct *auth.Auth, cfg Sop
 	if strings.TrimSpace(reply) == "" {
 		return "", run.Thinking(), run, &sophteam.APIError{Status: 502, Code: "empty_reply", Message: "Sophteam Agent 没有返回文本"}
 	}
+	// 复用群聊：每轮结束清理消息，避免上下文累积占满可见窗口。
+	cleanChannelMessages(context.Background(), client, token, chID)
 	return reply, run.Thinking(), run, nil
 }
 
@@ -1215,8 +1312,8 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 	}
 	defer releaseSem()
 
-	prompt := buildSophteamPrompt(&req)
-	pt := int64(tokenEstimate([]rune(prompt)))
+	systemPrompt, prompt := buildSophteamPrompt(&req)
+	pt := int64(tokenEstimate([]rune(prompt)) + tokenEstimate([]rune(systemPrompt)))
 	allowTools := len(req.Tools) > 0 && !toolChoiceNone(req.ToolChoice)
 
 	tried := map[string]bool{}
@@ -1270,7 +1367,7 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 			tr.noteAttempt(acct)
 		}
 		attemptStart := time.Now()
-		reply, thinking, _, err := h.runSophteamAgent(r.Context(), acct, cfg, def, req.ReasoningEffort, prompt)
+		reply, thinking, _, err := h.runSophteamAgent(r.Context(), acct, cfg, def, req.ReasoningEffort, systemPrompt, prompt)
 		if tr != nil {
 			tr.finishAttempt(err)
 		}
@@ -1339,6 +1436,10 @@ func (h *Handler) sophteamChat(w http.ResponseWriter, r *http.Request, body []by
 	}
 	if errors.As(lastErr, &ae) && ae.Code == "agent_waiting_user" {
 		writeOpenAIError(w, http.StatusBadGateway, "agent_waiting_user", ae.Message)
+		return
+	}
+	if errors.As(lastErr, &ae) && ae.Code == "sophteam_quota_exhausted" {
+		writeOpenAIError(w, http.StatusServiceUnavailable, "sophteam_quota_exhausted", ae.Message)
 		return
 	}
 	writeOpenAIError(w, http.StatusBadGateway, "sophteam_error", lastErr.Error())
